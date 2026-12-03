@@ -41,6 +41,30 @@ func TestIsHEVC(t *testing.T) {
 	}
 }
 
+func TestIsAV1AndDolbyVision(t *testing.T) {
+	if !IsAV1("av1", "") {
+		t.Error("IsAV1(av1, '') = false, want true")
+	}
+	if !IsAV1("", "av01") {
+		t.Error("IsAV1('', av01) = false, want true")
+	}
+	if IsAV1("h264", "avc1") {
+		t.Error("IsAV1(h264, avc1) = true, want false")
+	}
+	if IsAV1("wmav1", "") {
+		t.Error("IsAV1(wmav1, '') = true, want false")
+	}
+	if !IsDolbyVision("dvh1", nil) {
+		t.Error("IsDolbyVision(dvh1) = false, want true")
+	}
+	if !IsDolbyVision("hvc1", []string{"DOVI configuration record"}) {
+		t.Error("IsDolbyVision with DOVI side_data = false, want true")
+	}
+	if IsDolbyVision("hvc1", []string{"Mastering display metadata"}) {
+		t.Error("IsDolbyVision(HDR10 only) = true, want false")
+	}
+}
+
 func assertContainsSequence(t *testing.T, args []string, key, value string) {
 	t.Helper()
 	for i := 0; i < len(args)-1; i++ {

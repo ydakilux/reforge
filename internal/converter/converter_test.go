@@ -250,6 +250,10 @@ func TestBuildConversionArgs_CommonPrefixArgs(t *testing.T) {
 	assertContains(t, args, "-y")
 	assertContains(t, args, "-nostats")
 	assertContainsSequence(t, args, "-progress", "pipe:1")
+	assertContainsSequence(t, args, "-hwaccel", "auto")
+
+	noHW := BuildConversionArgsWithOptions("in.mp4", "out.mp4", ".mp4", "libx265", nil, nil, nil, false)
+	assertNotContains(t, noHW, "-hwaccel")
 }
 
 // ── MoveFile tests ──────────────────────────────────────────────────────────

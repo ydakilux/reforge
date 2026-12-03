@@ -1,0 +1,939 @@
+// Package webui provides an embedded HTTP + Server-Sent Events (SSE) server
+// and responsive single-page Web UI for monitoring, controlling, and launching
+// Reforge video conversion runs remotely (over LAN or behind a reverse proxy).
+package webui
+
+import (
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/ydakilux/reforge/internal/activity"
+	"github.com/ydakilux/reforge/internal/database"
+	"github.com/ydakilux/reforge/internal/fileutil"
+	"github.com/ydakilux/reforge/internal/tui"
+	"github.com/ydakilux/reforge/internal/types"
+)
+
+const (
+	maxWebLogLines   = 300
+	maxSSEQueueItems = 150
+)
+
+// QueueFileItem represents one file in the current run's queue.
+type QueueFileItem struct {
+	FileNum   int    `json:"fileNum"`
+	Name      string `json:"name"`
+	Folder    string `json:"folder"`
+	SizeBytes int64  `json:"sizeBytes"`
+	HeightP   int    `json:"heightP,omitempty"`
+	Status    string `json:"status"` // "pending", "analyzing", "ready", "active", "kept", "discard", "skipped", "error"
+	Detail    string `json:"detail,omitempty"`
+	Pct       int    `json:"pct,omitempty"`
+	Stage     string `json:"stage,omitempty"`
+}
+
+// QueuedBatch represents a follow-up conversion batch queued while a run is active.
+type QueuedBatch struct {
+	ID      uint64          `json:"id"`
+	AddedAt string          `json:"addedAt"`
+	Request StartRunRequest `json:"request"`
+}
+
+// RunState represents the high-level lifecycle state of the conversion engine.
+type RunState string
+
+const (
+	StateIdle                 RunState = "idle"
+	StateSetup                RunState = "setup"
+	StateRunning              RunState = "running"
+	StatePaused               RunState = "paused"
+	StateStoppingAfterCurrent RunState = "stopping_after_current"
+	StateStoppingNow          RunState = "stopping_now"
+	StateCompleted            RunState = "completed"
+)
+
+// RunMeta describes the configuration of the active (or most recent) conversion run.
+type RunMeta struct {
+	RunID         int64    `json:"runId"`
+	Encoder       string   `json:"encoder"`
+	CodecFamily   string   `json:"codecFamily"`
+	QualityPreset string   `json:"qualityPreset"`
+	FilmGrain     int      `json:"filmGrain"`
+	ParallelJobs  int      `json:"parallelJobs"`
+	SourcePaths   []string `json:"sourcePaths"`
+	OutputDrive   string   `json:"outputDrive"`
+	VerifyQuality bool     `json:"verifyQuality"`
+	TargetVMAF    float64  `json:"targetVmaf"`
+	MinVMAF       float64  `json:"minVmaf"`
+	DryRun        bool     `json:"dryRun"`
+}
+
+// CapabilitiesInfo describes detected encoders and FFmpeg quality filters on the host.
+type CapabilitiesInfo struct {
+	BestHEVC string   `json:"bestHevc"`
+	BestAV1  string   `json:"bestAv1"`
+	HasVMAF  bool     `json:"hasVmaf"`
+	HasSSIM  bool     `json:"hasSsim"`
+	Encoders []string `json:"encoders"`
+}
+
+// JobSnapshot describes one currently-executing conversion worker.
+type JobSnapshot struct {
+	ID          uint64 `json:"id"`
+	Label       string `json:"label"`
+	Stage       string `json:"stage"`
+	FileNum     int    `json:"fileNum"`
+	TotalFiles  int    `json:"totalFiles"`
+	HeightP     int    `json:"heightP"`
+	Pct         int    `json:"pct"`
+	ElapsedText string `json:"elapsedText"`
+	ETAText     string `json:"etaText"`
+}
+
+// LiveStats mirrors types.Stats in JSON-friendly form for the live run.
+type LiveStats struct {
+	FilesAnalyzed   int     `json:"filesAnalyzed"`
+	FilesProcessed  int     `json:"filesProcessed"`
+	FilesImproved   int     `json:"filesImproved"`
+	FilesDiscarded  int     `json:"filesDiscarded"`
+	FilesLowQuality int     `json:"filesLowQuality"`
+	FilesSkipped    int     `json:"filesSkipped"`
+	FilesErrored    int     `json:"filesErrored"`
+	OriginalBytes   int64   `json:"originalBytes"`
+	FinalBytes      int64   `json:"finalBytes"`
+	SavedBytes      int64   `json:"savedBytes"`
+	SavedPct        float64 `json:"savedPct"`
+	AvgVMAF         float64 `json:"avgVmaf"`
+	MinVMAF         float64 `json:"minVmaf"`
+	VMAFCount       int     `json:"vmafCount"`
+}
+
+// LogEntry represents one line in the live log stream.
+type LogEntry struct {
+	Seq  uint64 `json:"seq"`
+	Time string `json:"time"`
+	Text string `json:"text"`
+	Kind string `json:"kind"`
+}
+
+// Snapshot is the complete real-time state payload sent over GET /api/status and SSE.
+type Snapshot struct {
+	Version       string                       `json:"version"`
+	Mode          string                       `json:"mode"` // "companion" or "serve"
+	State         RunState                     `json:"state"`
+	CanControl    bool                         `json:"canControl"`
+	CanStartRun   bool                         `json:"canStartRun"`
+	Activity      activity.Status              `json:"activity"`
+	RunMeta       RunMeta                      `json:"runMeta"`
+	Capabilities  CapabilitiesInfo             `json:"capabilities"`
+	ElapsedSecs   int64                        `json:"elapsedSecs"`
+	ElapsedText   string                       `json:"elapsedText"`
+	GlobalETAText string                       `json:"globalEtaText"`
+	TotalFiles    int                          `json:"totalFiles"`
+	DoneFiles     int                          `json:"doneFiles"`
+	TotalBytes    int64                        `json:"totalBytes"`
+	DoneBytes     int64                        `json:"doneBytes"`
+	Jobs          []JobSnapshot                `json:"jobs"`
+	QueueCount    int                          `json:"queueCount"`
+	QueueBytes    int64                        `json:"queueBytes"`
+	QueueFiles    []QueueFileItem              `json:"queueFiles"`
+	QueuedBatches []QueuedBatch                `json:"queuedBatches"`
+	Concurrency   []database.ConcurrencySample `json:"concurrency"`
+	Stats         LiveStats                    `json:"stats"`
+	Logs          []LogEntry                   `json:"logs"`
+}
+
+type liveJob struct {
+	id           uint64
+	label        string
+	stage        string
+	fileNum      int
+	totalFiles   int
+	heightP      int
+	pct          int
+	startedAt    time.Time
+	totalSeconds float64
+}
+
+type pauseInterval struct {
+	from time.Time
+	to   time.Time
+}
+
+// Hub aggregates live conversion state and broadcasts updates to SSE clients.
+// It implements [tui.Observer] so both interactive TUI runs and headless
+// `reforge serve` runs feed it identically.
+type Hub struct {
+	mu           sync.RWMutex
+	version      string
+	mode         string
+	state        RunState
+	hasStartHook bool
+	hasCtrlHook  bool
+
+	meta         RunMeta
+	caps         CapabilitiesInfo
+	activity     activity.Status
+	manualPaused bool
+	stats        *types.Stats
+
+	timerStart    time.Time
+	timerStopped  time.Time
+	pauses        []pauseInterval
+	totalFiles    int
+	doneFiles     int
+	totalBytes    int64
+	doneBytes     int64
+	firstDoneTime time.Time
+
+	jobs          []*liveJob
+	jobIndex      map[uint64]*liveJob
+	fileQueue     []QueueFileItem // indexed by fileNum-1
+	queuedBatches []QueuedBatch
+	nextBatchID   uint64
+
+	logs               []LogEntry
+	logSeq             uint64
+	concurrencyHistory []database.ConcurrencySample
+	onSample           func(runID int64, s database.ConcurrencySample)
+
+	subsMu sync.Mutex
+	subs   map[chan struct{}]struct{}
+}
+
+// NewHub creates a new telemetry Hub. mode should be "companion" or "serve".
+func NewHub(version, mode string) *Hub {
+	initialState := StateIdle
+	if mode == "companion" {
+		initialState = StateSetup
+	}
+	return &Hub{
+		version:  version,
+		mode:     mode,
+		state:    initialState,
+		jobIndex: make(map[uint64]*liveJob),
+		subs:     make(map[chan struct{}]struct{}),
+	}
+}
+
+// SetHooks records whether remote control and remote start-run callbacks are wired.
+func (h *Hub) SetHooks(canControl, canStart bool) {
+	h.mu.Lock()
+	h.hasCtrlHook = canControl
+	h.hasStartHook = canStart
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
+// SetCapabilities updates detected hardware/filter capabilities shown in the Web UI.
+func (h *Hub) SetCapabilities(caps CapabilitiesInfo) {
+	h.mu.Lock()
+	h.caps = caps
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
+// SetConcurrencyRecorder registers a callback to persist concurrency samples to SQLite.
+func (h *Hub) SetConcurrencyRecorder(fn func(runID int64, s database.ConcurrencySample)) {
+	h.mu.Lock()
+	h.onSample = fn
+	h.mu.Unlock()
+}
+
+func (h *Hub) recordConcurrencyLocked(force bool) {
+	active := len(h.jobs)
+	if h.manualPaused || h.activity.Effective == "auto_paused" {
+		active = 0
+	}
+	maxW := h.meta.ParallelJobs
+	if maxW <= 0 {
+		maxW = 1
+	}
+	actState := h.activity.Effective
+	if h.manualPaused {
+		actState = "manual_paused"
+	} else if actState == "" {
+		actState = "full"
+	}
+	now := time.Now().UTC()
+	if !force && len(h.concurrencyHistory) > 0 {
+		last := h.concurrencyHistory[len(h.concurrencyHistory)-1]
+		if last.ActiveWorkers == active && last.MaxWorkers == maxW && last.ActivityState == actState {
+			return
+		}
+	}
+	sample := database.ConcurrencySample{
+		Timestamp:     now.Format(time.RFC3339),
+		ActiveWorkers: active,
+		MaxWorkers:    maxW,
+		ActivityState: actState,
+	}
+	h.concurrencyHistory = append(h.concurrencyHistory, sample)
+	cutoff := now.Add(-30 * time.Minute).Format(time.RFC3339)
+	pruneIdx := 0
+	for pruneIdx < len(h.concurrencyHistory)-1 && h.concurrencyHistory[pruneIdx].Timestamp < cutoff {
+		pruneIdx++
+	}
+	if pruneIdx > 0 {
+		h.concurrencyHistory = h.concurrencyHistory[pruneIdx:]
+	}
+	if len(h.concurrencyHistory) > 600 {
+		h.concurrencyHistory = h.concurrencyHistory[len(h.concurrencyHistory)-600:]
+	}
+	if h.onSample != nil && h.meta.RunID > 0 {
+		cb := h.onSample
+		rid := h.meta.RunID
+		go cb(rid, sample)
+	}
+}
+
+// SetActivityStatus updates the live PC user-activity status, syncs auto-pause
+// timers/state, and broadcasts an update to SSE clients.
+func (h *Hub) SetActivityStatus(st activity.Status) {
+	h.mu.Lock()
+	prevEff := h.activity.Effective
+	h.activity = st
+
+	effPaused := h.manualPaused || st.Effective == "auto_paused"
+	if h.state == StateRunning || h.state == StatePaused {
+		now := time.Now()
+		wasPaused := len(h.pauses) > 0 && h.pauses[len(h.pauses)-1].to.IsZero()
+		if effPaused && !wasPaused {
+			h.pauses = append(h.pauses, pauseInterval{from: now})
+		} else if !effPaused && wasPaused {
+			h.pauses[len(h.pauses)-1].to = now
+		}
+		if effPaused {
+			h.state = StatePaused
+		} else {
+			h.state = StateRunning
+		}
+		if prevEff != "" && prevEff != st.Effective {
+			switch st.Effective {
+			case "eco_throttled":
+				h.appendLogLocked("🌙 Activité PC détectée — passage en mode Eco discret (priorité basse, 1 job)", "info")
+			case "auto_paused":
+				h.appendLogLocked(fmt.Sprintf("⏸ Activité PC détectée — mise en pause auto (reprise après %dm d'inactivité)", st.IdleMinutes), "info")
+			case "full":
+				h.appendLogLocked("⚡ PC inactif — reprise de l'encodage à 100% pleine puissance", "info")
+			}
+		}
+		h.recordConcurrencyLocked(false)
+	}
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
+// BeginRun resets per-run counters and marks a new conversion run as active.
+func (h *Hub) BeginRun(meta RunMeta, stats *types.Stats) {
+	h.mu.Lock()
+	h.meta = meta
+	h.stats = stats
+	h.manualPaused = false
+	now := time.Now()
+	h.timerStart = now
+	h.timerStopped = time.Time{}
+	if h.activity.Effective == "auto_paused" {
+		h.state = StatePaused
+		h.pauses = []pauseInterval{{from: now}}
+	} else {
+		h.state = StateRunning
+		h.pauses = nil
+	}
+	h.totalFiles = 0
+	h.doneFiles = 0
+	h.totalBytes = 0
+	h.doneBytes = 0
+	h.firstDoneTime = time.Time{}
+	h.jobs = nil
+	h.jobIndex = make(map[uint64]*liveJob)
+	h.fileQueue = nil
+	h.concurrencyHistory = nil
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
+// SetFileQueue initializes the ordered per-file waiting list (FileNum 1..N) for the active run.
+func (h *Hub) SetFileQueue(items []QueueFileItem) {
+	h.mu.Lock()
+	cp := make([]QueueFileItem, len(items))
+	copy(cp, items)
+	for i := range cp {
+		if cp[i].Status == "" {
+			cp[i].Status = "pending"
+		}
+	}
+	h.fileQueue = cp
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
+// UpdateFileStatus updates the status ("analyzing", "ready", "skipped", "error") of FileNum (1-based).
+func (h *Hub) UpdateFileStatus(fileNum int, status, detail string, heightP int) {
+	h.mu.Lock()
+	if fileNum >= 1 && fileNum <= len(h.fileQueue) {
+		it := &h.fileQueue[fileNum-1]
+		// Do not overwrite "active" if a worker already picked up the job before
+		// the producer's status callback completed.
+		if it.Status != "active" && it.Status != "kept" && it.Status != "discard" {
+			it.Status = status
+			if detail != "" {
+				it.Detail = detail
+			}
+		}
+		if heightP > 0 {
+			it.HeightP = heightP
+		}
+	}
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
+// AllWaitingFiles returns every file in the current run that is currently
+// active or still waiting ("active", "pending", "analyzing", or "ready").
+func (h *Hub) AllWaitingFiles() []QueueFileItem {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	out := make([]QueueFileItem, 0)
+	for _, it := range h.fileQueue {
+		if it.Status == "active" || isWaitingFileStatus(it.Status) {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+func isWaitingFileStatus(st string) bool {
+	return st == "pending" || st == "analyzing" || st == "ready"
+}
+
+// EnqueueBatch appends a new conversion batch to the pending run queue.
+func (h *Hub) EnqueueBatch(req StartRunRequest) QueuedBatch {
+	h.mu.Lock()
+	h.nextBatchID++
+	b := QueuedBatch{
+		ID:      h.nextBatchID,
+		AddedAt: time.Now().Format("15:04:05"),
+		Request: req,
+	}
+	h.queuedBatches = append(h.queuedBatches, b)
+	h.appendLogLocked(fmt.Sprintf("⏳ Batch #%d queued (%d folder/file path(s), encoder=%s)", b.ID, len(req.Paths), req.Encoder), "info")
+	h.mu.Unlock()
+	h.notifySubscribers()
+	return b
+}
+
+// PopNextBatch removes and returns the oldest queued batch, or (zero, false) if empty.
+func (h *Hub) PopNextBatch() (QueuedBatch, bool) {
+	h.mu.Lock()
+	if len(h.queuedBatches) == 0 {
+		h.mu.Unlock()
+		return QueuedBatch{}, false
+	}
+	b := h.queuedBatches[0]
+	h.queuedBatches = h.queuedBatches[1:]
+	h.mu.Unlock()
+	h.notifySubscribers()
+	return b, true
+}
+
+// RemoveQueuedBatch deletes a queued batch by ID if it has not started yet.
+func (h *Hub) RemoveQueuedBatch(id uint64) bool {
+	h.mu.Lock()
+	removed := false
+	for i, b := range h.queuedBatches {
+		if b.ID == id {
+			h.queuedBatches = append(h.queuedBatches[:i], h.queuedBatches[i+1:]...)
+			removed = true
+			break
+		}
+	}
+	h.mu.Unlock()
+	if removed {
+		h.notifySubscribers()
+	}
+	return removed
+}
+
+// ClearQueuedBatches discards all pending batches (e.g. on StopNow).
+func (h *Hub) ClearQueuedBatches() {
+	h.mu.Lock()
+	h.queuedBatches = nil
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
+// UpdateRunID attaches the SQLite run ID once created.
+func (h *Hub) UpdateRunID(runID int64) {
+	h.mu.Lock()
+	h.meta.RunID = runID
+	h.recordConcurrencyLocked(true)
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
+// FinishRun marks the current conversion run as completed (or idle if cancelled).
+func (h *Hub) FinishRun(cancelled bool) {
+	h.mu.Lock()
+	now := time.Now()
+	for i := range h.pauses {
+		if h.pauses[i].to.IsZero() {
+			h.pauses[i].to = now
+		}
+	}
+	h.timerStopped = now
+	h.jobs = nil
+	h.jobIndex = make(map[uint64]*liveJob)
+	h.recordConcurrencyLocked(true)
+	h.fileQueue = nil
+	if cancelled {
+		h.queuedBatches = nil
+		h.state = StateIdle
+	} else {
+		h.state = StateCompleted
+	}
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
+// State returns the current RunState.
+func (h *Hub) State() RunState {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.state
+}
+
+// IsBusy reports whether a conversion or setup is currently in progress.
+func (h *Hub) IsBusy() bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	switch h.state {
+	case StateSetup, StateRunning, StatePaused, StateStoppingAfterCurrent, StateStoppingNow:
+		return true
+	default:
+		return false
+	}
+}
+
+// Subscribe returns a notification channel signaled whenever Hub state mutates,
+// plus an unsubscribe function.
+func (h *Hub) Subscribe() (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	h.subsMu.Lock()
+	h.subs[ch] = struct{}{}
+	h.subsMu.Unlock()
+	return ch, func() {
+		h.subsMu.Lock()
+		delete(h.subs, ch)
+		h.subsMu.Unlock()
+	}
+}
+
+func (h *Hub) notifySubscribers() {
+	h.subsMu.Lock()
+	for ch := range h.subs {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+	h.subsMu.Unlock()
+}
+
+// ── tui.Observer implementation ───────────────────────────────────────────────
+
+func (h *Hub) OnStartTimer() {
+	h.mu.Lock()
+	h.timerStart = time.Now()
+	h.timerStopped = time.Time{}
+	if h.state == StateSetup || h.state == StateIdle || h.state == StateCompleted {
+		h.state = StateRunning
+	}
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
+func (h *Hub) OnConversionStats(totalFiles int, totalBytes int64) {
+	h.mu.Lock()
+	h.totalFiles = totalFiles
+	h.totalBytes = totalBytes
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
+func (h *Hub) OnFileFinished(sizeBytes int64) {
+	h.mu.Lock()
+	h.doneFiles++
+	h.doneBytes += sizeBytes
+	if h.firstDoneTime.IsZero() {
+		h.firstDoneTime = time.Now()
+	}
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
+func (h *Hub) OnJobStart(id uint64, label string, fileNum, totalFiles, heightP int, totalSeconds float64) {
+	h.mu.Lock()
+	if h.state == StateSetup || h.state == StateIdle {
+		h.state = StateRunning
+	}
+	lj := &liveJob{
+		id:           id,
+		label:        label,
+		fileNum:      fileNum,
+		totalFiles:   totalFiles,
+		heightP:      heightP,
+		startedAt:    time.Now(),
+		totalSeconds: totalSeconds,
+	}
+	h.jobs = append(h.jobs, lj)
+	h.jobIndex[id] = lj
+	if fileNum >= 1 && fileNum <= len(h.fileQueue) {
+		h.fileQueue[fileNum-1].Status = "active"
+		if heightP > 0 {
+			h.fileQueue[fileNum-1].HeightP = heightP
+		}
+	}
+	h.recordConcurrencyLocked(false)
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
+func (h *Hub) OnJobProgress(id uint64, pct int) {
+	if pct < 0 {
+		pct = 0
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	h.mu.Lock()
+	if lj, ok := h.jobIndex[id]; ok {
+		lj.pct = pct
+		if lj.fileNum >= 1 && lj.fileNum <= len(h.fileQueue) {
+			h.fileQueue[lj.fileNum-1].Pct = pct
+		}
+	}
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
+func (h *Hub) OnJobStage(id uint64, stage string, resetStart bool) {
+	h.mu.Lock()
+	if lj, ok := h.jobIndex[id]; ok {
+		lj.stage = stage
+		if resetStart {
+			lj.startedAt = time.Now()
+			lj.pct = 0
+		}
+		if lj.fileNum >= 1 && lj.fileNum <= len(h.fileQueue) {
+			h.fileQueue[lj.fileNum-1].Stage = stage
+			if resetStart {
+				h.fileQueue[lj.fileNum-1].Pct = 0
+			}
+		}
+		h.recordConcurrencyLocked(false)
+	}
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
+func (h *Hub) OnJobComplete(id uint64, summary string, kind string) {
+	h.mu.Lock()
+	if lj, ok := h.jobIndex[id]; ok {
+		if lj.fileNum >= 1 && lj.fileNum <= len(h.fileQueue) {
+			h.fileQueue[lj.fileNum-1].Status = kind
+		}
+		delete(h.jobIndex, id)
+		for i, item := range h.jobs {
+			if item == lj {
+				h.jobs = append(h.jobs[:i], h.jobs[i+1:]...)
+				break
+			}
+		}
+	}
+	h.appendLogLocked(summary, kind)
+	h.recordConcurrencyLocked(false)
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
+func (h *Hub) OnLog(line string) {
+	h.mu.Lock()
+	h.appendLogLocked(line, "info")
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
+func (h *Hub) OnControlState(paused bool, stopping tui.StopKind) {
+	h.mu.Lock()
+	h.manualPaused = paused
+	if !paused && h.activity.Effective == "auto_paused" && stopping == tui.StopKindNone {
+		// Explicit manual resume clears auto_paused display until next idle->active transition.
+		h.activity.Effective = "full"
+	}
+	effPaused := (h.manualPaused || h.activity.Effective == "auto_paused") && stopping == tui.StopKindNone
+	now := time.Now()
+	wasPaused := len(h.pauses) > 0 && h.pauses[len(h.pauses)-1].to.IsZero()
+	if effPaused && !wasPaused {
+		h.pauses = append(h.pauses, pauseInterval{from: now})
+	} else if !effPaused && wasPaused {
+		h.pauses[len(h.pauses)-1].to = now
+	}
+	switch {
+	case stopping == tui.StopKindNow:
+		h.state = StateStoppingNow
+	case stopping == tui.StopKindAfterCurrent:
+		h.state = StateStoppingAfterCurrent
+	case effPaused:
+		h.state = StatePaused
+	default:
+		if h.state != StateCompleted && h.state != StateIdle {
+			h.state = StateRunning
+		}
+	}
+	h.recordConcurrencyLocked(false)
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
+func (h *Hub) OnSummary(lines []string) {
+	h.mu.Lock()
+	for _, l := range lines {
+		if l != "" {
+			h.appendLogLocked(l, "summary")
+		}
+	}
+	now := time.Now()
+	if h.timerStopped.IsZero() {
+		h.timerStopped = now
+	}
+	h.state = StateCompleted
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
+func (h *Hub) appendLogLocked(text, kind string) {
+	h.logSeq++
+	h.logs = append(h.logs, LogEntry{
+		Seq:  h.logSeq,
+		Time: time.Now().Format("15:04:05"),
+		Text: text,
+		Kind: kind,
+	})
+	if len(h.logs) > maxWebLogLines {
+		h.logs = h.logs[len(h.logs)-maxWebLogLines:]
+	}
+}
+
+func (h *Hub) activeDurationLocked(from, to time.Time) time.Duration {
+	if from.IsZero() || !to.After(from) {
+		return 0
+	}
+	total := to.Sub(from)
+	for _, p := range h.pauses {
+		s, e := p.from, p.to
+		if e.IsZero() || e.After(to) {
+			e = to
+		}
+		if s.Before(from) {
+			s = from
+		}
+		if e.After(s) {
+			total -= e.Sub(s)
+		}
+	}
+	if total < 0 {
+		return 0
+	}
+	return total
+}
+
+// Snapshot builds a thread-safe point-in-time Snapshot of all live telemetry.
+func (h *Hub) Snapshot() Snapshot {
+	h.mu.RLock()
+	state := h.state
+	meta := h.meta
+	caps := h.caps
+	act := h.activity
+	statsPtr := h.stats
+	totalFiles := h.totalFiles
+	doneFiles := h.doneFiles
+	totalBytes := h.totalBytes
+	doneBytes := h.doneBytes
+	firstDone := h.firstDoneTime
+	hasCtrl := h.hasCtrlHook
+	hasStart := h.hasStartHook
+
+	now := time.Now()
+	endRef := now
+	if !h.timerStopped.IsZero() {
+		endRef = h.timerStopped
+	}
+	elapsed := h.activeDurationLocked(h.timerStart, endRef)
+
+	jobsOut := make([]JobSnapshot, 0, len(h.jobs))
+	var maxJobRem float64
+	var sumSecsPerPct float64
+	var activeWithPct int
+
+	for _, j := range h.jobs {
+		jElapsed := h.activeDurationLocked(j.startedAt, now)
+		etaTxt := "—"
+		if j.pct > 0 && jElapsed > 0 {
+			rem := time.Duration(float64(jElapsed) * float64(100-j.pct) / float64(j.pct))
+			etaTxt = "~" + fmtShortDuration(rem.Round(time.Second))
+			remSec := rem.Seconds()
+			if remSec > maxJobRem {
+				maxJobRem = remSec
+			}
+			sumSecsPerPct += jElapsed.Seconds() / float64(j.pct)
+			activeWithPct++
+		}
+		jobsOut = append(jobsOut, JobSnapshot{
+			ID:          j.id,
+			Label:       j.label,
+			Stage:       j.stage,
+			FileNum:     j.fileNum,
+			TotalFiles:  j.totalFiles,
+			HeightP:     j.heightP,
+			Pct:         j.pct,
+			ElapsedText: fmtShortDuration(jElapsed.Round(time.Second)),
+			ETAText:     etaTxt,
+		})
+	}
+
+	var globalETA string
+	if (state == StateRunning || state == StatePaused) && totalFiles > 0 {
+		remSecs := maxJobRem
+		queued := totalFiles - doneFiles - len(h.jobs)
+		if queued < 0 {
+			queued = 0
+		}
+		parallel := len(h.jobs)
+		if parallel < 1 {
+			parallel = 1
+		}
+		if queued > 0 && activeWithPct > 0 {
+			avgSPP := sumSecsPerPct / float64(activeWithPct)
+			remSecs += avgSPP * 100.0 * float64(queued) / float64(parallel)
+		}
+		if doneFiles > 0 && !firstDone.IsZero() {
+			sinceFirst := h.activeDurationLocked(firstDone, now).Seconds()
+			if sinceFirst > 0 && totalBytes > 0 && doneBytes > 0 {
+				bps := float64(doneBytes) / sinceFirst
+				remB := float64(totalBytes - doneBytes)
+				if remB < 0 {
+					remB = 0
+				}
+				if bps > 0 {
+					compRem := remB / bps
+					w := float64(doneFiles) / float64(doneFiles+len(h.jobs)+1)
+					remSecs = remSecs*(1-w) + compRem*w
+				}
+			}
+		}
+		if remSecs > 0 {
+			globalETA = "~" + fmtShortDuration((time.Duration(remSecs * float64(time.Second))).Round(time.Second))
+		}
+	}
+
+	var (
+		queueCount int
+		queueBytes int64
+		queueFiles []QueueFileItem
+	)
+	for _, it := range h.fileQueue {
+		isWaiting := isWaitingFileStatus(it.Status)
+		if isWaiting {
+			queueCount++
+			queueBytes += it.SizeBytes
+		}
+		if (it.Status == "active" || isWaiting) && len(queueFiles) < maxSSEQueueItems {
+			queueFiles = append(queueFiles, it)
+		}
+	}
+	if queueFiles == nil {
+		queueFiles = []QueueFileItem{}
+	}
+	batchesCopy := make([]QueuedBatch, len(h.queuedBatches))
+	copy(batchesCopy, h.queuedBatches)
+
+	logsCopy := make([]LogEntry, len(h.logs))
+	copy(logsCopy, h.logs)
+	concCopy := make([]database.ConcurrencySample, len(h.concurrencyHistory))
+	copy(concCopy, h.concurrencyHistory)
+	version := h.version
+	mode := h.mode
+	h.mu.RUnlock()
+
+	var ls LiveStats
+	if statsPtr != nil {
+		statsPtr.Mu.Lock()
+		ls = LiveStats{
+			FilesAnalyzed:   statsPtr.FilesAnalyzed,
+			FilesProcessed:  statsPtr.FilesProcessed,
+			FilesImproved:   statsPtr.FilesImproved,
+			FilesDiscarded:  statsPtr.FilesDiscarded,
+			FilesLowQuality: statsPtr.FilesLowQuality,
+			FilesSkipped:    statsPtr.FilesSkipped,
+			FilesErrored:    statsPtr.FilesErrored,
+			OriginalBytes:   statsPtr.OriginalBytes,
+			FinalBytes:      statsPtr.FinalBytes,
+			VMAFCount:       statsPtr.VMAFCount,
+			MinVMAF:         statsPtr.VMAFMin,
+		}
+		if ls.VMAFCount > 0 {
+			ls.AvgVMAF = statsPtr.VMAFSum / float64(ls.VMAFCount)
+		}
+		if ls.OriginalBytes > 0 {
+			ls.SavedBytes = ls.OriginalBytes - ls.FinalBytes
+			ls.SavedPct = float64(ls.SavedBytes) / float64(ls.OriginalBytes) * 100
+		}
+		statsPtr.Mu.Unlock()
+	}
+
+	canControl := hasCtrl && (state == StateRunning || state == StatePaused || state == StateStoppingAfterCurrent)
+	canStart := hasStart
+
+	elapsedRounded := elapsed.Round(time.Second)
+	return Snapshot{
+		Version:       version,
+		Mode:          mode,
+		State:         state,
+		CanControl:    canControl,
+		CanStartRun:   canStart,
+		Activity:      act,
+		RunMeta:       meta,
+		Capabilities:  caps,
+		ElapsedSecs:   int64(elapsedRounded.Seconds()),
+		ElapsedText:   fileutil.FmtElapsed(elapsedRounded),
+		GlobalETAText: globalETA,
+		TotalFiles:    totalFiles,
+		DoneFiles:     doneFiles,
+		TotalBytes:    totalBytes,
+		DoneBytes:     doneBytes,
+		Jobs:          jobsOut,
+		QueueCount:    queueCount,
+		QueueBytes:    queueBytes,
+		QueueFiles:    queueFiles,
+		QueuedBatches: batchesCopy,
+		Concurrency:   concCopy,
+		Stats:         ls,
+		Logs:          logsCopy,
+	}
+}
+
+func fmtShortDuration(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	secs := int(d.Seconds())
+	h := secs / 3600
+	m := (secs % 3600) / 60
+	s := secs % 60
+	if h > 0 {
+		return fmt.Sprintf("%d:%02d:%02d", h, m, s)
+	}
+	return fmt.Sprintf("%d:%02d", m, s)
+}

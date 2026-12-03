@@ -384,3 +384,80 @@ func TestStopWhilePausedResumesSuspendedProcesses(t *testing.T) {
 		})
 	}
 }
+
+func TestAutoPausePreservesManualPause(t *testing.T) {
+	c := NewController()
+	var events []bool
+	c.RegisterSuspendFn(func(s bool) { events = append(events, s) })
+
+	// 1. Auto-pause suspends active processes.
+	c.SetAutoPaused(true)
+	if !c.IsPaused() || !c.IsAutoPaused() || c.IsManualPaused() {
+		t.Fatalf("unexpected state after SetAutoPaused(true): paused=%v auto=%v manual=%v",
+			c.IsPaused(), c.IsAutoPaused(), c.IsManualPaused())
+	}
+	if len(events) != 1 || !events[0] {
+		t.Fatalf("expected suspend(true), got %v", events)
+	}
+
+	// 2. Manual pause while already auto-paused must keep manual pause sticky when PC goes idle.
+	c.Pause()
+	if !c.IsManualPaused() {
+		t.Fatal("expected IsManualPaused() == true after Pause()")
+	}
+	c.SetAutoPaused(false)
+	if !c.IsPaused() || !c.IsManualPaused() {
+		t.Fatal("clearing auto-pause must NOT clear an explicit manual Pause()")
+	}
+	if len(events) != 1 {
+		t.Fatalf("expected no resume event while manual pause remains active, got %v", events)
+	}
+
+	// 3. Explicit Resume clears manual pause and unsuspends processes.
+	c.Resume()
+	if c.IsPaused() || c.IsManualPaused() || c.IsAutoPaused() {
+		t.Fatal("expected controller fully resumed after Resume()")
+	}
+	if len(events) != 2 || events[1] != false {
+		t.Fatalf("expected suspend(false) on Resume(), got %v", events)
+	}
+}
+
+func TestEcoThrottledCapsWorkersToOne(t *testing.T) {
+	c := NewController()
+	c.SetEcoThrottled(true)
+	if !c.IsEcoThrottled() {
+		t.Fatal("expected IsEcoThrottled() == true")
+	}
+
+	// First worker acquires immediately.
+	if !c.AcquireWorkerTurn() {
+		t.Fatal("first worker should acquire turn")
+	}
+
+	// Second worker must block while Eco mode is active and 1 worker is in flight.
+	secondAcquired := make(chan bool, 1)
+	go func() {
+		secondAcquired <- c.AcquireWorkerTurn()
+	}()
+
+	select {
+	case <-secondAcquired:
+		t.Fatal("second worker should be parked while Eco mode caps concurrency to 1")
+	case <-time.After(60 * time.Millisecond):
+	}
+
+	// Disabling Eco mode immediately unblocks the parked worker even while worker 1 runs.
+	c.SetEcoThrottled(false)
+	select {
+	case ok := <-secondAcquired:
+		if !ok {
+			t.Fatal("second worker AcquireWorkerTurn returned false")
+		}
+	case <-time.After(1 * time.Second):
+		t.Fatal("second worker did not unblock when Eco mode was disabled")
+	}
+
+	c.ReleaseWorkerTurn()
+	c.ReleaseWorkerTurn()
+}

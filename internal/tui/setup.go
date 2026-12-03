@@ -89,12 +89,23 @@ type SetupOptions struct {
 
 	// Each "Need*" flag = true means the question must be asked.
 	// The corresponding "Default*" value is shown as the pre-filled suggestion.
-	NeedBypass       bool
-	NeedForceHevc    bool
-	NeedParallelJobs bool
-	DefaultParallel  int
-	NeedOutputDrive  bool
-	AvailableDrives  []DriveInfo // populated only when NeedOutputDrive == true
+	NeedCodec            bool
+	DefaultCodec         string // "hevc" or "av1"
+	HEVCEncoderLabel     string // e.g. "hevc_nvenc"
+	AV1EncoderLabel      string // e.g. "libsvtav1"
+	HEVCDefaultParallel  int    // recommended parallel jobs when HEVC is chosen
+	AV1DefaultParallel   int    // recommended parallel jobs when AV1 is chosen
+	NeedQualityPreset    bool
+	DefaultQualityPreset string // "auto_vmaf", "high_quality", "balanced", "space_saver"
+	HasVMAF              bool   // whether FFmpeg supports libvmaf (enables Auto-VMAF option)
+	NeedFilmGrain        bool
+	DefaultFilmGrain     int
+	NeedBypass           bool
+	NeedForceHevc        bool
+	NeedParallelJobs     bool
+	DefaultParallel      int
+	NeedOutputDrive      bool
+	AvailableDrives      []DriveInfo // populated only when NeedOutputDrive == true
 	// TotalFileSizeBytes is the total size of discovered video files.
 	// When non-zero it is shown in the output-drive selection step so the
 	// user knows how much space is needed on the target drive.
@@ -109,12 +120,16 @@ type SetupOptions struct {
 
 // SetupAnswers carries the values collected during setup.
 type SetupAnswers struct {
-	Paths        []string // selected folders/files; nil when NeedFolder was false
-	Bypass       bool
-	ForceHevc    bool
-	ParallelJobs int    // 0 when NeedParallelJobs was false
-	OutputDrive  string // "" = same drive
-	Cancelled    bool   // user pressed Esc/q before completing
+	Paths           []string // selected folders/files; nil when NeedFolder was false
+	CodecFamily     string   // "" = unchanged, "hevc" or "av1"
+	QualityPreset   string   // "" = unchanged, "auto_vmaf", "high_quality", "balanced", "space_saver"
+	FilmGrain       int
+	FilmGrainChosen bool
+	Bypass          bool
+	ForceHevc       bool
+	ParallelJobs    int    // 0 when NeedParallelJobs was false
+	OutputDrive     string // "" = same drive
+	Cancelled       bool   // user pressed Esc/q before completing
 }
 
 // msgSetupDone is sent by the setup sub-model when all answers are collected.
@@ -125,9 +140,12 @@ type msgSetupDone struct{ answers SetupAnswers }
 type setupStep int
 
 const (
-	stepStartup setupStep = iota // waiting for startup goroutine to finish
-	stepFolder                   // directory picker (multi-select)
-	stepConfirm                  // preview: dir/file counts before proceeding
+	stepStartup       setupStep = iota // waiting for startup goroutine to finish
+	stepFolder                         // directory picker (multi-select)
+	stepConfirm                        // preview: dir/file counts before proceeding
+	stepCodec                          // HEVC vs AV1 selector
+	stepQualityPreset                  // Auto-VMAF / High Quality / Balanced / Space Saver
+	stepFilmGrain                      // SVT-AV1 film grain synthesis selector (0 / 6 / 10)
 	stepBypass
 	stepForceHevc
 	stepParallelJobs
@@ -174,6 +192,11 @@ type setupModel struct {
 
 	// stepConfirm
 	scan confirmScan
+
+	// selector cursors for new AV1/quality steps
+	codecCursor  int
+	presetCursor int
+	grainCursor  int
 
 	// text input (stepParallelJobs)
 	ti textinput.Model
@@ -242,6 +265,11 @@ func newSetupModel(opts SetupOptions) setupModel {
 	gotoInput.Placeholder = startDir
 
 	m := setupModel{opts: opts, fp: fp, ti: ti, fpGotoInput: gotoInput}
+	if strings.EqualFold(opts.DefaultCodec, "av1") {
+		m.codecCursor = 1
+	}
+	m.presetCursor = initialPresetCursor(opts.DefaultQualityPreset, opts.HasVMAF)
+	m.grainCursor = initialGrainCursor(opts.DefaultFilmGrain)
 	m.fpLoadDir(startDir)
 
 	// If a startup channel is provided, always begin at stepStartup.
@@ -277,6 +305,18 @@ func (m *setupModel) nextStepAfter(s setupStep) setupStep {
 			}
 		case stepConfirm:
 			if m.opts.NeedFolder {
+				return next
+			}
+		case stepCodec:
+			if m.opts.NeedCodec {
+				return next
+			}
+		case stepQualityPreset:
+			if m.opts.NeedQualityPreset {
+				return next
+			}
+		case stepFilmGrain:
+			if m.opts.NeedFilmGrain && m.isSvtAV1Selected() {
 				return next
 			}
 		case stepBypass:
@@ -361,6 +401,12 @@ func (m setupModel) update(msg tea.Msg) (setupModel, tea.Cmd) {
 			return m.updateStepFolder(msg)
 		case stepConfirm:
 			return m.updateStepConfirm(msg)
+		case stepCodec:
+			return m.updateStepCodec(msg)
+		case stepQualityPreset:
+			return m.updateStepQualityPreset(msg)
+		case stepFilmGrain:
+			return m.updateStepFilmGrain(msg)
 		case stepBypass, stepForceHevc:
 			return m.updateStepYesNo(msg)
 		case stepParallelJobs:
@@ -493,7 +539,40 @@ func (m *setupModel) advance() {
 	}
 
 	if m.step == stepParallelJobs {
+		m.syncParallelRecommendation()
 		m.ti.Focus()
+	}
+}
+
+// activeCodecFamily returns the effective target codec ("av1" or "hevc").
+func (m *setupModel) activeCodecFamily() string {
+	if m.answers.CodecFamily != "" {
+		return m.answers.CodecFamily
+	}
+	if strings.EqualFold(m.opts.DefaultCodec, "av1") {
+		return "av1"
+	}
+	return "hevc"
+}
+
+// isSvtAV1Selected reports whether AV1 is active and resolves to libsvtav1 (CPU).
+func (m *setupModel) isSvtAV1Selected() bool {
+	if m.activeCodecFamily() != "av1" {
+		return false
+	}
+	return m.opts.AV1EncoderLabel == "" || strings.EqualFold(m.opts.AV1EncoderLabel, "libsvtav1")
+}
+
+// syncParallelRecommendation updates DefaultParallel and the input placeholder
+// to match the chosen codec family (e.g. 3 jobs for GPU HEVC vs 1 job for CPU SVT-AV1).
+func (m *setupModel) syncParallelRecommendation() {
+	if m.activeCodecFamily() == "av1" && m.opts.AV1DefaultParallel > 0 {
+		m.opts.DefaultParallel = m.opts.AV1DefaultParallel
+	} else if m.activeCodecFamily() == "hevc" && m.opts.HEVCDefaultParallel > 0 {
+		m.opts.DefaultParallel = m.opts.HEVCDefaultParallel
+	}
+	if m.opts.DefaultParallel > 0 {
+		m.ti.Placeholder = strconv.Itoa(m.opts.DefaultParallel)
 	}
 }
 
@@ -686,6 +765,12 @@ func (m setupModel) view() string {
 		b.WriteString(m.viewStepFolder(w))
 	case stepConfirm:
 		b.WriteString(m.viewStepConfirm(w))
+	case stepCodec:
+		b.WriteString(m.viewStepCodec())
+	case stepQualityPreset:
+		b.WriteString(m.viewStepQualityPreset())
+	case stepFilmGrain:
+		b.WriteString(m.viewStepFilmGrain())
 	case stepBypass, stepForceHevc:
 		b.WriteString(m.viewStepYesNo())
 	case stepParallelJobs:

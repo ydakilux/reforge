@@ -38,6 +38,165 @@ func (m setupModel) updateStepConfirm(msg tea.KeyMsg) (setupModel, tea.Cmd) {
 	return m, nil
 }
 
+type presetOption struct {
+	id    string
+	label string
+	desc  string
+}
+
+func (m setupModel) availablePresetOptions() []presetOption {
+	var opts []presetOption
+	if m.opts.HasVMAF {
+		opts = append(opts, presetOption{
+			id:    "auto_vmaf",
+			label: "Auto-VMAF 95",
+			desc:  "Automatically finds the smallest file keeping identical cinema quality (recommended)",
+		})
+	}
+	opts = append(opts,
+		presetOption{id: "high_quality", label: "High Quality", desc: "Fixed low CRF/CQ prioritizing visual transparency"},
+		presetOption{id: "balanced", label: "Balanced", desc: "Good balance between quality and size reduction"},
+		presetOption{id: "space_saver", label: "Space Saver", desc: "Aggressive compression for maximum disk space"},
+	)
+	return opts
+}
+
+func initialPresetCursor(defaultPreset string, hasVMAF bool) int {
+	p := strings.ToLower(strings.TrimSpace(defaultPreset))
+	if hasVMAF {
+		switch p {
+		case "auto_vmaf":
+			return 0
+		case "high_quality":
+			return 1
+		case "space_saver":
+			return 3
+		default:
+			return 2
+		}
+	}
+	switch p {
+	case "high_quality":
+		return 0
+	case "space_saver":
+		return 2
+	default:
+		return 1
+	}
+}
+
+var filmGrainValues = []int{0, 6, 10}
+
+func initialGrainCursor(defaultGrain int) int {
+	switch {
+	case defaultGrain >= 9:
+		return 2
+	case defaultGrain >= 3:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func (m setupModel) updateStepCodec(msg tea.KeyMsg) (setupModel, tea.Cmd) {
+	switch strings.ToLower(msg.String()) {
+	case "up", "k":
+		if m.codecCursor > 0 {
+			m.codecCursor--
+		}
+	case "down", "j":
+		if m.codecCursor < 1 {
+			m.codecCursor++
+		}
+	case "1":
+		m.answers.CodecFamily = "hevc"
+		return m.advanceAndReturn()
+	case "2":
+		m.answers.CodecFamily = "av1"
+		return m.advanceAndReturn()
+	case "enter", " ":
+		if m.codecCursor == 1 {
+			m.answers.CodecFamily = "av1"
+		} else {
+			m.answers.CodecFamily = "hevc"
+		}
+		return m.advanceAndReturn()
+	case "ctrl+c", "esc":
+		m.answers.Cancelled = true
+		m.step = stepDone
+		return m, nil
+	}
+	return m, nil
+}
+
+func (m setupModel) updateStepQualityPreset(msg tea.KeyMsg) (setupModel, tea.Cmd) {
+	opts := m.availablePresetOptions()
+	switch strings.ToLower(msg.String()) {
+	case "up", "k":
+		if m.presetCursor > 0 {
+			m.presetCursor--
+		}
+	case "down", "j":
+		if m.presetCursor < len(opts)-1 {
+			m.presetCursor++
+		}
+	case "1", "2", "3", "4":
+		idx := int(msg.String()[0] - '1')
+		if idx >= 0 && idx < len(opts) {
+			m.answers.QualityPreset = opts[idx].id
+			return m.advanceAndReturn()
+		}
+	case "enter", " ":
+		if m.presetCursor >= 0 && m.presetCursor < len(opts) {
+			m.answers.QualityPreset = opts[m.presetCursor].id
+		}
+		return m.advanceAndReturn()
+	case "ctrl+c", "esc":
+		m.answers.Cancelled = true
+		m.step = stepDone
+		return m, nil
+	}
+	return m, nil
+}
+
+func (m setupModel) updateStepFilmGrain(msg tea.KeyMsg) (setupModel, tea.Cmd) {
+	switch strings.ToLower(msg.String()) {
+	case "up", "k":
+		if m.grainCursor > 0 {
+			m.grainCursor--
+		}
+	case "down", "j":
+		if m.grainCursor < len(filmGrainValues)-1 {
+			m.grainCursor++
+		}
+	case "0", "1":
+		idx := 0
+		if msg.String() == "1" {
+			idx = 0
+		}
+		m.answers.FilmGrain = filmGrainValues[idx]
+		m.answers.FilmGrainChosen = true
+		return m.advanceAndReturn()
+	case "2":
+		m.answers.FilmGrain = filmGrainValues[1]
+		m.answers.FilmGrainChosen = true
+		return m.advanceAndReturn()
+	case "3":
+		m.answers.FilmGrain = filmGrainValues[2]
+		m.answers.FilmGrainChosen = true
+		return m.advanceAndReturn()
+	case "enter", " ":
+		m.answers.FilmGrain = filmGrainValues[m.grainCursor]
+		m.answers.FilmGrainChosen = true
+		return m.advanceAndReturn()
+	case "ctrl+c", "esc":
+		m.answers.Cancelled = true
+		m.step = stepDone
+		return m, nil
+	}
+	return m, nil
+}
+
 func (m setupModel) updateStepYesNo(msg tea.KeyMsg) (setupModel, tea.Cmd) {
 	switch strings.ToLower(msg.String()) {
 	case "y":
@@ -238,7 +397,7 @@ func (m setupModel) viewStepDriveSpaceWarn(w int) string {
 		b.WriteString(setupStyleHint.Render(fmt.Sprintf("  Output drive: %s", m.answers.OutputDrive)) + "\n")
 	}
 	b.WriteString(setupStyleHint.Render("  Worst-case estimate assumes converted files are the same size as the source.") + "\n")
-	b.WriteString(setupStyleHint.Render("  HEVC output is usually smaller, but this is not guaranteed.") + "\n\n")
+	b.WriteString(setupStyleHint.Render("  Compressed output (HEVC/AV1) is usually smaller, but this is not guaranteed.") + "\n\n")
 
 	for _, r := range m.spaceRisks {
 		short := fmt.Sprintf("  %s  free %s   need up to %s   shortfall %s",

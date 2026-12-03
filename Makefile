@@ -15,7 +15,7 @@ BENCHMARK_LINUX  := benchmark-linux
 BENCHMARK_DARWIN := benchmark-darwin
 # VERSION can be overridden on the command line: make build VERSION=1.2.3
 # Falls back to the current release tag. No sed/date required (Windows-compatible).
-VERSION          := $(shell git describe --tags --abbrev=0 2>nul || echo 0.9.1)
+VERSION          := $(shell git describe --tags --abbrev=0 2>nul || echo 0.11.0)
 VERSION          := $(patsubst v%,%,$(VERSION))
 COMMIT           := $(shell git rev-parse --short HEAD 2>nul || echo none)
 VERSION_LDFLAGS  := -X main.version=$(VERSION) -X main.commit=$(COMMIT)

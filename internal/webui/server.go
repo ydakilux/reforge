@@ -1,0 +1,929 @@
+package webui
+
+import (
+	"compress/gzip"
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/sirupsen/logrus"
+
+	"github.com/ydakilux/reforge/internal/activity"
+	cfgpkg "github.com/ydakilux/reforge/internal/config"
+	"github.com/ydakilux/reforge/internal/converter"
+	"github.com/ydakilux/reforge/internal/dashboard"
+	"github.com/ydakilux/reforge/internal/database"
+	"github.com/ydakilux/reforge/internal/types"
+)
+
+const authCookieName = "reforge_token"
+
+// DriveEntry describes one mounted storage volume exposed to the remote folder picker.
+type DriveEntry struct {
+	Root      string `json:"root"`
+	Label     string `json:"label"`
+	FreeBytes int64  `json:"freeBytes"`
+}
+
+// DirListing returns subdirectories and video file summary for GET /api/fs/list.
+type DirListing struct {
+	Path             string     `json:"path"`
+	Parent           string     `json:"parent"`
+	Subdirs          []DirChild `json:"subdirs"`
+	DirectVideoFiles int        `json:"directVideoFiles"`
+	DirectVideoBytes int64      `json:"directVideoBytes"`
+}
+
+// DirChild represents one subdirectory inside a browsed folder.
+type DirChild struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// StartRunRequest carries parameters submitted from the "New Run" web tab.
+type StartRunRequest struct {
+	Paths         []string `json:"paths"`
+	Encoder       string   `json:"encoder"`       // e.g. "auto", "auto_av1", "hevc_nvenc", "libsvtav1"
+	QualityPreset string   `json:"qualityPreset"` // "auto_vmaf", "high_quality", "balanced", "space_saver"
+	FilmGrain     int      `json:"filmGrain"`
+	ParallelJobs  int      `json:"parallelJobs"`
+	OutputDrive   string   `json:"outputDrive"` // "" = same drive as source
+	Bypass        bool     `json:"bypass"`
+	ForceHevc     bool     `json:"forceHevc"`
+	ForceAV1      bool     `json:"forceAv1"`
+	NoVerify      bool     `json:"noVerify"`
+	TargetVMAF    float64  `json:"targetVmaf"`
+	MinVMAF       float64  `json:"minVmaf"`
+	DryRun        bool     `json:"dryRun"`
+}
+
+// ConfigDTO is the editable configuration payload exposed via GET/POST /api/config.
+type ConfigDTO struct {
+	VideoEncoder       string  `json:"videoEncoder"`
+	QualityPreset      string  `json:"qualityPreset"`
+	AV1FilmGrain       int     `json:"av1FilmGrain"`
+	MaxParallelJobs    int     `json:"maxParallelJobs"`
+	MaxEncodesPerGPU   int     `json:"maxEncodesPerGpu"`
+	VerifyQuality      bool    `json:"verifyQuality"`
+	TargetVMAF         float64 `json:"targetVmaf"`
+	MinVMAF            float64 `json:"minVmaf"`
+	ExpressSetup       bool    `json:"expressSetup"`
+	DefaultOutputDrive string  `json:"defaultOutputDrive"`
+	BypassByDefault    bool    `json:"bypassByDefault"`
+	ForceHevcByDefault bool    `json:"forceHevcByDefault"`
+	ForceAV1ByDefault  bool    `json:"forceAv1ByDefault"`
+	UsePartialHash     bool    `json:"usePartialHash"`
+	DisableHWDecode    bool    `json:"disableHwDecode"`
+	ActivityMode       string  `json:"activityMode"`
+	IdleMinutes        int     `json:"idleMinutes"`
+	WebEnabled         bool    `json:"webEnabled"`
+	WebListenAddr      string  `json:"webListenAddr"`
+	HasAuthToken       bool    `json:"hasAuthToken"`
+	NewAuthToken       string  `json:"newAuthToken,omitempty"`
+	ClearAuthToken     bool    `json:"clearAuthToken,omitempty"`
+}
+
+// ConfigToDTO converts a types.Config into a safe JSON DTO (omitting the raw AuthToken).
+func ConfigToDTO(cfg types.Config) ConfigDTO {
+	return ConfigDTO{
+		VideoEncoder:       cfg.VideoEncoder,
+		QualityPreset:      cfg.QualityPreset,
+		AV1FilmGrain:       cfg.AV1FilmGrain,
+		MaxParallelJobs:    cfg.MaxParallelJobs,
+		MaxEncodesPerGPU:   cfg.MaxEncodesPerGPU,
+		VerifyQuality:      cfg.VerifyQuality,
+		TargetVMAF:         cfg.TargetVMAF,
+		MinVMAF:            cfg.MinVMAF,
+		ExpressSetup:       cfg.ExpressSetup,
+		DefaultOutputDrive: cfg.DefaultOutputDrive,
+		BypassByDefault:    cfg.BypassByDefault,
+		ForceHevcByDefault: cfg.ForceHevcByDefault,
+		ForceAV1ByDefault:  cfg.ForceAV1ByDefault,
+		UsePartialHash:     cfg.UsePartialHash,
+		DisableHWDecode:    cfg.DisableHWDecode,
+		ActivityMode:       cfg.Activity.Mode,
+		IdleMinutes:        cfg.Activity.IdleMinutes,
+		WebEnabled:         cfg.Web.Enabled,
+		WebListenAddr:      cfg.Web.ListenAddr,
+		HasAuthToken:       cfg.Web.AuthToken != "",
+	}
+}
+
+// ServerConfig configures the embedded Web UI HTTP/SSE server.
+type ServerConfig struct {
+	ListenAddr       string
+	AuthToken        string
+	Hub              *Hub
+	StoreProvider    func() (database.Store, func(), error)
+	DrivesProvider   func() []DriveEntry
+	VideoExtensions  []string
+	OnControl        func(action string) error
+	OnStartRun       func(req StartRunRequest) error
+	OnActivityConfig func(mode string, idleMinutes int) (activity.Status, error)
+	OnGetConfig      func() (types.Config, error)
+	OnSaveConfig     func(dto ConfigDTO) (types.Config, bool, error)
+	OnRunAdvisor     func(ctx context.Context) (*AdvisorReport, error)
+	Logger           *logrus.Logger
+}
+
+// Server hosts the embedded HTTP + SSE remote monitoring and control interface.
+type Server struct {
+	cfg      ServerConfig
+	listener net.Listener
+	httpSrv  *http.Server
+	extMap   map[string]bool
+}
+
+// NewServer constructs and binds a new Web UI Server on cfg.ListenAddr.
+// Call Start() to begin serving requests in the background and Shutdown() to stop cleanly.
+func NewServer(cfg ServerConfig) (*Server, error) {
+	addr := strings.TrimSpace(cfg.ListenAddr)
+	if addr == "" {
+		addr = "0.0.0.0:8300"
+	}
+	cfg.ListenAddr = addr
+
+	extMap := make(map[string]bool, len(cfg.VideoExtensions))
+	for _, ext := range cfg.VideoExtensions {
+		extMap[strings.ToLower(ext)] = true
+	}
+	if len(extMap) == 0 {
+		for _, ext := range []string{".mp4", ".mkv", ".avi", ".mov", ".wmv", ".m4v", ".ts", ".m2ts", ".webm"} {
+			extMap[ext] = true
+		}
+	}
+
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("listen on %s: %w", addr, err)
+	}
+
+	s := &Server{
+		cfg:      cfg,
+		listener: ln,
+		extMap:   extMap,
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", s.handleIndex)
+	mux.HandleFunc("/api/auth/check", s.handleAuthCheck)
+	mux.HandleFunc("/api/auth/login", s.handleAuthLogin)
+	mux.HandleFunc("/api/auth/logout", s.handleAuthLogout)
+	mux.HandleFunc("/api/status", s.requireAuth(s.handleStatus))
+	mux.HandleFunc("/api/events", s.requireAuth(s.handleEvents))
+	mux.HandleFunc("/api/control", s.requireAuth(s.handleControl))
+	mux.HandleFunc("/api/activity", s.requireAuth(s.handleActivity))
+	mux.HandleFunc("/api/config", s.requireAuth(s.handleConfig))
+	mux.HandleFunc("/api/advisor/run", s.requireAuth(s.handleAdvisorRun))
+	mux.HandleFunc("/api/queue", s.requireAuth(s.handleQueue))
+	mux.HandleFunc("/api/queue/remove", s.requireAuth(s.handleQueueRemove))
+	mux.HandleFunc("/api/runs/start", s.requireAuth(s.handleStartRun))
+	mux.HandleFunc("/api/runs", s.requireAuth(s.handleRuns))
+	mux.HandleFunc("/api/runs/", s.requireAuth(s.handleRunFiles))
+	mux.HandleFunc("/api/dashboard", s.requireAuth(s.handleDashboard))
+	mux.HandleFunc("/api/fs/drives", s.requireAuth(s.handleDrives))
+	mux.HandleFunc("/api/fs/list", s.requireAuth(s.handleFSList))
+
+	s.httpSrv = &http.Server{
+		Handler:           s.securityHeaders(gzipMiddleware(mux)),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+
+	if cfg.Hub != nil {
+		cfg.Hub.SetHooks(cfg.OnControl != nil, cfg.OnStartRun != nil)
+	}
+
+	return s, nil
+}
+
+// Start begins serving HTTP requests in a background goroutine.
+func (s *Server) Start() {
+	go func() {
+		err := s.httpSrv.Serve(s.listener)
+		if err != nil && !errors.Is(err, http.ErrServerClosed) && s.cfg.Logger != nil {
+			s.cfg.Logger.Warnf("Web server stopped with error: %v", err)
+		}
+	}()
+}
+
+// Shutdown gracefully stops the HTTP server and closes active connections.
+func (s *Server) Shutdown(ctx context.Context) error {
+	return s.httpSrv.Shutdown(ctx)
+}
+
+// Addr returns the bound TCP address (useful when ListenAddr used port :0 in tests).
+func (s *Server) Addr() string {
+	return s.listener.Addr().String()
+}
+
+// DisplayURLs returns human-friendly HTTP URLs (preferring LAN IPv4 addresses when
+// bound to 0.0.0.0 / ::) suitable for displaying in the TUI header and logs.
+func (s *Server) DisplayURLs() []string {
+	host, port, err := net.SplitHostPort(s.listener.Addr().String())
+	if err != nil {
+		return []string{"http://" + s.listener.Addr().String()}
+	}
+	if host != "" && host != "0.0.0.0" && host != "::" && host != "[::]" {
+		return []string{fmt.Sprintf("http://%s:%s", host, port)}
+	}
+
+	var urls []string
+	ifaces, _ := net.Interfaces()
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		nameLower := strings.ToLower(iface.Name)
+		if strings.Contains(nameLower, "vethernet") || strings.Contains(nameLower, "wsl") || strings.Contains(nameLower, "docker") {
+			continue
+		}
+		addrs, _ := iface.Addrs()
+		for _, a := range addrs {
+			ipNet, ok := a.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			ip4 := ipNet.IP.To4()
+			if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() {
+				continue
+			}
+			urls = append(urls, fmt.Sprintf("http://%s:%s", ip4.String(), port))
+		}
+	}
+	urls = append(urls, fmt.Sprintf("http://localhost:%s", port))
+	return urls
+}
+
+// PrimaryURL returns the primary LAN (or localhost) URL for compact TUI display.
+func (s *Server) PrimaryURL() string {
+	urls := s.DisplayURLs()
+	if len(urls) > 0 {
+		return urls[0]
+	}
+	return "http://" + s.Addr()
+}
+
+// ── Middleware & Auth ────────────────────────────────────────────────────────
+
+func (s *Server) securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) isAuthenticated(r *http.Request) bool {
+	expected := s.cfg.AuthToken
+	if expected == "" {
+		return true
+	}
+	check := func(candidate string) bool {
+		if len(candidate) != len(expected) {
+			return false
+		}
+		return subtle.ConstantTimeCompare([]byte(candidate), []byte(expected)) == 1
+	}
+
+	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
+		if check(strings.TrimPrefix(auth, "Bearer ")) {
+			return true
+		}
+	}
+	if c, err := r.Cookie(authCookieName); err == nil && check(c.Value) {
+		return true
+	}
+	if q := r.URL.Query().Get("token"); q != "" && check(q) {
+		return true
+	}
+	return false
+}
+
+func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.isAuthenticated(r) {
+			writeJSONError(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (s *Server) handleAuthCheck(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]bool{
+		"authRequired":  s.cfg.AuthToken != "",
+		"authenticated": s.isAuthenticated(r),
+	})
+}
+
+func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	var body struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if s.cfg.AuthToken != "" {
+		if len(body.Token) != len(s.cfg.AuthToken) ||
+			subtle.ConstantTimeCompare([]byte(body.Token), []byte(s.cfg.AuthToken)) != 1 {
+			writeJSONError(w, http.StatusUnauthorized, "invalid token or PIN")
+			return
+		}
+	}
+	isHTTPS := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	http.SetCookie(w, &http.Cookie{
+		Name:     authCookieName,
+		Value:    body.Token,
+		Path:     "/",
+		HttpOnly: true,
+		Secure:   isHTTPS,
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   30 * 24 * 3600,
+	})
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     authCookieName,
+		Value:    "",
+		Path:     "/",
+		HttpOnly: true,
+		MaxAge:   -1,
+	})
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+// ── Handlers ─────────────────────────────────────────────────────────────────
+
+func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path != "/" && r.URL.Path != "/index.html" {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write([]byte(webUIHTML))
+}
+
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.Hub == nil {
+		writeJSON(w, http.StatusOK, Snapshot{State: StateIdle})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.cfg.Hub.Snapshot())
+}
+
+func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeJSONError(w, http.StatusInternalServerError, "streaming unsupported")
+		return
+	}
+
+	// Explicit headers to disable buffering on Nginx / Nginx Proxy Manager / Caddy / Traefik / Cloudflare.
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache, no-transform")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	sendSnapshot := func() error {
+		var snap Snapshot
+		if s.cfg.Hub != nil {
+			snap = s.cfg.Hub.Snapshot()
+		} else {
+			snap = Snapshot{State: StateIdle}
+		}
+		b, err := json.Marshal(snap)
+		if err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(w, "event: status\ndata: %s\n\n", b); err != nil {
+			return err
+		}
+		flusher.Flush()
+		return nil
+	}
+
+	if err := sendSnapshot(); err != nil {
+		return
+	}
+
+	var (
+		subCh <-chan struct{}
+		unsub = func() {}
+	)
+	if s.cfg.Hub != nil {
+		subCh, unsub = s.cfg.Hub.Subscribe()
+	}
+	defer unsub()
+
+	ticker := time.NewTicker(1 * time.Second)
+	defer ticker.Stop()
+
+	keepAlive := time.NewTicker(15 * time.Second)
+	defer keepAlive.Stop()
+
+	dirty := false
+	lastPush := time.Now()
+
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-subCh:
+			dirty = true
+			if time.Since(lastPush) >= 350*time.Millisecond {
+				if err := sendSnapshot(); err != nil {
+					return
+				}
+				dirty = false
+				lastPush = time.Now()
+			}
+		case <-ticker.C:
+			busy := s.cfg.Hub != nil && s.cfg.Hub.IsBusy()
+			if dirty || busy {
+				if err := sendSnapshot(); err != nil {
+					return
+				}
+				dirty = false
+				lastPush = time.Now()
+			}
+		case <-keepAlive.C:
+			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+		}
+	}
+}
+
+func (s *Server) handleControl(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	if s.cfg.OnControl == nil {
+		writeJSONError(w, http.StatusConflict, "no active controllable run")
+		return
+	}
+	var req struct {
+		Action string `json:"action"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	switch req.Action {
+	case "pause", "resume", "toggle_pause", "stop_after_current", "stop_now":
+	default:
+		writeJSONError(w, http.StatusBadRequest, "unknown control action: "+req.Action)
+		return
+	}
+	if err := s.cfg.OnControl(req.Action); err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		if s.cfg.Hub == nil {
+			writeJSON(w, http.StatusOK, activity.Status{Mode: activity.ModeEco, IdleMinutes: 3, Effective: "full"})
+			return
+		}
+		writeJSON(w, http.StatusOK, s.cfg.Hub.Snapshot().Activity)
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "GET or POST required")
+		return
+	}
+	if s.cfg.OnActivityConfig == nil {
+		writeJSONError(w, http.StatusConflict, "activity mode configuration unavailable")
+		return
+	}
+	var body struct {
+		Mode        string `json:"mode"`
+		IdleMinutes int    `json:"idleMinutes"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if !activity.ValidMode(body.Mode) {
+		writeJSONError(w, http.StatusBadRequest, "invalid activity mode (expected eco, pause, or off)")
+		return
+	}
+	if body.IdleMinutes < 0 || body.IdleMinutes > 120 {
+		writeJSONError(w, http.StatusBadRequest, "idleMinutes must be between 1 and 120")
+		return
+	}
+	st, err := s.cfg.OnActivityConfig(body.Mode, body.IdleMinutes)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		if s.cfg.OnGetConfig == nil {
+			writeJSONError(w, http.StatusConflict, "configuration endpoint unavailable")
+			return
+		}
+		cfg, err := s.cfg.OnGetConfig()
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, ConfigToDTO(cfg))
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "GET or POST required")
+		return
+	}
+	if s.cfg.OnSaveConfig == nil {
+		writeJSONError(w, http.StatusConflict, "saving configuration is unavailable")
+		return
+	}
+	var dto ConfigDTO
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&dto); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	if err := cfgpkg.ValidateEncoder(dto.VideoEncoder); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if dto.QualityPreset != "" {
+		valid := false
+		for _, p := range cfgpkg.ValidQualityPresets() {
+			if strings.EqualFold(dto.QualityPreset, p) {
+				dto.QualityPreset = p
+				valid = true
+				break
+			}
+		}
+		if !valid {
+			writeJSONError(w, http.StatusBadRequest, "invalid quality preset: "+dto.QualityPreset)
+			return
+		}
+	}
+	if !activity.ValidMode(dto.ActivityMode) {
+		writeJSONError(w, http.StatusBadRequest, "invalid activity mode (expected eco, pause, or off)")
+		return
+	}
+	if dto.IdleMinutes < 1 || dto.IdleMinutes > 120 {
+		writeJSONError(w, http.StatusBadRequest, "idleMinutes must be between 1 and 120")
+		return
+	}
+	if dto.TargetVMAF < 70 || dto.TargetVMAF > 99.5 {
+		writeJSONError(w, http.StatusBadRequest, "targetVmaf must be between 70 and 99.5")
+		return
+	}
+	if dto.MinVMAF < 60 || dto.MinVMAF > 99 {
+		writeJSONError(w, http.StatusBadRequest, "minVmaf must be between 60 and 99")
+		return
+	}
+	if dto.AV1FilmGrain < 0 || dto.AV1FilmGrain > 50 {
+		writeJSONError(w, http.StatusBadRequest, "av1FilmGrain must be between 0 and 50")
+		return
+	}
+	if dto.MaxParallelJobs < 0 || dto.MaxParallelJobs > 8 {
+		writeJSONError(w, http.StatusBadRequest, "maxParallelJobs must be between 0 and 8")
+		return
+	}
+
+	updated, restartReq, err := s.cfg.OnSaveConfig(dto)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"ok":              true,
+		"restartRequired": restartReq,
+		"config":          ConfigToDTO(updated),
+	})
+}
+
+func (s *Server) handleAdvisorRun(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	if s.cfg.OnRunAdvisor == nil {
+		writeJSONError(w, http.StatusConflict, "PC hardware advisor unavailable")
+		return
+	}
+	report, err := s.cfg.OnRunAdvisor(r.Context())
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
+}
+
+func (s *Server) handleQueue(w http.ResponseWriter, _ *http.Request) {
+	if s.cfg.Hub == nil {
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"files":   []QueueFileItem{},
+			"batches": []QueuedBatch{},
+		})
+		return
+	}
+	snap := s.cfg.Hub.Snapshot()
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"files":   s.cfg.Hub.AllWaitingFiles(),
+		"batches": snap.QueuedBatches,
+	})
+}
+
+func (s *Server) handleQueueRemove(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	var body struct {
+		ID uint64 `json:"id"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil || body.ID == 0 {
+		writeJSONError(w, http.StatusBadRequest, "valid batch id required")
+		return
+	}
+	if s.cfg.Hub == nil || !s.cfg.Hub.RemoveQueuedBatch(body.ID) {
+		writeJSONError(w, http.StatusNotFound, "queued batch not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "POST required")
+		return
+	}
+	if s.cfg.OnStartRun == nil {
+		writeJSONError(w, http.StatusConflict, "starting new runs remotely is unavailable")
+		return
+	}
+	var req StartRunRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	if len(req.Paths) == 0 {
+		writeJSONError(w, http.StatusBadRequest, "at least one input folder or file path is required")
+		return
+	}
+	for _, p := range req.Paths {
+		if _, err := os.Stat(p); err != nil {
+			writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("path not accessible (%s): %v", p, err))
+			return
+		}
+	}
+	if s.cfg.Hub != nil && s.cfg.Hub.IsBusy() {
+		b := s.cfg.Hub.EnqueueBatch(req)
+		writeJSON(w, http.StatusAccepted, map[string]interface{}{
+			"ok":      true,
+			"queued":  true,
+			"batchId": b.ID,
+		})
+		return
+	}
+	if err := s.cfg.OnStartRun(req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]interface{}{
+		"ok":     true,
+		"queued": false,
+	})
+}
+
+func (s *Server) withStore(w http.ResponseWriter, fn func(store database.Store)) {
+	if s.cfg.StoreProvider == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "database unavailable")
+		return
+	}
+	store, cleanup, err := s.cfg.StoreProvider()
+	if err != nil || store == nil {
+		msg := "database unavailable"
+		if err != nil {
+			msg = err.Error()
+		}
+		writeJSONError(w, http.StatusServiceUnavailable, msg)
+		return
+	}
+	if cleanup != nil {
+		defer cleanup()
+	}
+	fn(store)
+}
+
+func (s *Server) handleRuns(w http.ResponseWriter, r *http.Request) {
+	limit := 50
+	if q := r.URL.Query().Get("limit"); q != "" {
+		if n, err := strconv.Atoi(q); err == nil && n > 0 && n <= 500 {
+			limit = n
+		}
+	}
+	s.withStore(w, func(store database.Store) {
+		runs, err := store.GetRuns(r.Context(), limit)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if runs == nil {
+			runs = []database.RunSummary{}
+		}
+		writeJSON(w, http.StatusOK, runs)
+	})
+}
+
+func (s *Server) handleRunFiles(w http.ResponseWriter, r *http.Request) {
+	// Path format: /api/runs/{id}/files or /api/runs/{id}/concurrency
+	rest := strings.TrimPrefix(r.URL.Path, "/api/runs/")
+	parts := strings.Split(strings.Trim(rest, "/"), "/")
+	if len(parts) < 1 {
+		http.NotFound(w, r)
+		return
+	}
+	runID, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil || runID <= 0 {
+		writeJSONError(w, http.StatusBadRequest, "invalid run ID")
+		return
+	}
+	if len(parts) >= 2 && parts[1] == "concurrency" {
+		s.withStore(w, func(store database.Store) {
+			samples, err := store.GetRunConcurrency(r.Context(), runID)
+			if err != nil {
+				writeJSONError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			if samples == nil {
+				samples = []database.ConcurrencySample{}
+			}
+			writeJSON(w, http.StatusOK, samples)
+		})
+		return
+	}
+	s.withStore(w, func(store database.Store) {
+		files, err := store.GetRunFiles(r.Context(), runID)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if files == nil {
+			files = []database.RunFileRecord{}
+		}
+		writeJSON(w, http.StatusOK, files)
+	})
+}
+
+func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
+	s.withStore(w, func(store database.Store) {
+		data, err := dashboard.CollectData(r.Context(), store)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, data)
+	})
+}
+
+func (s *Server) handleDrives(w http.ResponseWriter, _ *http.Request) {
+	var drives []DriveEntry
+	if s.cfg.DrivesProvider != nil {
+		drives = s.cfg.DrivesProvider()
+	}
+	if drives == nil {
+		drives = []DriveEntry{}
+	}
+	writeJSON(w, http.StatusOK, drives)
+}
+
+func (s *Server) handleFSList(w http.ResponseWriter, r *http.Request) {
+	rawPath := strings.TrimSpace(r.URL.Query().Get("path"))
+	if rawPath == "" {
+		writeJSONError(w, http.StatusBadRequest, "path query parameter required")
+		return
+	}
+	clean := filepath.Clean(rawPath)
+	if runtime.GOOS == "windows" && len(clean) == 2 && clean[1] == ':' {
+		clean += `\`
+	}
+	if !filepath.IsAbs(clean) {
+		writeJSONError(w, http.StatusBadRequest, "absolute path required")
+		return
+	}
+
+	entries, err := os.ReadDir(clean)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("cannot read directory: %v", err))
+		return
+	}
+
+	var (
+		subdirs    []DirChild
+		videoCount int
+		videoBytes int64
+	)
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		upper := strings.ToUpper(name)
+		if upper == "$RECYCLE.BIN" || upper == "SYSTEM VOLUME INFORMATION" || strings.EqualFold(name, converter.OutputDirName) {
+			continue
+		}
+		if e.IsDir() {
+			subdirs = append(subdirs, DirChild{
+				Name: name,
+				Path: filepath.Join(clean, name),
+			})
+			continue
+		}
+		if s.extMap[strings.ToLower(filepath.Ext(name))] {
+			videoCount++
+			if info, err := e.Info(); err == nil {
+				videoBytes += info.Size()
+			}
+		}
+	}
+
+	sort.Slice(subdirs, func(i, j int) bool {
+		return strings.ToLower(subdirs[i].Name) < strings.ToLower(subdirs[j].Name)
+	})
+	if subdirs == nil {
+		subdirs = []DirChild{}
+	}
+
+	parent := filepath.Dir(clean)
+	if parent == clean {
+		parent = ""
+	}
+
+	writeJSON(w, http.StatusOK, DirListing{
+		Path:             clean,
+		Parent:           parent,
+		Subdirs:          subdirs,
+		DirectVideoFiles: videoCount,
+		DirectVideoBytes: videoBytes,
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v interface{}) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeJSONError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+type gzipResponseWriter struct {
+	http.ResponseWriter
+	Writer io.Writer
+}
+
+func (g *gzipResponseWriter) Write(b []byte) (int, error) {
+	return g.Writer.Write(b)
+}
+
+func gzipMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/events" || !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Add("Vary", "Accept-Encoding")
+		gz := gzip.NewWriter(w)
+		defer gz.Close()
+		next.ServeHTTP(&gzipResponseWriter{ResponseWriter: w, Writer: gz}, r)
+	})
+}

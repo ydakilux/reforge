@@ -85,6 +85,12 @@ func collectData(ctx context.Context, store database.Store) (*DashboardData, err
 	return data, nil
 }
 
+// CollectData gathers all aggregate, timeline, format, recent, error, and
+// not-beneficial metrics from store for dashboard rendering or JSON API responses.
+func CollectData(ctx context.Context, store database.Store) (*DashboardData, error) {
+	return collectData(ctx, store)
+}
+
 func Generate(ctx context.Context, store database.Store, outputPath string) (string, error) {
 	data, err := collectData(ctx, store)
 	if err != nil {

@@ -1,21 +1,23 @@
 # Reforge
 
-A high-performance CLI batch video conversion tool for Windows that converts videos to HEVC/H.265 format with GPU auto-detection, intelligent caching, concurrent processing, and detailed conversion reporting.
+A high-performance CLI batch video conversion tool for Windows and Linux that converts videos to **HEVC/H.265** or **AV1** (10-bit) with GPU auto-detection, VMAF/SSIM objective quality verification, Auto-CRF calibration, Dolby Vision protection, intelligent SQLite caching, concurrent processing, and interactive reporting.
 
 ## ✨ Key Features
 
 - **🎬 Batch Conversion** - Process entire directories of videos automatically
-- **⚡ HEVC/H.265 Encoding** - Significant file size reduction with maintained quality
-- **🖥️ GPU Auto-Detection** - Automatically finds and uses the best available hardware encoder
+- **⚡ 10-bit HEVC & AV1 Encoding** - Cinema-grade `libsvtav1` (with Film Grain Synthesis), `libx265`, and hardware encoders (`hevc_nvenc`, `av1_nvenc`, `hevc_amf`, `av1_amf`, `hevc_qsv`, `av1_qsv`)
+- **🔬 VMAF / SSIM Quality Engine** - Smart-sampled post-encode verification (`min_vmaf` safety floor) + `auto_vmaf` pre-encode binary search targeting VMAF 95
+- **🌐 Live Remote Web Server & Control** - Built-in HTTP + SSE Web UI (`0.0.0.0:8300`, LAN & reverse-proxy ready) for live progress monitoring, remote Pause/Resume/Stop, Runs History, ECharts analytics, and remote batch launching (`reforge serve`)
+- **🛡️ Dolby Vision & HDR10 Safety** - Automatically skips Dolby Vision streams to prevent dynamic RPU metadata loss while preserving static HDR10 colour tags
+- **🖥️ GPU Auto-Detection** - Automatically finds and uses the best available hardware encoder for HEVC (`auto`) or AV1 (`auto_av1`)
 - **🔄 Smart Caching** - SQLite database with BLAKE3 hashing prevents re-processing
 - **🚀 Concurrent Processing** - Producer-consumer pipeline for efficient batch operations
-- **📊 Detailed Reporting** - Per-file conversion statistics with size comparisons
+- **📊 Detailed Reporting** - Per-file conversion statistics with size comparisons, effective CRF/CQ, and VMAF scores
 - **🔍 Query Subcommands** - Built-in `stats`, `errors`, `recent`, `not-beneficial`, `formats`, `space-saved`, `dashboard`
 - **📜 Runs Browser** - Run with no arguments to open an interactive menu; the **Recent runs** entry opens a two-pane browser grouping every conversion into the run that produced it
-- **🎯 Quality Presets** - Configurable quality settings (high_quality, balanced, space_saver)
+- **🎯 Quality Presets** - Configurable quality settings (`auto_vmaf`, `high_quality`, `balanced`, `space_saver`)
 - **📁 Directory Preservation** - Maintains folder structure from dropped directory onwards
 - **🧹 Smart Output** - Only creates directories when conversions succeed
-- **🎮 Multiple Encoders** - NVIDIA NVENC, AMD AMF, Intel QSV, and CPU libx265
 - **📝 Optional Seq Logging** - Integration with Seq for centralized logging
 - **🖥️ Windows Optimized** - Auto-opens output folders after completion
 
@@ -26,19 +28,24 @@ The tool automatically detects your GPU and picks the fastest available encoder:
 1. **Probes hardware** at startup for NVIDIA NVENC, AMD AMF, and Intel QSV support
 2. **Trial-encodes a short clip** to verify the encoder actually works (not just reported as available)
 3. **Benchmarks GPU speed** and caches results so future runs start instantly
-4. **Falls back to CPU** (`libx265`) if no working GPU encoder is found
+4. **Falls back to CPU** (`libx265` for HEVC, `libsvtav1` for AV1) if no working GPU encoder is found
 
-You don't need to configure anything. Just run the tool and it picks the best option. If you want a specific encoder, use `--encoder` to override.
+You don't need to configure anything. In interactive mode, the setup wizard lets you choose between **HEVC / H.265** and **AV1**, select a quality preset (including **Auto-VMAF 95**), and optionally enable **SVT-AV1 Film Grain Synthesis**. If you want a specific encoder on the CLI, use `--encoder` to override.
 
 ### Supported Encoders
 
-| Encoder | Hardware | Quality Flag | Speed | Notes |
-|---------|----------|-------------|-------|-------|
-| `auto` | (detect) | (varies) | Best available | **Default.** Picks the fastest working encoder |
-| `hevc_nvenc` | NVIDIA GPU | `-cq` | Fastest | Requires NVIDIA drivers with NVENC support |
-| `hevc_amf` | AMD GPU | `-qp_i`/`-qp_p` | Fast | Requires AMD drivers with AMF support |
-| `hevc_qsv` | Intel GPU | `-global_quality` | Fast | Requires Intel GPU with Quick Sync |
-| `libx265` | CPU | `-crf` | Slowest | Always available, most compatible |
+| Encoder | Codec | Hardware | Quality Flag | Speed | Notes |
+|---------|-------|----------|-------------|-------|-------|
+| `auto` | HEVC | (detect) | (varies) | Best HEVC | **Default.** Picks fastest working HEVC GPU, else `libx265` |
+| `auto_av1` | AV1 | (detect) | (varies) | Best AV1 | Picks fastest working AV1 GPU (RTX 40+/RDNA3+/Arc), else `libsvtav1` |
+| `hevc_nvenc` | HEVC | NVIDIA GPU | `-cq` (10-bit) | Fastest | HQ VBR + Spatial/Temporal AQ + Lookahead 32 |
+| `hevc_amf` | HEVC | AMD GPU | `-qp_i`/`-qp_p` (10-bit) | Fast | Requires AMD drivers with AMF support |
+| `hevc_qsv` | HEVC | Intel GPU | `-global_quality` (10-bit) | Fast | Requires Intel GPU with Quick Sync |
+| `libx265` | HEVC | CPU | `-crf` (10-bit) | Slow | `Main10` + `aq-mode=3` dark-scene protection |
+| `av1_nvenc` | AV1 | NVIDIA RTX 40+ | `-cq` (10-bit) | Fastest | Ada Lovelace / Blackwell NVENC AV1 |
+| `av1_amf` | AV1 | AMD RX 7000+ | `-qp_i`/`-qp_p` (10-bit) | Fast | RDNA3+ AMF AV1 |
+| `av1_qsv` | AV1 | Intel Arc / Ultra | `-global_quality` (10-bit) | Fast | Intel Arc / Core Ultra QSV AV1 |
+| `libsvtav1` | AV1 | CPU | `-crf` (10-bit) | Medium | Reference cinema AV1 (`tune=0`, QM, optional Film Grain) |
 
 ### Multi-GPU (NVIDIA)
 
@@ -130,20 +137,52 @@ reforge.exe [flags] <directory>
 |------|---------|-------------|
 | `--config` | `reforge.json` | Path to config file |
 | `--dry-run` | `false` | Preview mode, no actual conversion |
-| `--encoder` | `auto` | Encoder: `auto`, `hevc_nvenc`, `hevc_amf`, `hevc_qsv`, `libx265` |
+| `--encoder` | `auto` | Encoder: `auto`, `auto_av1`, `hevc_nvenc`, `hevc_amf`, `hevc_qsv`, `libx265`, `av1_nvenc`, `av1_amf`, `av1_qsv`, `libsvtav1` |
+| `--preset` | *(config)* | Quality preset: `auto_vmaf`, `high_quality`, `balanced`, `space_saver` |
+| `--auto-crf` | `false` | Shortcut for `--preset auto_vmaf` (per-file VMAF binary search) |
+| `--target-vmaf` | `95.0` | Target VMAF score when using `--auto-crf` / `auto_vmaf` |
+| `--min-vmaf` | `92.0` | Minimum acceptable post-encode VMAF score (discards output as `low_quality` if below) |
+| `--no-verify` | `false` | Skip post-encode VMAF/SSIM quality verification |
+| `--film-grain` | *(config)* | SVT-AV1 film grain synthesis level `0–50` (`0` = off, `6` = light cinema, `10` = strong) |
 | `--bypass` | `false` | Re-convert files already recorded in the cache database |
-| `--force-hevc` | `false` | Re-compress files that are already H.265/HEVC (also overrides an earlier "already HEVC" skip; files already converted or marked not beneficial are still skipped unless `--bypass` is set) |
+| `--force-hevc` | `false` | Re-compress files that are already H.265/HEVC (when targeting HEVC or AV1) |
+| `--force-av1` | `false` | Re-compress files that are already AV1 (when targeting AV1) |
 | `--same-drive` | `false` | Write output to the same drive as source (skips drive prompt) |
 | `--jobs` | `0` | Parallel conversion jobs; `0` uses benchmark recommendation |
 | `--non-interactive` | `false` | Disable interactive prompts (auto-fallback to CPU on GPU failure) |
 | `--rebenchmark` | `false` | Force GPU benchmark even if cached results exist |
+| `--web` / `--no-web` | `true` (config) | Enable or disable the embedded HTTP/SSE Web UI during conversion |
+| `--web-addr` | `0.0.0.0:8300` | Bind address for the embedded Web UI server |
+| `--web-token` | `""` | Optional PIN / Bearer token required to unlock the Web UI |
+| `--activity-mode` | `eco` (config) | PC-in-use adaptive mode: `eco` (low priority, 1 job), `pause` (suspend FFmpeg), `off` (always 100%) |
+| `--idle-minutes` | `3` (config) | Minutes of keyboard/mouse inactivity before restoring 100% speed |
 | `--db-path` | `conversions.db` (next to exe) | Path to SQLite conversion database |
+
+### 🌐 Remote Web UI & `reforge serve`
+
+By default (`"web": { "enabled": true, "listen_addr": "0.0.0.0:8300" }`), Reforge starts an embedded HTTP + Server-Sent Events (SSE) web server accessible from your browser, smartphone on LAN, or behind a reverse proxy:
+
+- **Companion Mode (automatic during any run)**: displays `http://<LAN-IP>:8300` in the TUI header; Pause / Resume / Finish Current / Cancel Now stay synchronized in real time between your browser and the terminal TUI. After a run finishes, the Web UI stays active until you press **`Esc`** (or `q`) on the TUI summary screen so you can queue or launch follow-up batches from your browser.
+- **5-tab Responsive Web Interface (FR / EN i18n + Hash URLs `#live`, `#launch`, `#runs/<id>`, `#dashboard`, `#config`)**:
+  - **Live**: real-time SSE progress, in-place progress bars, incremental log, live waiting queue, 30-minute rolling concurrency step chart, and live PC Activity Mode switcher.
+  - **New Run**: remote drive & folder browser pre-filled from `reforge.json` defaults.
+  - **Runs History**: per-run source folders, folder-grouped file list, and **Active Workers / Configured Max** step chart over time.
+  - **Stats & Dashboard**: ECharts daily timeline with date range pickers & zoom, breakdown donut, format chart, and recent conversions.
+  - **Settings**: edit and save `reforge.json` defaults + **Test this PC & Recommend** benchmark (`POST /api/advisor/run`).
+- **Persistent Daemon Mode (`reforge serve`)**:
+  ```bash
+  reforge.exe serve                           # Listen on 0.0.0.0:8300
+  reforge.exe serve --addr 0.0.0.0:8300 --token 1234 --open
+  ```
+- **Reverse Proxy & Performance Ready**: Gzip compression for HTML/JSON, `X-Accel-Buffering: no` and `Cache-Control: no-cache, no-transform` on `/api/events` for unbuffered SSE behind Nginx, Nginx Proxy Manager, Caddy, or Traefik.
 
 ### Interactive Menu
 
 Running `reforge.exe` with no arguments opens an interactive launcher menu instead of starting a conversion. From the menu you can:
 
-- **Start conversion** — fall through to the normal conversion flow
+- **Start conversion** — fall through to the normal conversion flow (Express Mode asks only for folder and output drive when defaults are saved)
+- **Web remote server** — start `reforge serve`
+- **Test PC & Recommend** — benchmark this PC's encoders (~10s) and apply the recommended Fast GPU or Archive AV1 profile to `reforge.json`
 - **Recent runs** — open the two-pane runs browser (Tab to switch pane, PgUp/PgDn to scroll, Esc to return)
 - **Stats / Errors / Recent / Not beneficial / Formats / Space saved / Dashboard** — same output as the subcommands below, rendered into a scrollable viewport
 - **Quit**
@@ -155,6 +194,8 @@ The menu loops until you pick *Start conversion* or *Quit*, so you can browse mu
 Query the conversion database without running a conversion:
 
 ```bash
+reforge.exe serve                        # Start persistent remote Web UI server on 0.0.0.0:8300
+reforge.exe serve --addr 0.0.0.0:8300 --token 1234  # Start remote server with PIN protection
 reforge.exe stats                        # Overall conversion statistics
 reforge.exe errors                       # List failed conversions
 reforge.exe recent                       # Show 10 most recent conversions
@@ -221,11 +262,24 @@ When a GPU encoder fails mid-conversion, the tool asks whether to retry with CPU
 | Key | Action |
 |-----|--------|
 | `p` | Pause / resume (running FFmpeg processes are suspended; timers and ETA exclude paused time) |
+| `e` | Cycle the PC-in-use mode: `eco` → `auto-pause` → `100%` |
 | `s` | Finish the current files, then stop (also works while paused) |
 | `q` / `Ctrl+C` | Cancel everything now — asks for confirmation (`y` or a second `Ctrl+C`); any other key keeps going |
 | `↑` `↓` `PgUp` `PgDn` `G` | Scroll the log |
 
 A cancelled file is not recorded as an error and its temporary file is removed, so it is picked up again on the next run.
+
+### 🖥 Using the PC while converting (adaptive mode)
+
+Reforge watches keyboard/mouse input and fullscreen games/videos. While someone uses the PC:
+
+| `activity.mode` | Behaviour while the PC is in use |
+|-----------------|-----------------------------------|
+| `eco` *(default)* | FFmpeg runs at idle priority + EcoQoS on the upper half of the logical CPUs, with only 1 active job (frees GPU/NVENC) |
+| `pause` | FFmpeg processes are suspended (0% CPU/GPU) — a manual `[p]` pause is never overridden |
+| `off` | Always 100% |
+
+Full speed is restored after `activity.idle_minutes` (default `3`) of inactivity. Set it in `reforge.json` (`"activity": {"mode": "eco", "idle_minutes": 3}`), with `--activity-mode` / `--idle-minutes`, with `[e]` in the TUI, or live from the **Mode d'activité PC** card in the Web UI.
 
 ## ⚙️ Configuration
 
@@ -256,8 +310,14 @@ The tool auto-creates `reforge.json` on first run. Here is the full set of avail
 
 | Field | Default | Description |
 |-------|---------|-------------|
-| `video_encoder` | `"auto"` | Encoder to use: `auto`, `hevc_nvenc`, `hevc_amf`, `hevc_qsv`, `libx265` |
-| `quality_preset` | `"balanced"` | Encoding quality: `high_quality`, `balanced`, `space_saver` |
+| `video_encoder` | `"auto"` | Encoder to use: `auto`, `auto_av1`, `hevc_nvenc`, `hevc_amf`, `hevc_qsv`, `libx265`, `av1_nvenc`, `av1_amf`, `av1_qsv`, `libsvtav1` |
+| `quality_preset` | `"auto_vmaf"` | Encoding quality: `auto_vmaf`, `high_quality`, `balanced`, `space_saver` |
+| `verify_quality` | `true` | Verify output VMAF/SSIM score before keeping converted files |
+| `target_vmaf` / `min_vmaf` | `95.0` / `92.0` | Target VMAF for `auto_vmaf` and minimum acceptable VMAF floor |
+| `express_setup` | `true` | Skip extra TUI wizard prompts and use saved `reforge.json` defaults |
+| `default_output_drive` | `""` | `""` = ask in TUI, `"same"` = same drive as source, or drive root (e.g. `"D:\\"`) |
+| `activity.mode` / `idle_minutes` | `"eco"` / `3` | PC-in-use throttling (`eco`, `pause`, `off`) and idle minutes to restore 100% |
+| `web.enabled` / `web.listen_addr` | `true` / `"0.0.0.0:8300"` | Embedded Web UI server settings (`web.auth_token` for optional PIN/Bearer auth) |
 | `max_queue_size` | `3` | Job queue buffer size |
 | `max_parallel_jobs` | `1` | Concurrent conversions (0 = use benchmark recommendation) |
 | `use_partial_hash` | `true` | Fast file identification using a partial BLAKE3 hash |

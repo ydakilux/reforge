@@ -16,7 +16,7 @@
           "name": "ydakilux.reforge",
           "version": "1.0.0.0"
         },
-        "description": "Reforge — Batch video converter (HEVC/H.265)",
+        "description": "Reforge — Batch video converter (HEVC/H.265 & AV1)",
         "minimum-os": "win10",
         "execution-level": "as invoker",
         "ui-access": false,
@@ -44,7 +44,7 @@
         "info": {
           "0409": {
             "CompanyName": "ydakilux",
-            "FileDescription": "Reforge — Batch video converter (HEVC/H.265)",
+            "FileDescription": "Reforge — Batch video converter (HEVC/H.265 & AV1)",
             "InternalName": "reforge",
             "LegalCopyright": "© 2026 ydakilux",
             "OriginalFilename": "reforge.exe",

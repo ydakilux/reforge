@@ -731,6 +731,9 @@ func (m runsBrowserModel) renderDetailMeta(r database.RunSummary, w int) string 
 		if r.QualityPreset != "" {
 			b.WriteString(runsStyleDim.Render("  preset ") + r.QualityPreset)
 		}
+		if r.FilmGrain > 0 {
+			b.WriteString(runsStyleDim.Render("  grain ") + fmt.Sprintf("%d", r.FilmGrain))
+		}
 		if r.ParallelJobs > 0 {
 			b.WriteString(runsStyleDim.Render("  ×") + fmt.Sprintf("%d", r.ParallelJobs))
 		}
@@ -756,7 +759,15 @@ func (m runsBrowserModel) renderDetailMeta(r database.RunSummary, w int) string 
 	if r.IsSkipOnly() {
 		b.WriteString("  " + runsStyleSkipOnly.Render("Skip-only session — nothing was converted") + "\n")
 		b.WriteString(fmt.Sprintf("  Files scanned:  %d\n", r.FileCount))
-		b.WriteString(fmt.Sprintf("  Already HEVC:   %d\n", r.SkippedAlreadyHEVC))
+		if r.SkippedAlreadyHEVC > 0 {
+			b.WriteString(fmt.Sprintf("  Already HEVC:   %d\n", r.SkippedAlreadyHEVC))
+		}
+		if r.SkippedAlreadyAV1 > 0 {
+			b.WriteString(fmt.Sprintf("  Already AV1:    %d\n", r.SkippedAlreadyAV1))
+		}
+		if r.SkippedDolbyVision > 0 {
+			b.WriteString(fmt.Sprintf("  Dolby Vision:   %d\n", r.SkippedDolbyVision))
+		}
 		b.WriteString(fmt.Sprintf("  Total size:     %s\n", formatBytes(r.OriginalBytes)))
 	} else {
 		b.WriteString(fmt.Sprintf("  Files:          %d\n", r.FileCount))
@@ -766,12 +777,19 @@ func (m runsBrowserModel) renderDetailMeta(r database.RunSummary, w int) string 
 		if r.SkippedAlreadyHEVC > 0 {
 			b.WriteString(fmt.Sprintf("  Already HEVC:   %d\n", r.SkippedAlreadyHEVC))
 		}
+		if r.SkippedAlreadyAV1 > 0 {
+			b.WriteString(fmt.Sprintf("  Already AV1:    %d\n", r.SkippedAlreadyAV1))
+		}
+		if r.SkippedDolbyVision > 0 {
+			b.WriteString(fmt.Sprintf("  Dolby Vision:   %d\n", r.SkippedDolbyVision))
+		}
 		if r.NotBeneficialFiles > 0 {
 			b.WriteString(fmt.Sprintf("  Not beneficial: %d\n", r.NotBeneficialFiles))
 		} else if r.NotBeneficial > 0 {
-			// Fall back to the value FinalizeRun stored on the run row
-			// when no rows have note='not_beneficial' (e.g. legacy data).
 			b.WriteString(fmt.Sprintf("  Not beneficial: %d\n", r.NotBeneficial))
+		}
+		if r.LowQualityFiles > 0 {
+			b.WriteString(fmt.Sprintf("  Low VMAF:       %d\n", r.LowQualityFiles))
 		}
 		if r.ErroredFiles > 0 {
 			b.WriteString(fmt.Sprintf("  Errors:         %s\n", runsStyleError.Render(fmt.Sprintf("%d", r.ErroredFiles))))
@@ -785,6 +803,9 @@ func (m runsBrowserModel) renderDetailMeta(r database.RunSummary, w int) string 
 			pct := float64(saved) / float64(r.OriginalBytes) * 100
 			b.WriteString("  " + runsStyleSaved.Render(fmt.Sprintf("Saved:          %s  (%.1f%%)", formatBytes(saved), pct)) + "\n")
 		}
+		if r.VMAFCount > 0 {
+			b.WriteString(fmt.Sprintf("  Avg VMAF:       %.1f  (%d file(s))\n", r.AvgVMAF, r.VMAFCount))
+		}
 	}
 	b.WriteString("\n")
 
@@ -794,9 +815,14 @@ func (m runsBrowserModel) renderDetailMeta(r database.RunSummary, w int) string 
 	if len(r.SourcePaths) > 0 {
 		label := "Source:   "
 		if len(r.SourcePaths) > 1 {
-			label = fmt.Sprintf("Sources (%d):", len(r.SourcePaths))
+			sorted := make([]string, len(r.SourcePaths))
+			copy(sorted, r.SourcePaths)
+			sort.Slice(sorted, func(i, j int) bool {
+				return strings.ToLower(sorted[i]) < strings.ToLower(sorted[j])
+			})
+			label = fmt.Sprintf("Sources (%d):", len(sorted))
 			b.WriteString(runsStyleDim.Render(label) + "\n")
-			for _, sp := range r.SourcePaths {
+			for _, sp := range sorted {
 				b.WriteString("  " + truncate(sp, w-2) + "\n")
 			}
 		} else {
@@ -938,11 +964,10 @@ func (m runsBrowserModel) renderDetailFilesFull(w int) (string, int) {
 			if f.Error != "" {
 				status = "✗"
 				style = runsStyleError
-			} else if f.Note == "not_beneficial" {
+			} else if database.IsDiscardNote(f.Note) {
 				status = "·"
-			} else if f.Note == "already_hevc" {
-				// Skipped (already HEVC): nothing was converted, so don't show
-				// the success tick.
+			} else if database.IsSkipNote(f.Note) {
+				// Skipped prescan (already HEVC/AV1 or Dolby Vision): don't show success tick.
 				status = "="
 			}
 
@@ -952,6 +977,13 @@ func (m runsBrowserModel) renderDetailFilesFull(w int) (string, int) {
 			}
 
 			size := fmt.Sprintf("%s → %s", formatBytes(f.OriginalSize), formatBytes(f.ConvertedSize))
+			if f.VMAFScore > 0 {
+				if f.QualityMetric == "ssim" {
+					size += fmt.Sprintf("  SSIM %.3f", f.VMAFScore)
+				} else {
+					size += fmt.Sprintf("  VMAF %.1f", f.VMAFScore)
+				}
+			}
 			fixed := lipgloss.Width(prefix) + lipgloss.Width(status) + 4 + lipgloss.Width(size)
 			nameBudget := w - fixed
 			if nameBudget < 4 {

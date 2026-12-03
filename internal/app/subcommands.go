@@ -72,23 +72,45 @@ func RenderStats(ctx context.Context, w io.Writer, store database.Store, drive s
 		return err
 	}
 
-	savedBytes := st.TotalOriginal - st.TotalConverted
+	origBase := st.KeptOriginal
+	convBase := st.KeptConverted
+	if origBase == 0 && st.TotalOriginal > 0 && st.SuccessCount > 0 {
+		origBase = st.TotalOriginal
+		convBase = st.TotalConverted
+	}
+	savedBytes := origBase - convBase
 	savedPct := 0.0
-	if st.TotalOriginal > 0 {
-		savedPct = float64(savedBytes) / float64(st.TotalOriginal) * 100
+	if origBase > 0 {
+		savedPct = float64(savedBytes) / float64(origBase) * 100
 	}
 
 	fmt.Fprintln(w, "Conversion Statistics")
 	fmt.Fprintln(w, "─────────────────────────────────")
 	fmt.Fprintf(w, "Total files:      %d\n", st.TotalFiles)
-	fmt.Fprintf(w, "  Successful:     %d\n", st.SuccessCount)
+	if st.KeptAV1 > 0 || st.KeptHEVC > 0 {
+		fmt.Fprintf(w, "  Successful:     %d  (HEVC: %d, AV1: %d)\n", st.SuccessCount, st.KeptHEVC, st.KeptAV1)
+	} else {
+		fmt.Fprintf(w, "  Successful:     %d\n", st.SuccessCount)
+	}
 	fmt.Fprintf(w, "  Errors:         %d\n", st.ErrorCount)
 	fmt.Fprintf(w, "  Not beneficial: %d\n", st.NotBeneficial)
+	if st.LowQuality > 0 {
+		fmt.Fprintf(w, "  Low VMAF:       %d\n", st.LowQuality)
+	}
 	fmt.Fprintf(w, "  Already HEVC:   %d\n", st.AlreadyHEVC)
+	if st.AlreadyAV1 > 0 {
+		fmt.Fprintf(w, "  Already AV1:    %d\n", st.AlreadyAV1)
+	}
+	if st.SkippedDolbyVision > 0 {
+		fmt.Fprintf(w, "  Dolby Vision:   %d\n", st.SkippedDolbyVision)
+	}
 	fmt.Fprintln(w, "─────────────────────────────────")
-	fmt.Fprintf(w, "Total original:   %s\n", formatBytes(st.TotalOriginal))
-	fmt.Fprintf(w, "Total converted:  %s\n", formatBytes(st.TotalConverted))
+	fmt.Fprintf(w, "Kept original:    %s\n", formatBytes(origBase))
+	fmt.Fprintf(w, "Kept converted:   %s\n", formatBytes(convBase))
 	fmt.Fprintf(w, "Space saved:      %s (%.1f%%)\n", formatBytes(savedBytes), savedPct)
+	if st.VMAFCount > 0 {
+		fmt.Fprintf(w, "Quality (VMAF):   avg %.1f  (min %.1f across %d file(s))\n", st.AvgVMAF, st.MinVMAF, st.VMAFCount)
+	}
 	return nil
 }
 
@@ -142,10 +164,8 @@ func RenderRecent(ctx context.Context, w io.Writer, store database.Store, limit 
 		}
 		if r.OutputPath != "" {
 			destRoots[fileutil.GetDriveRoot(r.OutputPath)] = true
-		}
-		totalOriginal += r.OriginalSize
-		totalConverted += r.ConvertedSize
-		if r.ConvertedSize > 0 {
+			totalOriginal += r.OriginalSize
+			totalConverted += r.ConvertedSize
 			convertedCount++
 		}
 	}
@@ -191,17 +211,37 @@ func RenderRecent(ctx context.Context, w io.Writer, store database.Store, limit 
 
 	// ── Table: per-record details ───────────────────────────────────────────
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(tw, "Drive\tSource Path\tOriginal\tConverted\tNote/Error\tCodec\tDate\n")
-	fmt.Fprintf(tw, "─────\t───────────\t────────\t─────────\t──────────\t─────\t────\n")
+	fmt.Fprintf(tw, "Drive\tSource Path\tOriginal\tConverted\tNote/Error\tCodec\tCRF\tQuality\tDate\n")
+	fmt.Fprintf(tw, "─────\t───────────\t────────\t─────────\t──────────\t─────\t───\t───────\t────\n")
 	for _, r := range records {
 		noteOrErr := r.Note
 		if r.Error != "" {
 			noteOrErr = "ERR: " + r.Error
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+		codecCol := r.SourceCodec
+		if r.TargetCodec != "" {
+			if codecCol != "" {
+				codecCol = codecCol + "→" + r.TargetCodec
+			} else {
+				codecCol = r.TargetCodec
+			}
+		}
+		crfCol := "—"
+		if r.EffectiveCRF > 0 {
+			crfCol = fmt.Sprintf("%d", r.EffectiveCRF)
+		}
+		qualCol := "—"
+		if r.VMAFScore > 0 {
+			if r.QualityMetric == "ssim" {
+				qualCol = fmt.Sprintf("SSIM %.3f", r.VMAFScore)
+			} else {
+				qualCol = fmt.Sprintf("%.1f", r.VMAFScore)
+			}
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			r.DriveRoot, r.SourcePath,
 			formatBytes(r.OriginalSize), formatBytes(r.ConvertedSize),
-			noteOrErr, r.SourceCodec, r.ConvertedAt)
+			noteOrErr, codecCol, crfCol, qualCol, r.ConvertedAt)
 	}
 	return tw.Flush()
 }

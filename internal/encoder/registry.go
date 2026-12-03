@@ -49,3 +49,17 @@ func (r *Registry) All() []Encoder {
 	}
 	return result
 }
+
+// RegisterAll registers all built-in HEVC and AV1 encoders (CPU and GPU) on r.
+func RegisterAll(r *Registry, av1FilmGrain int) *SvtAV1Encoder {
+	svt := NewSvtAV1Encoder(av1FilmGrain)
+	r.Register(NewLibx265Encoder())
+	r.Register(NewNvencEncoder())
+	r.Register(NewAmfEncoder())
+	r.Register(NewQsvEncoder())
+	r.Register(svt)
+	r.Register(NewAV1NvencEncoder())
+	r.Register(NewAV1AmfEncoder())
+	r.Register(NewAV1QsvEncoder())
+	return svt
+}

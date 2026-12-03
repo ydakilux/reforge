@@ -21,11 +21,14 @@ const (
 // FFmpeg callers register a [SuspendFunc] via [Controller.SetSuspendFunc] so
 // the running FFmpeg process is also suspended while paused.
 type Controller struct {
-	mu      sync.Mutex
-	cond    *sync.Cond
-	paused  bool
-	stopped bool
-	mode    StopMode
+	mu            sync.Mutex
+	cond          *sync.Cond
+	paused        bool // manual pause requested by user
+	autoPaused    bool // automatic pause while PC is actively in use
+	ecoThrottled  bool // cap active workers to 1 while PC is actively in use
+	activeWorkers int
+	stopped       bool
+	mode          StopMode
 
 	// suspendFns holds one suspend/resume function per active job.
 	// The function receives true to suspend and false to resume.
@@ -44,16 +47,45 @@ func NewController() *Controller {
 
 // ── Worker API ────────────────────────────────────────────────────────────────
 
+func (c *Controller) effectivelyPausedLocked() bool {
+	return c.paused || c.autoPaused
+}
+
 // CheckPause is called by a pipeline worker before it starts a new job.
 // It blocks while the controller is paused. It returns false when the worker
 // should stop without processing any more jobs (StopNow or StopAfterCurrent).
 func (c *Controller) CheckPause() (shouldContinue bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for c.paused && !c.stopped {
+	for c.effectivelyPausedLocked() && !c.stopped {
 		c.cond.Wait()
 	}
 	return !c.stopped
+}
+
+// AcquireWorkerTurn waits while paused OR while Eco mode caps concurrency to 1
+// active worker. Call ReleaseWorkerTurn once the job finishes.
+func (c *Controller) AcquireWorkerTurn() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for !c.stopped && (c.effectivelyPausedLocked() || (c.ecoThrottled && c.activeWorkers >= 1)) {
+		c.cond.Wait()
+	}
+	if c.stopped {
+		return false
+	}
+	c.activeWorkers++
+	return true
+}
+
+// ReleaseWorkerTurn marks an in-flight worker slot free and wakes parked workers.
+func (c *Controller) ReleaseWorkerTurn() {
+	c.mu.Lock()
+	if c.activeWorkers > 0 {
+		c.activeWorkers--
+	}
+	c.cond.Broadcast()
+	c.mu.Unlock()
 }
 
 // RegisterSuspendFn registers a suspend/resume callback for an active job and
@@ -65,7 +97,7 @@ func (c *Controller) RegisterSuspendFn(fn func(suspend bool)) uint64 {
 	id := c.nextFnID
 	c.nextFnID++
 	c.suspendFns[id] = fn
-	if c.paused {
+	if c.effectivelyPausedLocked() {
 		fn(true) // immediately suspend the new process
 	}
 	return id
@@ -80,33 +112,72 @@ func (c *Controller) UnregisterSuspendFn(id uint64) {
 
 // ── UI API ────────────────────────────────────────────────────────────────────
 
-// Pause suspends all workers and running FFmpeg processes.
-// No-op if already paused or stopped.
+// Pause suspends all workers and running FFmpeg processes (manual user pause).
+// No-op if already manually paused or stopped.
 func (c *Controller) Pause() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.stopped || c.paused {
 		return
 	}
+	wasEffective := c.effectivelyPausedLocked()
 	c.paused = true
-	for _, fn := range c.suspendFns {
-		fn(true)
+	if !wasEffective {
+		for _, fn := range c.suspendFns {
+			fn(true)
+		}
 	}
 }
 
-// Resume un-suspends workers and FFmpeg processes.
-// No-op if not paused.
+// Resume clears manual pause (and any active auto-pause override for the moment)
+// and un-suspends workers and FFmpeg processes.
 func (c *Controller) Resume() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.paused {
+	if !c.paused && !c.autoPaused {
 		return
 	}
 	c.paused = false
+	c.autoPaused = false
 	for _, fn := range c.suspendFns {
 		fn(false)
 	}
 	c.cond.Broadcast()
+}
+
+// SetAutoPaused sets or clears automatic user-activity pause without altering
+// an explicit manual pause set via [Controller.Pause].
+func (c *Controller) SetAutoPaused(auto bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stopped || c.autoPaused == auto {
+		return
+	}
+	wasEffective := c.effectivelyPausedLocked()
+	c.autoPaused = auto
+	nowEffective := c.effectivelyPausedLocked()
+	if !wasEffective && nowEffective {
+		for _, fn := range c.suspendFns {
+			fn(true)
+		}
+	} else if wasEffective && !nowEffective {
+		for _, fn := range c.suspendFns {
+			fn(false)
+		}
+		c.cond.Broadcast()
+	}
+}
+
+// SetEcoThrottled enables or disables the single-worker concurrency cap used
+// while someone is actively using the PC in Eco mode.
+func (c *Controller) SetEcoThrottled(eco bool) {
+	c.mu.Lock()
+	changed := c.ecoThrottled != eco
+	c.ecoThrottled = eco
+	if changed && !eco {
+		c.cond.Broadcast()
+	}
+	c.mu.Unlock()
 }
 
 // StopNow cancels everything. Workers that are currently blocked in
@@ -137,10 +208,11 @@ func (c *Controller) StopAfterCurrent() {
 // processes suspended forever (Resume is a no-op once paused is false), so
 // "finish current jobs" would never complete. Caller must hold c.mu.
 func (c *Controller) resumeSuspendedLocked() {
-	if !c.paused {
+	if !c.effectivelyPausedLocked() {
 		return
 	}
 	c.paused = false
+	c.autoPaused = false
 	for _, fn := range c.suspendFns {
 		fn(false)
 	}
@@ -148,11 +220,32 @@ func (c *Controller) resumeSuspendedLocked() {
 
 // ── State queries ─────────────────────────────────────────────────────────────
 
-// IsPaused reports whether the controller is currently paused.
+// IsPaused reports whether the controller is currently paused (manually or auto-paused).
 func (c *Controller) IsPaused() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.effectivelyPausedLocked()
+}
+
+// IsManualPaused reports whether the user manually paused processing.
+func (c *Controller) IsManualPaused() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	return c.paused
+}
+
+// IsAutoPaused reports whether processing is currently auto-paused due to PC activity.
+func (c *Controller) IsAutoPaused() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.autoPaused && !c.paused
+}
+
+// IsEcoThrottled reports whether Eco concurrency throttling is currently active.
+func (c *Controller) IsEcoThrottled() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ecoThrottled
 }
 
 // Mode returns the current stop mode.

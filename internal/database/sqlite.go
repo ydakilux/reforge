@@ -43,8 +43,9 @@ func NewSQLiteStore(dbPath string, logger *logrus.Logger) (*SQLiteStore, error) 
 func (s *SQLiteStore) GetRecord(ctx context.Context, driveRoot, fileHash string) (*types.Record, error) {
 	row := s.db.QueryRowContext(ctx, `
 		SELECT source_path, original_size, converted_size, output_path, note, error,
-		       source_codec, source_container, width, height, duration_secs,
-		       converted_at, conversion_duration_secs
+		       source_codec, target_codec, source_container, width, height, duration_secs,
+		       converted_at, conversion_duration_secs,
+		       effective_crf, vmaf_score, vmaf_min, quality_metric
 		FROM conversions
 		WHERE file_hash = ? AND drive_root = ?`,
 		fileHash, driveRoot,
@@ -58,18 +59,24 @@ func (s *SQLiteStore) GetRecord(ctx context.Context, driveRoot, fileHash string)
 		note            sql.NullString
 		errField        sql.NullString
 		sourceCodec     sql.NullString
+		targetCodec     sql.NullString
 		sourceContainer sql.NullString
 		width           sql.NullInt64
 		height          sql.NullInt64
 		durationSecs    sql.NullFloat64
 		convertedAt     sql.NullString
 		convDurSecs     sql.NullFloat64
+		effectiveCRF    sql.NullInt64
+		vmafScore       sql.NullFloat64
+		vmafMin         sql.NullFloat64
+		qualityMetric   sql.NullString
 	)
 
 	if err := row.Scan(
 		&sourcePath, &originalSize, &convertedSize, &outputPath, &note, &errField,
-		&sourceCodec, &sourceContainer, &width, &height, &durationSecs,
+		&sourceCodec, &targetCodec, &sourceContainer, &width, &height, &durationSecs,
 		&convertedAt, &convDurSecs,
+		&effectiveCRF, &vmafScore, &vmafMin, &qualityMetric,
 	); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -84,6 +91,7 @@ func (s *SQLiteStore) GetRecord(ctx context.Context, driveRoot, fileHash string)
 		Note:                   note.String,
 		Error:                  errField.String,
 		SourceCodec:            sourceCodec.String,
+		TargetCodec:            targetCodec.String,
 		SourceContainer:        sourceContainer.String,
 		SourcePath:             sourcePath.String,
 		Width:                  int(width.Int64),
@@ -91,6 +99,10 @@ func (s *SQLiteStore) GetRecord(ctx context.Context, driveRoot, fileHash string)
 		DurationSecs:           durationSecs.Float64,
 		ConvertedAt:            convertedAt.String,
 		ConversionDurationSecs: convDurSecs.Float64,
+		EffectiveCRF:           int(effectiveCRF.Int64),
+		VMAFScore:              vmafScore.Float64,
+		VMAFMin:                vmafMin.Float64,
+		QualityMetric:          qualityMetric.String,
 	}
 	return rec, nil
 }
@@ -119,15 +131,17 @@ func (s *SQLiteStore) UpdateRecord(ctx context.Context, driveRoot, fileHash stri
 		if _, err := tx.ExecContext(ctx, `
 			INSERT OR REPLACE INTO conversions
 				(file_hash, drive_root, source_path, original_size, converted_size,
-				 output_path, note, error, source_codec, source_container,
-				 width, height, duration_secs, converted_at, conversion_duration_secs, run_id)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				 output_path, note, error, source_codec, target_codec, source_container,
+				 width, height, duration_secs, converted_at, conversion_duration_secs,
+				 effective_crf, vmaf_score, vmaf_min, quality_metric, run_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			fileHash, driveRoot, nullString(rec.SourcePath), rec.OriginalSize, nullInt64(rec.ConvertedSize),
 			nullString(rec.Output), nullString(rec.Note), nullString(rec.Error),
-			nullString(rec.SourceCodec), nullString(rec.SourceContainer),
+			nullString(rec.SourceCodec), nullString(rec.TargetCodec), nullString(rec.SourceContainer),
 			nullInt64(int64(rec.Width)), nullInt64(int64(rec.Height)), nullFloat64(rec.DurationSecs),
 			nullString(rec.ConvertedAt), nullFloat64(rec.ConversionDurationSecs),
-			nullInt64(rec.RunID),
+			nullInt64(int64(rec.EffectiveCRF)), nullFloat64(rec.VMAFScore), nullFloat64(rec.VMAFMin),
+			nullString(rec.QualityMetric), nullInt64(rec.RunID),
 		); err != nil {
 			return fmt.Errorf("upsert record: %w", err)
 		}
@@ -137,11 +151,14 @@ func (s *SQLiteStore) UpdateRecord(ctx context.Context, driveRoot, fileHash stri
 		if _, err := tx.ExecContext(ctx, `
 			INSERT OR REPLACE INTO run_files
 				(run_id, file_hash, drive_root, source_path, output_path, original_size,
-				 converted_size, note, error, source_codec, converted_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				 converted_size, note, error, source_codec, target_codec,
+				 effective_crf, vmaf_score, vmaf_min, quality_metric, converted_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			rec.RunID, fileHash, driveRoot, nullString(rec.SourcePath), nullString(rec.Output),
 			rec.OriginalSize, nullInt64(rec.ConvertedSize), nullString(rec.Note), nullString(rec.Error),
-			nullString(rec.SourceCodec), nullString(rec.ConvertedAt),
+			nullString(rec.SourceCodec), nullString(rec.TargetCodec),
+			nullInt64(int64(rec.EffectiveCRF)), nullFloat64(rec.VMAFScore), nullFloat64(rec.VMAFMin),
+			nullString(rec.QualityMetric), nullString(rec.ConvertedAt),
 		); err != nil {
 			return fmt.Errorf("upsert run file: %w", err)
 		}

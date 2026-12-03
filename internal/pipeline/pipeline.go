@@ -74,15 +74,17 @@ func (p *Pipeline) Start(handler func(ctx context.Context, job types.Job) Conver
 		go func() {
 			defer p.wg.Done()
 			for job := range p.jobs {
-				// Block here while paused; return if StopNow was called.
-				if !p.ctrl.CheckPause() {
+				// Block here while paused or Eco-capped; return if StopNow/StopAfterCurrent was called.
+				if !p.ctrl.AcquireWorkerTurn() {
 					return
 				}
 				// StopAfterCurrent: skip queued jobs but let in-flight finish.
 				if p.ctx.Err() != nil {
+					p.ctrl.ReleaseWorkerTurn()
 					return
 				}
 				result := handler(p.ctx, job)
+				p.ctrl.ReleaseWorkerTurn()
 				p.results <- result
 			}
 		}()

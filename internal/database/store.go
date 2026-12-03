@@ -8,13 +8,23 @@ import (
 
 // Stats holds aggregate conversion statistics.
 type Stats struct {
-	TotalFiles     int
-	TotalOriginal  int64
-	TotalConverted int64
-	ErrorCount     int
-	NotBeneficial  int
-	AlreadyHEVC    int
-	SuccessCount   int
+	TotalFiles         int
+	TotalOriginal      int64
+	TotalConverted     int64
+	KeptOriginal       int64
+	KeptConverted      int64
+	ErrorCount         int
+	NotBeneficial      int
+	LowQuality         int
+	AlreadyHEVC        int
+	AlreadyAV1         int
+	SkippedDolbyVision int
+	SuccessCount       int
+	KeptHEVC           int
+	KeptAV1            int
+	AvgVMAF            float64
+	MinVMAF            float64
+	VMAFCount          int
 }
 
 // ErrorRecord represents a failed conversion.
@@ -47,6 +57,11 @@ type RecentRecord struct {
 	Note          string
 	Error         string
 	SourceCodec   string
+	TargetCodec   string
+	EffectiveCRF  int
+	VMAFScore     float64
+	VMAFMin       float64
+	QualityMetric string
 	ConvertedAt   string
 }
 
@@ -83,6 +98,7 @@ type RunInfo struct {
 	OutputDrive   string   // "" means same-drive
 	Encoder       string
 	QualityPreset string
+	FilmGrain     int
 	ParallelJobs  int
 	Note          string // optional tag (e.g. "legacy")
 }
@@ -106,6 +122,7 @@ type RunSummary struct {
 	OutputDrive    string
 	Encoder        string
 	QualityPreset  string
+	FilmGrain      int
 	ParallelJobs   int
 	FileCount      int
 	OriginalBytes  int64
@@ -114,25 +131,32 @@ type RunSummary struct {
 	NotBeneficial  int
 	Note           string
 
-	// Per-run breakdown computed from the conversions table. These are
-	// derived counters so the UI can distinguish skip-only sessions
-	// (everything was already HEVC) from real conversion runs without
-	// re-reading every file row.
-	SkippedAlreadyHEVC int // conversions.note = 'already_hevc'
-	ConvertedKept      int // successful conversion that was kept (note IS NULL/empty, error IS NULL/empty)
-	NotBeneficialFiles int // conversions.note = 'not_beneficial'
-	ErroredFiles       int // conversions.error IS NOT NULL AND error <> ''
-	AttachedTotal      int // total rows whose run_id = this run
+	// Per-run breakdown computed from run_files.
+	SkippedAlreadyHEVC int
+	SkippedAlreadyAV1  int
+	SkippedDolbyVision int
+	LowQualityFiles    int
+	ConvertedKept      int
+	NotBeneficialFiles int
+	ErroredFiles       int
+	AttachedTotal      int
+	AvgVMAF            float64
+	VMAFCount          int
+}
+
+// TotalPrescanSkipped returns the sum of files skipped before encoding
+// (already HEVC, already AV1, or Dolby Vision protected).
+func (r RunSummary) TotalPrescanSkipped() int {
+	return r.SkippedAlreadyHEVC + r.SkippedAlreadyAV1 + r.SkippedDolbyVision
 }
 
 // IsSkipOnly reports whether the run did no real conversion work — every
-// attached row was an "already HEVC" skip. Useful for rendering the Recent
-// runs list with a clear marker instead of a misleading "Saved: 0 B".
+// attached row was a prescan skip (already HEVC, already AV1, or Dolby Vision).
 func (r RunSummary) IsSkipOnly() bool {
 	if r.AttachedTotal == 0 {
 		return false
 	}
-	return r.SkippedAlreadyHEVC == r.AttachedTotal
+	return r.TotalPrescanSkipped() == r.AttachedTotal
 }
 
 // RunFileRecord is one conversion record listed under a run.
@@ -146,54 +170,49 @@ type RunFileRecord struct {
 	Note          string
 	Error         string
 	SourceCodec   string
+	TargetCodec   string
+	EffectiveCRF  int
+	VMAFScore     float64
+	VMAFMin       float64
+	QualityMetric string
 	ConvertedAt   string
+}
+
+// ConcurrencySample records active vs configured parallel workers at a point in time.
+type ConcurrencySample struct {
+	Timestamp     string `json:"ts"`
+	ActiveWorkers int    `json:"activeWorkers"`
+	MaxWorkers    int    `json:"maxWorkers"`
+	ActivityState string `json:"activityState"` // "full", "eco_throttled", "auto_paused", "manual_paused"
+}
+
+// IsSkipNote reports whether note identifies a prescan skip rather than a conversion.
+func IsSkipNote(note string) bool {
+	return note == "already_hevc" || note == "already_av1" || note == "dolby_vision"
+}
+
+// IsDiscardNote reports whether note identifies a discarded conversion attempt.
+func IsDiscardNote(note string) bool {
+	return note == "not_beneficial" || note == "low_quality"
 }
 
 // Store defines the interface for conversion record storage.
 type Store interface {
-	// GetRecord retrieves a conversion record by drive root and file hash.
-	// Returns (nil, nil) if the record does not exist.
 	GetRecord(ctx context.Context, driveRoot, fileHash string) (*types.Record, error)
-
-	// UpdateRecord creates or updates a conversion record.
 	UpdateRecord(ctx context.Context, driveRoot, fileHash string, rec types.Record) error
-
-	// Close closes the store and releases resources.
 	Close() error
-
-	// GetStats returns aggregate statistics, optionally filtered by drive root.
-	// Pass driveRoot="" for all drives.
 	GetStats(ctx context.Context, driveRoot string) (*Stats, error)
-
-	// GetErrors returns records that failed conversion.
 	GetErrors(ctx context.Context, driveRoot, pathFilter string) ([]ErrorRecord, error)
-
-	// GetNotBeneficial returns records where conversion was not beneficial.
 	GetNotBeneficial(ctx context.Context, driveRoot string) ([]NotBeneficialRecord, error)
-
-	// GetRecent returns the most recent conversion records.
 	GetRecent(ctx context.Context, limit int) ([]RecentRecord, error)
-
-	// GetFormatBreakdown returns conversion statistics grouped by source format.
 	GetFormatBreakdown(ctx context.Context, driveRoot string) ([]FormatStat, error)
-
-	// GetSpaceSaved returns total space saved for a given time period.
-	// period: "week" (7 days), "month" (30 days), "total" (all time)
 	GetSpaceSaved(ctx context.Context, period string) (*SpaceSavedResult, error)
-
 	GetConversionTimeline(ctx context.Context) ([]TimelinePoint, error)
-
 	GetDriveRoots(ctx context.Context) ([]string, error)
-
-	// CreateRun inserts a new run row and returns its id.
 	CreateRun(ctx context.Context, info RunInfo) (int64, error)
-
-	// FinalizeRun updates the run row's ended_at and aggregate counters.
 	FinalizeRun(ctx context.Context, runID int64, stats RunStats) error
-
-	// GetRuns returns runs ordered by started_at descending.
 	GetRuns(ctx context.Context, limit int) ([]RunSummary, error)
-
-	// GetRunFiles returns the conversion records attached to a given run.
 	GetRunFiles(ctx context.Context, runID int64) ([]RunFileRecord, error)
+	RecordConcurrencySample(ctx context.Context, runID int64, sample ConcurrencySample) error
+	GetRunConcurrency(ctx context.Context, runID int64) ([]ConcurrencySample, error)
 }

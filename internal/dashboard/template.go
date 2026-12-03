@@ -138,8 +138,20 @@ td.path-cell{font-family:var(--font-mono);font-size:0.78rem}
 </div>
 </div>
 <div class="panel full-chart">
-<div class="panel-title">Space Saved Over Time</div>
-<div class="chart-container" id="timelineChart"></div>
+<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+<div class="panel-title" style="margin-bottom:0">Space Saved Over Time</div>
+<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:0.8rem">
+<button onclick="setTlRange(7)" style="background:#1c1f2e;color:#e2e8f0;border:1px solid #2a2d3e;border-radius:6px;padding:3px 8px;cursor:pointer">7d</button>
+<button onclick="setTlRange(30)" style="background:#1c1f2e;color:#e2e8f0;border:1px solid #2a2d3e;border-radius:6px;padding:3px 8px;cursor:pointer">30d</button>
+<button onclick="setTlRange(90)" style="background:#1c1f2e;color:#e2e8f0;border:1px solid #2a2d3e;border-radius:6px;padding:3px 8px;cursor:pointer">90d</button>
+<button onclick="setTlRange(365)" style="background:#1c1f2e;color:#e2e8f0;border:1px solid #2a2d3e;border-radius:6px;padding:3px 8px;cursor:pointer">1y</button>
+<button onclick="setTlRange(0)" style="background:#1c1f2e;color:#e2e8f0;border:1px solid #2a2d3e;border-radius:6px;padding:3px 8px;cursor:pointer">All</button>
+<input type="date" id="tlStart" onchange="renderTimeline()" style="background:#1c1f2e;color:#e2e8f0;border:1px solid #2a2d3e;border-radius:6px;padding:2px 6px;color-scheme:dark">
+<span style="color:var(--text-muted)">→</span>
+<input type="date" id="tlEnd" onchange="renderTimeline()" style="background:#1c1f2e;color:#e2e8f0;border:1px solid #2a2d3e;border-radius:6px;padding:2px 6px;color-scheme:dark">
+</div>
+</div>
+<div class="chart-container" id="timelineChart" style="height:340px"></div>
 </div>
 <div class="panel full-chart">
 <div class="panel-title">Format Breakdown</div>
@@ -219,29 +231,39 @@ if(!selectedDrive)return DATA.formats||[];
 return(DATA.formats||[]).filter(function(r){return true;});
 }
 
+function isSkipNote(n){return n==="already_hevc"||n==="already_av1"||n==="dolby_vision";}
+function isDiscardNote(n){return n==="not_beneficial"||n==="low_quality";}
+
 function computeKPI(){
 if(!selectedDrive){
 var s=DATA.stats||{};
-var totalOrig=s.TotalOriginal||0;
-var totalConv=s.TotalConverted||0;
+var totalOrig=(s.KeptOriginal!==undefined&&s.KeptOriginal>0)?s.KeptOriginal:(s.TotalOriginal||0);
+var totalConv=(s.KeptOriginal!==undefined&&s.KeptOriginal>0)?(s.KeptConverted||0):(s.TotalConverted||0);
 var savedPct=totalOrig>0?pct(totalOrig-totalConv,totalOrig):"0.0";
-return{total:s.TotalFiles||0,success:s.SuccessCount||0,errors:s.ErrorCount||0,nb:s.NotBeneficial||0,hevc:s.AlreadyHEVC||0,savedPct:savedPct};
+var skipped=(s.AlreadyHEVC||0)+(s.AlreadyAV1||0)+(s.SkippedDolbyVision||0);
+var nb=(s.NotBeneficial||0)+(s.LowQuality||0);
+var avgVmaf=(s.VMAFCount>0&&s.AvgVMAF>0)?s.AvgVMAF.toFixed(1):"—";
+return{total:s.TotalFiles||0,success:s.SuccessCount||0,errors:s.ErrorCount||0,nb:nb,skipped:skipped,savedPct:savedPct,avgVmaf:avgVmaf};
 }
 var recs=getFilteredRecent();
 var errs=getFilteredErrors();
 var nb=getFilteredNB();
-var successCount=0,errCount=0,nbCount=0,hevcCount=0,origSum=0,convSum=0;
+var successCount=0,errCount=0,nbCount=0,skipCount=0,origSum=0,convSum=0,vmafSum=0,vmafN=0;
 recs.forEach(function(r){
 if(r.Error){errCount++;}
-else if(r.Note==="not_beneficial"){nbCount++;}
-else if(r.Note==="already_hevc"){hevcCount++;}
-else{successCount++;origSum+=(r.OriginalSize||0);convSum+=(r.ConvertedSize||0);}
+else if(isDiscardNote(r.Note)){nbCount++;}
+else if(isSkipNote(r.Note)){skipCount++;}
+else{
+successCount++;origSum+=(r.OriginalSize||0);convSum+=(r.ConvertedSize||0);
+if(r.QualityMetric==="vmaf"&&r.VMAFScore>0){vmafSum+=r.VMAFScore;vmafN++;}
+}
 });
 errCount+=errs.length;
 nbCount+=nb.length;
 var total=recs.length;
 var savedPct=origSum>0?pct(origSum-convSum,origSum):"0.0";
-return{total:total,success:successCount,errors:errCount,nb:nbCount,hevc:hevcCount,savedPct:savedPct};
+var avgVmaf=vmafN>0?(vmafSum/vmafN).toFixed(1):"—";
+return{total:total,success:successCount,errors:errCount,nb:nbCount,skipped:skipCount,savedPct:savedPct,avgVmaf:avgVmaf};
 }
 
 function renderKPI(){
@@ -250,9 +272,10 @@ var cards=[
 {value:k.total,label:"Total Files",cls:"cyan"},
 {value:k.success,label:"Successful",cls:"green"},
 {value:k.errors,label:"Errors",cls:"red"},
-{value:k.nb,label:"Not Beneficial",cls:"orange"},
-{value:k.hevc,label:"Already HEVC",cls:"blue"},
-{value:k.savedPct+"%",label:"Space Saved",cls:"purple"}
+{value:k.nb,label:"Discarded",cls:"orange"},
+{value:k.skipped,label:"Skipped (HEVC/AV1/DV)",cls:"blue"},
+{value:k.savedPct+"%",label:"Space Saved",cls:"purple"},
+{value:k.avgVmaf,label:"Avg VMAF",cls:"green"}
 ];
 var html="";
 cards.forEach(function(c){
@@ -281,14 +304,13 @@ var donutInstance,timelineInstance,formatInstance;
 
 function renderDonut(){
 var s=DATA.stats||{};
-var orig=s.TotalOriginal||0;
-var conv=s.TotalConverted||0;
+var orig=(s.KeptOriginal!==undefined&&s.KeptOriginal>0)?s.KeptOriginal:(s.TotalOriginal||0);
+var conv=(s.KeptOriginal!==undefined&&s.KeptOriginal>0)?(s.KeptConverted||0):(s.TotalConverted||0);
 var saved=orig-conv;
 if(selectedDrive){
-var recs=getFilteredRecent().filter(function(r){return!r.Error&&r.Note!==""?false:true;});
 orig=0;conv=0;
 getFilteredRecent().forEach(function(r){
-if(!r.Error){orig+=(r.OriginalSize||0);conv+=(r.ConvertedSize||0);}
+if(!r.Error&&!isSkipNote(r.Note)&&!isDiscardNote(r.Note)){orig+=(r.OriginalSize||0);conv+=(r.ConvertedSize||0);}
 });
 saved=orig-conv;
 }
@@ -309,9 +331,22 @@ data:[
 });
 }
 
+function setTlRange(days){
+var s=document.getElementById("tlStart"),e=document.getElementById("tlEnd");
+if(!days||days<=0){s.value="";e.value="";}
+else{var now=new Date(),st=new Date(now.getTime()-days*86400000);e.value=now.toISOString().slice(0,10);s.value=st.toISOString().slice(0,10);}
+renderTimeline();
+}
+
 function renderTimeline(){
 var tl=DATA.timeline||[];
-var filtered=getFilteredTimeline();
+var sVal=(document.getElementById("tlStart")||{}).value||"";
+var eVal=(document.getElementById("tlEnd")||{}).value||"";
+var filtered=getFilteredTimeline().filter(function(p){
+if(sVal&&p.Date<sVal)return false;
+if(eVal&&p.Date>eVal)return false;
+return true;
+});
 var drives=selectedDrive?[selectedDrive]:(DATA.driveRoots||[]);
 var dateSet={};
 filtered.forEach(function(p){dateSet[p.Date]=true;});
@@ -335,7 +370,11 @@ timelineInstance.setOption({
 tooltip:{trigger:"axis",backgroundColor:"#1c1f2e",borderColor:"#2a2d3e",textStyle:{color:"#e2e8f0"},
 formatter:function(params){var s=params[0].axisValue+"<br/>";params.forEach(function(p){if(p.value>0)s+=p.marker+" "+p.seriesName+": "+formatBytes(p.value)+"<br/>";});return s;}},
 legend:{show:drives.length>1,textStyle:{color:"#94a3b8"},top:0},
-grid:{left:80,right:20,top:drives.length>1?40:20,bottom:40},
+grid:{left:80,right:20,top:drives.length>1?40:20,bottom:62},
+dataZoom:[
+{type:"inside",xAxisIndex:0,filterMode:"none"},
+{type:"slider",xAxisIndex:0,filterMode:"none",height:20,bottom:8,borderColor:"#2a2d3e",backgroundColor:"#0f1119",fillerColor:"rgba(168,85,247,0.25)",textStyle:{color:"#94a3b8"}}
+],
 xAxis:{type:"category",data:dates,axisLine:{lineStyle:{color:"#2a2d3e"}},axisLabel:{color:"#64748b",fontSize:11}},
 yAxis:{type:"value",axisLine:{show:false},splitLine:{lineStyle:{color:"#1c1f2e"}},axisLabel:{color:"#64748b",fontSize:11,formatter:function(v){return formatBytes(v);}}},
 series:series
@@ -365,7 +404,10 @@ label:{show:true,position:"right",color:"#94a3b8",fontSize:11}
 function getStatus(r){
 if(r.Error)return{text:"Error",cls:"status-error"};
 if(r.Note==="not_beneficial")return{text:"Not Beneficial",cls:"status-warning"};
+if(r.Note==="low_quality")return{text:"Low VMAF",cls:"status-warning"};
 if(r.Note==="already_hevc")return{text:"Already HEVC",cls:"status-info"};
+if(r.Note==="already_av1")return{text:"Already AV1",cls:"status-info"};
+if(r.Note==="dolby_vision")return{text:"Dolby Vision",cls:"status-info"};
 return{text:"Success",cls:"status-success"};
 }
 
@@ -400,7 +442,10 @@ html+='<th onclick="sortRecentBy(\'SourcePath\')">Source Path '+arrow("recent","
 html+='<th onclick="sortRecentBy(\'OriginalSize\')">Original '+arrow("recent","OriginalSize")+'</th>';
 html+='<th onclick="sortRecentBy(\'ConvertedSize\')">Converted '+arrow("recent","ConvertedSize")+'</th>';
 html+='<th onclick="sortRecentBy(\'_savings\')">Savings % '+arrow("recent","_savings")+'</th>';
-html+='<th onclick="sortRecentBy(\'SourceCodec\')">Codec '+arrow("recent","SourceCodec")+'</th>';
+html+='<th onclick="sortRecentBy(\'SourceCodec\')">Source '+arrow("recent","SourceCodec")+'</th>';
+html+='<th onclick="sortRecentBy(\'TargetCodec\')">Target '+arrow("recent","TargetCodec")+'</th>';
+html+='<th onclick="sortRecentBy(\'EffectiveCRF\')">CRF '+arrow("recent","EffectiveCRF")+'</th>';
+html+='<th onclick="sortRecentBy(\'VMAFScore\')">VMAF '+arrow("recent","VMAFScore")+'</th>';
 html+='<th onclick="sortRecentBy(\'_status\')">Status '+arrow("recent","_status")+'</th>';
 html+='<th onclick="sortRecentBy(\'ConvertedAt\')">Date '+arrow("recent","ConvertedAt")+'</th>';
 html+='</tr></thead><tbody>';
@@ -408,12 +453,17 @@ for(var i=0;i<limit;i++){
 var r=recs[i];
 var st=getStatus(r);
 var savings=r.OriginalSize>0?((1-(r.ConvertedSize||0)/r.OriginalSize)*100).toFixed(1):"0.0";
+var qualStr="—";
+if(r.VMAFScore>0){qualStr=r.QualityMetric==="ssim"?("SSIM "+r.VMAFScore.toFixed(3)):r.VMAFScore.toFixed(1);}
 html+='<tr>';
 html+='<td class="path-cell" title="'+(r.SourcePath||"").replace(/"/g,"&quot;")+'">'+truncatePath(r.SourcePath,60)+'</td>';
 html+='<td>'+formatBytes(r.OriginalSize)+'</td>';
 html+='<td>'+formatBytes(r.ConvertedSize)+'</td>';
-html+='<td>'+(r.Error?"—":savings+"%")+'</td>';
+html+='<td>'+(r.Error||isSkipNote(r.Note)?"—":savings+"%")+'</td>';
 html+='<td>'+(r.SourceCodec||"—")+'</td>';
+html+='<td>'+(r.TargetCodec?r.TargetCodec.toUpperCase():"—")+'</td>';
+html+='<td>'+(r.EffectiveCRF>0?r.EffectiveCRF:"—")+'</td>';
+html+='<td>'+qualStr+'</td>';
 html+='<td><span class="status-badge '+st.cls+'">'+st.text+'</span></td>';
 html+='<td>'+(r.ConvertedAt||"—")+'</td>';
 html+='</tr>';

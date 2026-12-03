@@ -105,8 +105,11 @@ func TestCreateDefaultConfigCreatesFile(t *testing.T) {
 	if cfg.VideoEncoder != "auto" {
 		t.Errorf("VideoEncoder = %q, want %q", cfg.VideoEncoder, "auto")
 	}
-	if cfg.QualityPreset != "balanced" {
-		t.Errorf("QualityPreset = %q, want %q", cfg.QualityPreset, "balanced")
+	if cfg.QualityPreset != "auto_vmaf" {
+		t.Errorf("QualityPreset = %q, want %q", cfg.QualityPreset, "auto_vmaf")
+	}
+	if !cfg.ExpressSetup {
+		t.Error("ExpressSetup should be true by default")
 	}
 	if cfg.MaxQueueSize != 3 {
 		t.Errorf("MaxQueueSize = %d, want %d", cfg.MaxQueueSize, 3)

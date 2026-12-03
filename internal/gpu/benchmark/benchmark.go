@@ -30,8 +30,9 @@ const (
 // cpuEncoders lists encoders that should be skipped during GPU benchmarks.
 // Used by RunFullBenchmark which is reserved for future multi-encoder comparison.
 var cpuEncoders = map[string]bool{
-	"libx265": true,
-	"libx264": true,
+	"libx265":   true,
+	"libx264":   true,
+	"libsvtav1": true,
 }
 
 // BenchmarkResult holds the result of a single-stream benchmark run.
@@ -66,16 +67,26 @@ type BenchmarkCache struct {
 // DetectionCache stores the result of encoder auto-detection so trial encodes
 // can be skipped on subsequent launches.
 type DetectionCache struct {
-	BestEncoder string    `json:"best_encoder"`
-	Timestamp   time.Time `json:"timestamp"`
+	BestEncoder    string    `json:"best_encoder"`
+	Timestamp      time.Time `json:"timestamp"`
+	BestAV1Encoder string    `json:"best_av1_encoder,omitempty"`
+	AV1Timestamp   time.Time `json:"av1_timestamp,omitempty"`
 }
 
-// IsDetectionCacheValid returns true if a non-expired detection result exists.
+// IsDetectionCacheValid returns true if a non-expired HEVC detection result exists.
 func IsDetectionCacheValid(cache *BenchmarkCache) bool {
 	if cache == nil || cache.Detection == nil || cache.Detection.BestEncoder == "" {
 		return false
 	}
 	return time.Since(cache.Detection.Timestamp) < cacheMaxAge
+}
+
+// IsAV1DetectionCacheValid returns true if a non-expired AV1 detection result exists.
+func IsAV1DetectionCacheValid(cache *BenchmarkCache) bool {
+	if cache == nil || cache.Detection == nil || cache.Detection.BestAV1Encoder == "" {
+		return false
+	}
+	return time.Since(cache.Detection.AV1Timestamp) < cacheMaxAge
 }
 
 // CacheKey returns a deterministic SHA-256-based key for caching a

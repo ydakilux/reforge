@@ -12,25 +12,37 @@ Edit `reforge.json` (next to the executable)
 
 ## Quality Presets
 
-### 1. **high_quality** (Original Default)
-Prioritizes quality over file size. May result in larger files.
+### 0. **auto_vmaf** (Per-File Perceptual Calibration)
+Extracts short video-only sample clips and runs a fast binary search (up to 4 iterations) using Netflix `libvmaf` to find the highest CRF/CQ value (smallest file) that still achieves `target_vmaf` (default `95.0` — visually indistinguishable). Also aborts early as `not_beneficial` when a video is already optimally compressed.
+
+```json
+"quality_preset": "auto_vmaf",
+"target_vmaf": 95.0
+```
+
+**Use when:** You want guaranteed visual transparency with maximum safe compression across heterogeneous libraries (clean digital, noisy cinema, animation).
+
+---
+
+### 1. **high_quality**
+Prioritizes quality over file size. May result in larger files on heavily compressed sources.
 
 ```json
 "quality_preset": "high_quality"
 ```
 
-**Use when:** You want maximum quality preservation, even if files get larger.
+**Use when:** You want maximum quality preservation without pre-encode calibration.
 
 ---
 
-### 2. **balanced** (Recommended - New Default)
+### 2. **balanced** (Default)
 Balance between quality and file size reduction.
 
 ```json
 "quality_preset": "balanced"
 ```
 
-**Use when:** You want good quality with noticeable space savings (typical 20-40% reduction).
+**Use when:** You want good quality with noticeable space savings (typical 20-50% reduction).
 
 ---
 
@@ -41,22 +53,53 @@ Prioritizes file size reduction over quality.
 "quality_preset": "space_saver"
 ```
 
-**Use when:** Storage space is critical and slight quality loss is acceptable (typical 40-60% reduction).
+**Use when:** Storage space is critical and slight quality loss is acceptable (typical 40-65% reduction).
+
+---
+
+## Objective Quality Verification (VMAF / SSIM)
+
+By default (`"verify_quality": true`), Reforge verifies every smaller output file before moving it into `REFORGED\`:
+
+- Uses **smart sampling** (`6 × 15s` windows skipping intro logos and end credits on long videos; full measurement on clips ≤ 90s) with `libvmaf` (`n_subsample=3`, automatic `vmaf_4k_v0.6.1` on >1920px width, and `ssim` fallback if `libvmaf` is absent).
+- Discards any conversion whose mean VMAF falls below `"min_vmaf"` (default `92.0`) with `note="low_quality"`, keeping your original untouched.
+- Persists `target_codec`, `effective_crf`, `vmaf_score`, `vmaf_min`, and `quality_metric` in SQLite (`conversions` and `run_files`), surfacing them in `reforge stats`, `reforge recent`, the interactive Runs Browser, and the HTML Dashboard.
 
 ---
 
 ## Encoder Quality Parameters
 
-Each encoder uses a different FFmpeg flag to control quality. The tool translates your preset into the correct values automatically.
+All built-in encoders encode in **10-bit** (`yuv420p10le` / `p010le`) when supported by hardware, eliminating 8-bit dark/sky banding while improving compression efficiency by ~5–10%.
 
 ### Encoder Comparison Table
 
-| Encoder | Quality Flag | Flag Type | Preset: high_quality | Preset: balanced | Preset: space_saver |
-|---------|-------------|-----------|---------------------|-----------------|-------------------|
-| **libx265** (CPU) | `-crf` | Constant Rate Factor | 19-23 | 23-30 | 26-33 |
-| **hevc_nvenc** (NVIDIA) | `-cq` | Constant Quality | 20-26 | 24-30 | 28-35 |
-| **hevc_amf** (AMD) | `-qp_i`/`-qp_p` | Quantization Parameter | 16-22 | 20-27 | 24-31 |
-| **hevc_qsv** (Intel) | `-global_quality` | ICQ (Intelligent CQ) | 17-23 | 21-28 | 25-33 |
+| Encoder | Codec | Quality Flag | Preset: high_quality | Preset: balanced | Preset: space_saver |
+|---------|-------|-------------|---------------------|-----------------|-------------------|
+| **libsvtav1** (CPU) | AV1 | `-crf` + 2D `-preset` | CRF 21-26 (p4-p5) | CRF 25-30 (p6-p7) | CRF 29-35 (p8) |
+| **av1_nvenc** (NVIDIA) | AV1 | `-cq` | CQ 22-28 (`p7`) | CQ 26-32 (`p5`) | CQ 30-38 (`p4`) |
+| **av1_amf** (AMD) | AV1 | `-qp_i`/`-qp_p` | QP 18-25 | QP 22-30 | QP 26-36 |
+| **av1_qsv** (Intel) | AV1 | `-global_quality` | ICQ 19-25 | ICQ 23-30 | ICQ 27-36 |
+| **libx265** (CPU) | HEVC | `-crf` | CRF 19-23 | CRF 23-30 | CRF 26-33 |
+| **hevc_nvenc** (NVIDIA) | HEVC | `-cq` | CQ 20-26 (`p7`) | CQ 24-30 (`p5`) | CQ 28-35 (`p4`) |
+| **hevc_amf** (AMD) | HEVC | `-qp_i`/`-qp_p` | QP 16-22 | QP 20-27 | QP 24-31 |
+| **hevc_qsv** (Intel) | HEVC | `-global_quality` | ICQ 17-23 | ICQ 21-28 | ICQ 25-33 |
+
+### libsvtav1 (CPU AV1) 2D Preset & Film Grain Synthesis
+
+`libsvtav1` uses a 2D resolution-aware `(CRF, speed-preset)` matrix with `-pix_fmt yuv420p10le -svtav1-params tune=0:enable-qm=1:qm-min=0`:
+
+| Resolution | high_quality | balanced | space_saver |
+|-----------|-------------|----------|-------------|
+| SD (≤1024px) | CRF 21 / preset 4 | CRF 25 / preset 6 | CRF 29 / preset 8 |
+| 720p (≤1280px) | CRF 23 / preset 4 | CRF 27 / preset 6 | CRF 31 / preset 8 |
+| 1080p (≤1920px) | CRF 24 / preset 5 | CRF 28 / preset 6 | CRF 32 / preset 8 |
+| 4K (>1920px) | CRF 26 / preset 5 | CRF 30 / preset 7 | CRF 35 / preset 8 |
+
+**Film Grain Synthesis (`av1_film_grain` / `--film-grain`):**
+- `0` (Default): Off — ideal for clean digital video, screen captures, and 3D animation.
+- `6`: Light cinema grain — denoises grainy live-action film slightly during encoding and reconstructs natural grain at playback via AV1 hardware grain tables (saves 20–35% bitrate on 35mm/noisy films).
+- `10`: Strong grain — suited for vintage / high-ISO film stock.
+- When `av1_film_grain > 0`, Reforge automatically caps SVT-AV1 `-preset` to `≤ 6` as recommended by SVT-AV1 v4+.
 
 Lower values = higher quality, larger files. Higher values = more compression, smaller files.
 

@@ -8,6 +8,24 @@ import (
 	"syscall"
 )
 
+// DisablePowerThrottlingSelf is a no-op on non-Windows platforms.
+func DisablePowerThrottlingSelf() bool { return false }
+
+// disablePowerThrottlingPID is a no-op on non-Windows platforms.
+func disablePowerThrottlingPID(_ int) {}
+
+// setProcessEcoMode adjusts nice priority on Unix when eco is enabled (best effort).
+func setProcessEcoMode(pid int, eco bool) {
+	if pid <= 0 {
+		return
+	}
+	if eco {
+		_ = syscall.Setpriority(syscall.PRIO_PROCESS, pid, 15)
+	} else {
+		_ = syscall.Setpriority(syscall.PRIO_PROCESS, pid, 0)
+	}
+}
+
 // suspendProcess suspends a process using SIGSTOP (Unix).
 func suspendProcess(pid int) {
 	p, err := os.FindProcess(pid)

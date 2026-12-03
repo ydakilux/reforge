@@ -164,3 +164,28 @@ func TestParseEncoderList(t *testing.T) {
 		t.Error("parseEncoderList should not include aac")
 	}
 }
+
+func TestAV1PriorityOrderAndSelectBestAV1(t *testing.T) {
+	order := AV1PriorityOrder()
+	expected := []string{"av1_nvenc", "av1_amf", "av1_qsv", "libsvtav1"}
+	if len(order) != len(expected) {
+		t.Fatalf("AV1PriorityOrder() len = %d, want %d", len(order), len(expected))
+	}
+	for i, want := range expected {
+		if order[i] != want {
+			t.Errorf("AV1PriorityOrder()[%d] = %q, want %q", i, order[i], want)
+		}
+	}
+
+	res := &DetectionResult{
+		Available: []GPUInfo{
+			{Encoder: "av1_nvenc", Available: false},
+			{Encoder: "av1_qsv", Available: true},
+			{Encoder: "libsvtav1", Available: true},
+		},
+		CPUFallback: GPUInfo{Encoder: "libsvtav1", Available: true},
+	}
+	if best := SelectBestAV1(res); best.Encoder != "av1_qsv" {
+		t.Errorf("SelectBestAV1() = %q, want av1_qsv", best.Encoder)
+	}
+}
