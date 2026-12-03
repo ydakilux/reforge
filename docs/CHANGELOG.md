@@ -9,6 +9,43 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Adaptive PC-in-use mode (`internal/activity`)** — detects keyboard/mouse activity (`GetLastInputInfo`) and fullscreen games/videos (`SHQueryUserNotificationState`):
+  - `eco` (default): lowers FFmpeg to `IDLE_PRIORITY_CLASS` + Windows EcoQoS, limits affinity to the upper half of logical CPUs, and caps active workers to 1; restores full speed after `idle_minutes` (default 3).
+  - `pause`: suspends FFmpeg processes (0% CPU/GPU) without overriding manual `[p]` pauses; excludes auto-pause intervals from elapsed timers and ETAs.
+  - `off`: always 100%.
+  - Live switching via `[e]` in the TUI, `POST /api/activity` in the Web UI, `--activity-mode` / `--idle-minutes` CLI flags, and `reforge.json`.
+- **Web UI Settings tab & Express TUI setup** — new **Settings (`#config`)** tab (`GET/POST /api/config`) to edit and save `reforge.json` defaults, pre-fill **New Run**, and enable `express_setup` (skipping redundant TUI wizard prompts).
+- **PC Hardware & Codec Advisor (`Test PC & Recommend`)** — 4s 1080p real-world encode + VMAF benchmark available in both the Web UI (`POST /api/advisor/run`) and TUI Launcher (`Test PC & Recommend`), with 1-click profile saving to `reforge.json`.
+- **Per-Run & Live Concurrency History (`run_concurrency_samples`)** — tracks active vs configured parallel workers over time in SQLite (`GET /api/runs/{id}/concurrency`) and renders ECharts step charts in both Live and Runs History tabs, along with live saved-space totals for in-progress runs.
+- **Web UI Fluidity, Full FR/EN i18n, Hash URLs & Queue Polish** — HTTP Gzip compression, `requestAnimationFrame` SSE coalescing, in-place progress bar updates, incremental log appending, `🇫🇷 FR / 🇬🇧 EN` switcher, `#live`/`#launch`/`#runs/<id>`/`#dashboard`/`#config` URL persistence, highlighted active queue rows, sorted run folders, and companion Web server staying active until `Esc` after a run.
+
+### Fixed
+- **TUI alt-screen line duplication** — removed trailing newlines in `View()` / `renderInner()` and clamped title width so Windows Terminal never overflows `m.height`.
+- **Case-insensitive folder & file ordering** — `OrderFilesByFolder` in `internal/discovery` and both TUI/Web run views sort folders and files case-insensitively.
+
+---
+
+## [0.11.0] - 2026-11-28
+
+### Added
+- **Embedded HTTP + SSE Remote Control & Telemetry Web Server (`internal/webui`)** — responsive dark-theme single-page Web UI bound by default to `0.0.0.0:8300` (`web.enabled`, `web.listen_addr`, `web.auth_token` in `reforge.json`). Works both automatically as a companion server during CLI/TUI runs (bidirectional Pause / Resume / Finish Current / Cancel Now sync with the terminal TUI) and in persistent daemon mode via **`reforge serve`** or the **Web remote server** main-menu item.
+- **4-tab Remote Web Interface** — **Live** (real-time SSE progress bars, sub-stages, ETAs, live KPIs, scrolling log), **New Run** (remote drive & folder browser to launch HEVC/AV1/Auto-VMAF/Film-Grain batches from a phone or another PC), **Runs History** (interactive two-pane run & file inspector), and **Dashboard & Stats** (live ECharts analytics over `conversions.db`).
+- **Reverse-Proxy & PIN Authentication Ready** — SSE endpoint emits `X-Accel-Buffering: no` and `Cache-Control: no-cache, no-transform`; optional constant-time PIN / Bearer token authentication (`--web-token` / `web.auth_token`) with `HttpOnly` cookie support (`X-Forwarded-Proto` aware).
+- **Live Auto-CRF & VMAF progress improvements** — `Auto-CRF` and post-encode `Verify` stream continuous `1% → 100%` progress, granular sub-stage labels, and per-iteration VMAF log lines; 4K `Auto-CRF` uses strict keyframe-aligned `2 × 4s` clips for 6–8× faster calibration.
+
+---
+
+## [0.10.0] - 2026-11-28
+
+### Added
+- **AV1 encoding support (CPU & GPU)** — added `libsvtav1` (10-bit `yuv420p10le`, 2D resolution-aware `CRF × speed-preset` matrix, `tune=0:enable-qm=1:qm-min=0`, optional Film Grain Synthesis `film-grain=N:film-grain-denoise=1`), hardware encoders (`av1_nvenc`, `av1_amf`, `av1_qsv`), and `"auto_av1"` hardware auto-detection with 30-day caching in `benchmark_cache.json`.
+- **10-bit & HQ upgrades for HEVC encoders** — `libx265` (`yuv420p10le -profile:v main10 -x265-params aq-mode=3`), `hevc_nvenc` (`p010le -tune hq -rc vbr -spatial-aq 1 -temporal-aq 1 -rc-lookahead 32 -b_ref_mode middle` with automatic fallback on GPUs without B-ref support), `hevc_amf`, and `hevc_qsv` now encode in 10-bit and honour `custom_quality_sd/720p/1080p/4k` config overrides.
+- **VMAF / SSIM quality verification (Level 1)** — smart-sampled post-encode verification (`internal/quality`) measures objective perceptual quality before moving outputs to `REFORGED\`, automatically discarding files below `min_vmaf` (default `92.0`) with `note='low_quality'`.
+- **Auto-CRF per-file calibration (`auto_vmaf`, Level 2)** — `--auto-crf` / `--preset auto_vmaf` extracts short video-only reference clips (`-c:v copy`) and performs bounded binary search to find the highest CRF/CQ achieving `target_vmaf` (default `95.0`), with early `not_beneficial` abort when a video stream is already optimal.
+- **Dolby Vision protection** — FFprobe stream inspection (`codec_tag_string` `dvhe`/`dvh1`/`dav1` and `DOVI` side data) automatically skips Dolby Vision sources (`note='dolby_vision'`) so dynamic RPU metadata is never silently stripped, while static HDR10 colour tags continue to pass through. Also prevents regressing `already_av1` files to HEVC.
+- **Interactive TUI codec, preset & film-grain wizard** — setup TUI adds `Target video codec` (`HEVC` vs `AV1`), `Quality preset` (`Auto-VMAF 95` / `High Quality` / `Balanced` / `Space Saver`), and `Film Grain Synthesis` (`0` / `6` / `10` when `libsvtav1` is active), dynamically adjusting recommended parallel jobs and live stage labels (`Auto-CRF`, `AV1 q=28`, `Verifying VMAF`).
+- **Full SQLite, CLI, Runs Browser & HTML Dashboard telemetry** — schema auto-migrates `target_codec`, `effective_crf`, `vmaf_score`, `vmaf_min`, `quality_metric` on `conversions` and `run_files` (with legacy backfill) plus `film_grain` on `runs`; `stats`, `recent`, the two-pane Runs Browser, and the ECharts HTML Dashboard all surface target codecs, CRF, VMAF KPIs, and new skip/discard categories (`already_av1`, `dolby_vision`, `low_quality`).
+- **New CLI flags** — `--preset`, `--auto-crf`, `--target-vmaf`, `--min-vmaf`, `--no-verify`, `--film-grain`, `--force-av1`.
 - **Runs database** — every conversion invocation creates a row in a new `runs` SQL table; every `conversions` record now carries a `run_id` linking it back. Legacy databases are auto-migrated by clustering existing records on `converted_at` (>10 min gap = new run) into synthesised runs tagged `note='legacy'`.
 - **Interactive launcher menu** — running `reforge.exe` with no arguments drops into a Bubble Tea menu: Start conversion, Recent runs, stats, errors, recent, not-beneficial, formats, space-saved, dashboard, quit. Stats render into a scrollable viewport; any key returns to the menu.
 - **Recent runs browser** — two-pane interactive view of all runs. Left pane lists runs newest-first with size totals; right pane shows the selected run's meta (timestamps, encoder, output drive, source paths, stats) plus the full file list. Tab toggles focus, PgUp/PgDn scrolls, Esc returns.
@@ -178,7 +215,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `--dry-run` flag — preview without writing any files
 - `--config` flag — path to config file
 
-[Unreleased]: https://github.com/ydakilux/reforge/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/ydakilux/reforge/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/ydakilux/reforge/compare/v0.10.0...v0.11.0
+[0.10.0]: https://github.com/ydakilux/reforge/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/ydakilux/reforge/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/ydakilux/reforge/compare/v0.4.0...v0.9.0
 [0.4.0]: https://github.com/ydakilux/reforge/compare/v0.3.0...v0.4.0

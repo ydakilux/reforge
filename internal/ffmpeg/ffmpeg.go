@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -27,6 +28,47 @@ const (
 	// maxScanLine is the longest single stdout/stderr line the scanners accept.
 	maxScanLine = 1024 * 1024
 )
+
+var (
+	ecoMu      sync.Mutex
+	globalEco  bool
+	activePIDs = make(map[int]struct{})
+)
+
+// SetGlobalEcoMode dynamically enables or disables quiet background Eco mode
+// (low CPU/GPU priority, EcoQoS, reduced CPU affinity) across all running and
+// future FFmpeg child processes.
+func SetGlobalEcoMode(eco bool) {
+	ecoMu.Lock()
+	globalEco = eco
+	pids := make([]int, 0, len(activePIDs))
+	for pid := range activePIDs {
+		pids = append(pids, pid)
+	}
+	ecoMu.Unlock()
+
+	for _, pid := range pids {
+		setProcessEcoMode(pid, eco)
+	}
+}
+
+func registerActivePID(pid int) func() {
+	ecoMu.Lock()
+	activePIDs[pid] = struct{}{}
+	eco := globalEco
+	ecoMu.Unlock()
+
+	if eco {
+		setProcessEcoMode(pid, true)
+	} else {
+		disablePowerThrottlingPID(pid)
+	}
+	return func() {
+		ecoMu.Lock()
+		delete(activePIDs, pid)
+		ecoMu.Unlock()
+	}
+}
 
 // MakeSuspendFn returns a suspend/resume callback for the given *exec.Cmd.
 // Pass true to suspend, false to resume. Safe to call before the process starts
@@ -67,6 +109,8 @@ func Run(ctx context.Context, ffmpegExe string, args []string, filePath string, 
 		logger.Errorf("Failed to start FFmpeg: %v", err)
 		return ExitCodeInternal, ""
 	}
+	unregisterPID := registerActivePID(cmd.Process.Pid)
+	defer unregisterPID()
 
 	// Register suspend/resume callback now that the process is running.
 	if registerSuspend != nil {
@@ -95,7 +139,8 @@ func Run(ctx context.Context, ffmpegExe string, args []string, filePath string, 
 				if strings.Contains(lower, "invalid nal unit size") ||
 					strings.Contains(lower, "error splitting the input into nal units") ||
 					strings.Contains(lower, "error submitting packet to decoder") ||
-					strings.Contains(lower, "corrupt input packet") {
+					strings.Contains(lower, "corrupt input packet") ||
+					strings.Contains(lower, "failed to parse obu") {
 					corruptErrorCount++
 					if corruptErrorCount >= 2 {
 						if logger != nil {
@@ -143,7 +188,7 @@ func Run(ctx context.Context, ffmpegExe string, args []string, filePath string, 
 						lastPct = pct
 						if onProgress != nil {
 							now := time.Now()
-							if pct >= 100 || lastSent.IsZero() || now.Sub(lastSent) >= 2500*time.Millisecond {
+							if pct >= 100 || lastSent.IsZero() || now.Sub(lastSent) >= 500*time.Millisecond {
 								lastSent = now
 								onProgress(pct)
 							}
@@ -228,6 +273,9 @@ func GetMediaInfo(filePath, ffprobeExe string) (*types.VideoInfo, error) {
 			ColorTransfer  string `json:"color_transfer"`
 			ColorSpace     string `json:"color_space"`
 			Channels       int    `json:"channels"`
+			SideDataList   []struct {
+				SideDataType string `json:"side_data_type"`
+			} `json:"side_data_list"`
 		} `json:"streams"`
 	}
 	if err := json.Unmarshal(output, &result); err != nil {
@@ -241,10 +289,15 @@ func GetMediaInfo(filePath, ffprobeExe string) (*types.VideoInfo, error) {
 		switch s.CodecType {
 		case "video":
 			if !videoFound {
+				var sideTypes []string
+				for _, sd := range s.SideDataList {
+					sideTypes = append(sideTypes, sd.SideDataType)
+				}
 				info.Format = s.CodecName
 				info.CodecID = s.CodecTag
 				info.Width = s.Width
 				info.Height = s.Height
+				info.HasDolbyVision = IsDolbyVision(s.CodecTag, sideTypes)
 				info.Color = types.ColorInfo{
 					ColorPrimaries: s.ColorPrimaries,
 					ColorTransfer:  s.ColorTransfer,
@@ -280,4 +333,31 @@ func IsHEVC(format, codecID string) bool {
 		strings.Contains(fUpper, "HEVC") ||
 		cUpper == "HVC1" ||
 		strings.Contains(cUpper, "HVC1")
+}
+
+// IsAV1 reports whether the given codec name or tag identifies an AV1 stream
+// (codec_name "av1", MP4 fourcc "av01", or Matroska "V_AV1").
+func IsAV1(format, codecID string) bool {
+	fUpper := strings.ToUpper(format)
+	cUpper := strings.ToUpper(codecID)
+	return fUpper == "AV1" ||
+		fUpper == "V_AV1" ||
+		strings.Contains(fUpper, "AV1") && !strings.Contains(fUpper, "WMAV1") ||
+		cUpper == "AV01" ||
+		strings.Contains(cUpper, "AV01")
+}
+
+// IsDolbyVision reports whether a video stream carries Dolby Vision metadata
+// via its codec tag (dvhe, dvh1, dav1) or FFprobe side_data_list ("DOVI configuration record").
+func IsDolbyVision(codecID string, sideDataTypes []string) bool {
+	cUpper := strings.ToUpper(strings.TrimSpace(codecID))
+	if cUpper == "DVHE" || cUpper == "DVH1" || cUpper == "DAV1" {
+		return true
+	}
+	for _, sd := range sideDataTypes {
+		if strings.Contains(strings.ToUpper(sd), "DOVI") || strings.Contains(strings.ToUpper(sd), "DOLBY VISION") {
+			return true
+		}
+	}
+	return false
 }

@@ -10,10 +10,20 @@ func TestLibx265Name(t *testing.T) {
 	if got := enc.Name(); got != "libx265" {
 		t.Errorf("Name() = %q, want %q", got, "libx265")
 	}
+	if CodecOf(enc) != CodecHEVC {
+		t.Errorf("CodecOf() = %q, want %q", CodecOf(enc), CodecHEVC)
+	}
+	if !IsCPU(enc) {
+		t.Error("IsCPU() = false, want true")
+	}
 }
 
 func TestLibx265QualityArgs(t *testing.T) {
 	enc := NewLibx265Encoder()
+
+	wantSlice := func(crf, preset string) []string {
+		return []string{"-pix_fmt", "yuv420p10le", "-crf", crf, "-preset", preset, "-x265-params", "aq-mode=3"}
+	}
 
 	tests := []struct {
 		name   string
@@ -22,26 +32,26 @@ func TestLibx265QualityArgs(t *testing.T) {
 		want   []string
 	}{
 		// balanced preset (default)
-		{"balanced_sd", "balanced", 800, []string{"-crf", "23", "-preset", "medium"}},
-		{"balanced_720p", "balanced", 1280, []string{"-crf", "25", "-preset", "medium"}},
-		{"balanced_1080p", "balanced", 1920, []string{"-crf", "27", "-preset", "medium"}},
-		{"balanced_4k", "balanced", 3840, []string{"-crf", "30", "-preset", "medium"}},
+		{"balanced_sd", "balanced", 800, wantSlice("23", "medium")},
+		{"balanced_720p", "balanced", 1280, wantSlice("25", "medium")},
+		{"balanced_1080p", "balanced", 1920, wantSlice("27", "medium")},
+		{"balanced_4k", "balanced", 3840, wantSlice("30", "medium")},
 
 		// high_quality preset
-		{"hq_sd", "high_quality", 1024, []string{"-crf", "19", "-preset", "slow"}},
-		{"hq_720p", "high_quality", 1280, []string{"-crf", "20", "-preset", "slow"}},
-		{"hq_1080p", "high_quality", 1920, []string{"-crf", "21", "-preset", "slow"}},
-		{"hq_4k", "high_quality", 3840, []string{"-crf", "23", "-preset", "slow"}},
+		{"hq_sd", "high_quality", 1024, wantSlice("19", "slow")},
+		{"hq_720p", "high_quality", 1280, wantSlice("20", "slow")},
+		{"hq_1080p", "high_quality", 1920, wantSlice("21", "slow")},
+		{"hq_4k", "high_quality", 3840, wantSlice("23", "slow")},
 
 		// space_saver preset
-		{"ss_sd", "space_saver", 640, []string{"-crf", "26", "-preset", "faster"}},
-		{"ss_720p", "space_saver", 1280, []string{"-crf", "28", "-preset", "faster"}},
-		{"ss_1080p", "space_saver", 1920, []string{"-crf", "30", "-preset", "faster"}},
-		{"ss_4k", "space_saver", 2560, []string{"-crf", "33", "-preset", "faster"}},
+		{"ss_sd", "space_saver", 640, wantSlice("26", "faster")},
+		{"ss_720p", "space_saver", 1280, wantSlice("28", "faster")},
+		{"ss_1080p", "space_saver", 1920, wantSlice("30", "faster")},
+		{"ss_4k", "space_saver", 2560, wantSlice("33", "faster")},
 
 		// unknown preset falls back to balanced
-		{"unknown_1080p", "custom", 1920, []string{"-crf", "27", "-preset", "medium"}},
-		{"empty_1080p", "", 1920, []string{"-crf", "27", "-preset", "medium"}},
+		{"unknown_1080p", "custom", 1920, wantSlice("27", "medium")},
+		{"empty_1080p", "", 1920, wantSlice("27", "medium")},
 	}
 
 	for _, tt := range tests {
@@ -51,6 +61,18 @@ func TestLibx265QualityArgs(t *testing.T) {
 				t.Errorf("QualityArgs(%q, %d) = %v, want %v", tt.preset, tt.width, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestResolveQualityArgsCustomOverride(t *testing.T) {
+	enc := NewLibx265Encoder()
+	args, q := ResolveQualityArgs(enc, "balanced", 1920, 22)
+	if q != 22 {
+		t.Errorf("effective q = %d, want 22", q)
+	}
+	want := []string{"-pix_fmt", "yuv420p10le", "-crf", "22", "-preset", "medium", "-x265-params", "aq-mode=3"}
+	if !reflect.DeepEqual(args, want) {
+		t.Errorf("args = %v, want %v", args, want)
 	}
 }
 
@@ -121,6 +143,18 @@ func TestRegistryAll(t *testing.T) {
 	}
 }
 
+func TestRegisterAllBuiltins(t *testing.T) {
+	reg := NewRegistry()
+	svt := RegisterAll(reg, 6)
+	if svt.FilmGrain() != 6 {
+		t.Errorf("svt.FilmGrain() = %d, want 6", svt.FilmGrain())
+	}
+	if got := len(reg.All()); got != 8 {
+		t.Fatalf("RegisterAll registered %d encoders, want 8", got)
+	}
+}
+
 func TestLibx265ImplementsEncoder(t *testing.T) {
 	var _ Encoder = (*Libx265Encoder)(nil)
+	var _ ExtendedEncoder = (*Libx265Encoder)(nil)
 }

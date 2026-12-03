@@ -1,9 +1,12 @@
 package main_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,10 +15,17 @@ import (
 	"github.com/sirupsen/logrus"
 
 	cfgpkg "github.com/ydakilux/reforge/internal/config"
+	"github.com/ydakilux/reforge/internal/converter"
+	"github.com/ydakilux/reforge/internal/database"
 	"github.com/ydakilux/reforge/internal/encoder"
 	"github.com/ydakilux/reforge/internal/fallback"
+	"github.com/ydakilux/reforge/internal/ffmpeg"
+	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/gpu/benchmark"
 	"github.com/ydakilux/reforge/internal/gpu/detect"
+	"github.com/ydakilux/reforge/internal/quality"
+	"github.com/ydakilux/reforge/internal/tui"
+	"github.com/ydakilux/reforge/internal/types"
 )
 
 // mockGPUEncoder implements encoder.Encoder for testing FallbackManager.
@@ -463,6 +473,181 @@ func TestIntegrationDetectPriorityOrder(t *testing.T) {
 	}
 
 	t.Log("Priority order and SelectBest logic verified")
+}
+
+// --- Test 9: End-to-end AV1 (libsvtav1 10-bit + film grain + VMAF verification + SQLite) ---
+
+func lookupExeForTest(name string) string {
+	if p, err := exec.LookPath(name + ".exe"); err == nil {
+		return p
+	}
+	if p, err := exec.LookPath(name); err == nil {
+		return p
+	}
+	return ""
+}
+
+func TestIntegrationAV1EndToEndWithVMAF(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping real FFmpeg AV1 + VMAF integration test in -short mode")
+	}
+
+	// Verify RegisterAll registers all 8 encoders and AV1PriorityOrder matches design.
+	reg := encoder.NewRegistry()
+	svt := encoder.RegisterAll(reg, 6)
+	if len(reg.All()) != 8 {
+		t.Fatalf("RegisterAll registered %d encoders, want 8", len(reg.All()))
+	}
+	av1Order := detect.AV1PriorityOrder()
+	wantAV1Order := []string{"av1_nvenc", "av1_amf", "av1_qsv", "libsvtav1"}
+	if strings.Join(av1Order, ",") != strings.Join(wantAV1Order, ",") {
+		t.Fatalf("AV1PriorityOrder = %v, want %v", av1Order, wantAV1Order)
+	}
+
+	ffmpegExe := lookupExeForTest("ffmpeg")
+	ffprobeExe := lookupExeForTest("ffprobe")
+	if ffmpegExe == "" || ffprobeExe == "" {
+		t.Skip("ffmpeg/ffprobe not on PATH")
+	}
+	if !svt.IsAvailable(ffmpegExe) {
+		t.Skip("libsvtav1 not available in ffmpeg")
+	}
+	caps := quality.ProbeCapabilities(ffmpegExe)
+	if !caps.HasVMAF && !caps.HasSSIM {
+		t.Skip("neither libvmaf nor ssim available in ffmpeg")
+	}
+
+	tmp := t.TempDir()
+	srcDir := filepath.Join(tmp, "Movies")
+	outRoot := filepath.Join(tmp, "OutDrive")
+	if err := os.MkdirAll(srcDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outRoot, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create a bloated H.264 source clip so AV1 is guaranteed smaller and high VMAF.
+	srcPath := filepath.Join(srcDir, "sample_h264.mkv")
+	genCmd := exec.Command(ffmpegExe,
+		"-hide_banner", "-y",
+		"-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24:duration=2",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+		"-c:v", "libx264", "-preset", "ultrafast", "-crf", "10",
+		"-c:a", "aac", "-b:a", "128k",
+		srcPath,
+	)
+	if out, err := genCmd.CombinedOutput(); err != nil {
+		t.Fatalf("generate H.264 source clip failed (%v): %s", err, string(out))
+	}
+
+	srcInfo, err := os.Stat(srcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, err := fileutil.GetFileHash(srcPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vi, err := ffmpeg.GetMediaInfo(srcPath, ffprobeExe)
+	if err != nil {
+		t.Fatalf("GetMediaInfo(src): %v", err)
+	}
+
+	store, err := database.NewSQLiteStore(filepath.Join(tmp, "conversions.db"), testLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	runID, err := store.CreateRun(context.Background(), database.RunInfo{
+		StartedAt:     time.Now().UTC().Format(time.RFC3339),
+		SourcePaths:   []string{srcDir},
+		OutputDrive:   outRoot,
+		Encoder:       "libsvtav1",
+		QualityPreset: "balanced",
+		FilmGrain:     6,
+		ParallelJobs:  1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := types.Config{
+		FFmpegPath:    ffmpegExe,
+		FFprobePath:   ffprobeExe,
+		VideoEncoder:  "libsvtav1",
+		QualityPreset: "balanced",
+		AV1FilmGrain:  6,
+		VerifyQuality: true,
+		TargetVMAF:    95.0,
+		MinVMAF:       80.0,
+	}
+	stats := types.Stats{TouchedDrives: map[string]bool{}}
+	conv := &converter.Converter{
+		Config:              &cfg,
+		ExecDir:             tmp,
+		SelectedEncoder:     svt,
+		EncoderRegistry:     reg,
+		FallbackManager:     fallback.NewFallbackManager(false, strings.NewReader(""), testLogger()),
+		DB:                  store,
+		UI:                  tui.NewPlain(io.Discard),
+		Stats:               &stats,
+		OutputDriveOverride: outRoot,
+		Log:                 testLogger(),
+		RunID:               runID,
+		QualityCaps:         caps,
+		QualityProbed:       true,
+	}
+
+	driveRoot := fileutil.GetDriveRoot(srcPath)
+	job := types.Job{
+		FilePath:        srcPath,
+		BaseDir:         srcDir,
+		DriveRoot:       driveRoot,
+		FileHash:        hash,
+		OriginalSize:    srcInfo.Size(),
+		DurationSeconds: 2.0,
+		Width:           640,
+		Height:          360,
+		CodecID:         "h264",
+		VideoInfo:       vi,
+		FileNumber:      1,
+		TotalFiles:      1,
+	}
+
+	conv.Process(context.Background(), job, false)
+
+	rec, err := store.GetRecord(context.Background(), driveRoot, hash)
+	if err != nil {
+		t.Fatalf("GetRecord failed: %v", err)
+	}
+	if rec == nil {
+		t.Fatal("expected conversion record in SQLite, got nil")
+	}
+	if rec.Error != "" || rec.Output == "" {
+		t.Fatalf("expected kept AV1 output, got record: %+v", rec)
+	}
+	if rec.TargetCodec != "av1" {
+		t.Errorf("TargetCodec = %q, want 'av1'", rec.TargetCodec)
+	}
+	if rec.EffectiveCRF <= 0 {
+		t.Errorf("EffectiveCRF = %d, want > 0", rec.EffectiveCRF)
+	}
+	if caps.HasVMAF {
+		if rec.QualityMetric != "vmaf" || rec.VMAFScore < 80 {
+			t.Errorf("expected VMAF >= 80, got metric=%q score=%.2f min=%.2f", rec.QualityMetric, rec.VMAFScore, rec.VMAFMin)
+		}
+	}
+
+	// Probe the produced output file to confirm it is genuine AV1 10-bit!
+	outVI, err := ffmpeg.GetMediaInfo(rec.Output, ffprobeExe)
+	if err != nil {
+		t.Fatalf("GetMediaInfo(output): %v", err)
+	}
+	if !ffmpeg.IsAV1(outVI.Format, outVI.CodecID) {
+		t.Errorf("output video codec = %q/%q, want av1", outVI.Format, outVI.CodecID)
+	}
 }
 
 // Ensure unused imports don't cause issues

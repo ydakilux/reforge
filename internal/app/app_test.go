@@ -315,3 +315,34 @@ func TestClampParallelJobs(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildStatsSummary_IncludesVMAFAndLowQuality(t *testing.T) {
+	a := newTestApp()
+	a.stats.IncrFilesAnalyzed()
+	a.stats.IncrFilesAnalyzed()
+	a.stats.AddConverted(true, 10*1024*1024, 5*1024*1024)
+	a.stats.AddQualityScore(96.4, 93.2)
+	a.stats.AddLowQuality(8 * 1024 * 1024)
+
+	plain := strings.Join(a.buildStatsSummary(10*time.Second), "\n")
+	if !strings.Contains(plain, "Low VMAF:") {
+		t.Errorf("expected Low VMAF line in plain summary, got:\n%s", plain)
+	}
+	if !strings.Contains(plain, "Average VMAF:") || !strings.Contains(plain, "96.4") || !strings.Contains(plain, "93.2") {
+		t.Errorf("expected Average VMAF 96.4 (min 93.2) in plain summary, got:\n%s", plain)
+	}
+
+	box := strings.Join(a.buildStatsSummaryBox(10*time.Second), "\n")
+	if !strings.Contains(box, "Average VMAF:") || !strings.Contains(box, "Low VMAF:") {
+		t.Errorf("expected Average VMAF and Low VMAF in box summary, got:\n%s", box)
+	}
+}
+
+func TestRecommendedParallelForEncoder(t *testing.T) {
+	if got := recommendedParallelForEncoder(nil, "libsvtav1", 4); got != 1 {
+		t.Errorf("libsvtav1 recommended parallel = %d, want 1", got)
+	}
+	if got := recommendedParallelForEncoder(nil, "hevc_nvenc", 3); got != 3 {
+		t.Errorf("hevc_nvenc fallback parallel = %d, want 3", got)
+	}
+}

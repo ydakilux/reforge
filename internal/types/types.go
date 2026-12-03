@@ -11,30 +11,57 @@ type SeqConfig struct {
 	APIKey    string `json:"api_key"`
 }
 
+// WebConfig holds settings for the built-in HTTP/SSE remote monitoring and control server.
+type WebConfig struct {
+	Enabled    bool   `json:"enabled"`
+	ListenAddr string `json:"listen_addr"`
+	AuthToken  string `json:"auth_token,omitempty"`
+}
+
+// ActivityConfig controls automatic CPU/GPU throttling or auto-pause when someone uses the PC.
+type ActivityConfig struct {
+	Mode        string `json:"mode"`         // "eco", "pause", or "off"
+	IdleMinutes int    `json:"idle_minutes"` // minutes of inactivity before restoring 100% speed
+}
+
 // Config holds application configuration
 type Config struct {
-	Seq                SeqConfig `json:"seq"`
-	UsePartialHash     bool      `json:"use_partial_hash"`
-	MaxQueueSize       int       `json:"max_queue_size"`
-	MediaInfoPath      string    `json:"mediainfo_path"`
-	FFmpegPath         string    `json:"ffmpeg_path"`
-	FFprobePath        string    `json:"ffprobe_path"`
-	TempDirectory      string    `json:"temp_directory"`
-	VideoEncoder       string    `json:"video_encoder"`
-	QualityPreset      string    `json:"quality_preset"`
-	CustomQualitySD    int       `json:"custom_quality_sd,omitempty"`
-	CustomQuality720p  int       `json:"custom_quality_720p,omitempty"`
-	CustomQuality1080p int       `json:"custom_quality_1080p,omitempty"`
-	CustomQuality4K    int       `json:"custom_quality_4k,omitempty"`
-	FileExtensions     []string  `json:"file_extensions"`
-	LogLevel           string    `json:"log_level"`
+	Seq                SeqConfig      `json:"seq"`
+	Web                WebConfig      `json:"web"`
+	Activity           ActivityConfig `json:"activity"`
+	UsePartialHash     bool           `json:"use_partial_hash"`
+	MaxQueueSize       int            `json:"max_queue_size"`
+	MediaInfoPath      string         `json:"mediainfo_path"`
+	FFmpegPath         string         `json:"ffmpeg_path"`
+	FFprobePath        string         `json:"ffprobe_path"`
+	TempDirectory      string         `json:"temp_directory"`
+	VideoEncoder       string         `json:"video_encoder"`
+	QualityPreset      string         `json:"quality_preset"`
+	CustomQualitySD    int            `json:"custom_quality_sd,omitempty"`
+	CustomQuality720p  int            `json:"custom_quality_720p,omitempty"`
+	CustomQuality1080p int            `json:"custom_quality_1080p,omitempty"`
+	CustomQuality4K    int            `json:"custom_quality_4k,omitempty"`
+	FileExtensions     []string       `json:"file_extensions"`
+	LogLevel           string         `json:"log_level"`
 	// GPU-related fields
 	MaxEncodesPerGPU int    `json:"max_encodes_per_gpu,omitempty"`
+	DisableHWDecode  bool   `json:"disable_hw_decode,omitempty"`
 	NonInteractive   bool   `json:"-"` // runtime-only, NOT persisted
 	GPUPreset        string `json:"gpu_preset,omitempty"`
 	Rebenchmark      bool   `json:"-"` // runtime-only, NOT persisted
-	// Parallelism
-	MaxParallelJobs int `json:"max_parallel_jobs,omitempty"`
+	// Parallelism & Setup defaults
+	MaxParallelJobs    int    `json:"max_parallel_jobs,omitempty"`
+	ExpressSetup       bool   `json:"express_setup"`
+	DefaultOutputDrive string `json:"default_output_drive,omitempty"` // "", "same", or drive root e.g. "D:\\"
+	BypassByDefault    bool   `json:"bypass_by_default,omitempty"`
+	ForceHevcByDefault bool   `json:"force_hevc_by_default,omitempty"`
+	ForceAV1ByDefault  bool   `json:"force_av1_by_default,omitempty"`
+	// AV1 & objective quality settings
+	AV1FilmGrain    int     `json:"av1_film_grain,omitempty"`
+	VerifyQuality   bool    `json:"verify_quality"`
+	TargetVMAF      float64 `json:"target_vmaf,omitempty"`
+	MinVMAF         float64 `json:"min_vmaf,omitempty"`
+	NoVerifyQuality bool    `json:"-"` // runtime-only CLI override (--no-verify)
 }
 
 // Record represents a cache entry
@@ -46,6 +73,7 @@ type Record struct {
 	Error         string `json:"error,omitempty"`
 
 	SourceCodec            string  `json:"source_codec,omitempty"`
+	TargetCodec            string  `json:"target_codec,omitempty"`
 	SourceContainer        string  `json:"source_container,omitempty"`
 	SourcePath             string  `json:"source_path,omitempty"`
 	Width                  int     `json:"width,omitempty"`
@@ -53,6 +81,10 @@ type Record struct {
 	DurationSecs           float64 `json:"duration_secs,omitempty"`
 	ConvertedAt            string  `json:"converted_at,omitempty"`
 	ConversionDurationSecs float64 `json:"conversion_duration_secs,omitempty"`
+	EffectiveCRF           int     `json:"effective_crf,omitempty"`
+	VMAFScore              float64 `json:"vmaf_score,omitempty"`
+	VMAFMin                float64 `json:"vmaf_min,omitempty"`
+	QualityMetric          string  `json:"quality_metric,omitempty"`
 
 	// RunID associates this record with a row in the runs table. Zero means
 	// "not part of a run" (e.g. discovery prescan or legacy data prior to
@@ -82,16 +114,20 @@ type Job struct {
 
 // Stats tracks conversion statistics
 type Stats struct {
-	Mu             sync.Mutex
-	FilesAnalyzed  int
-	FilesProcessed int
-	FilesImproved  int
-	FilesDiscarded int
-	FilesSkipped   int
-	FilesErrored   int
-	OriginalBytes  int64
-	FinalBytes     int64
-	TouchedDrives  map[string]bool
+	Mu              sync.Mutex
+	FilesAnalyzed   int
+	FilesProcessed  int
+	FilesImproved   int
+	FilesDiscarded  int
+	FilesLowQuality int
+	FilesSkipped    int
+	FilesErrored    int
+	OriginalBytes   int64
+	FinalBytes      int64
+	VMAFSum         float64
+	VMAFMin         float64
+	VMAFCount       int
+	TouchedDrives   map[string]bool
 }
 
 // IncrFilesAnalyzed safely increments FilesAnalyzed by 1.
@@ -138,6 +174,35 @@ func (s *Stats) AddTouchedDrive(driveRoot string) {
 	s.Mu.Unlock()
 }
 
+// AddQualityScore records a verified VMAF score for a kept conversion.
+func (s *Stats) AddQualityScore(score, minScore float64) {
+	if score <= 0 {
+		return
+	}
+	s.Mu.Lock()
+	s.VMAFSum += score
+	if s.VMAFCount == 0 || (minScore > 0 && minScore < s.VMAFMin) {
+		if minScore > 0 {
+			s.VMAFMin = minScore
+		} else {
+			s.VMAFMin = score
+		}
+	}
+	s.VMAFCount++
+	s.Mu.Unlock()
+}
+
+// AddLowQuality records a conversion discarded because its VMAF score fell below min_vmaf.
+func (s *Stats) AddLowQuality(origBytes int64) {
+	s.Mu.Lock()
+	s.FilesProcessed++
+	s.FilesDiscarded++
+	s.FilesLowQuality++
+	s.OriginalBytes += origBytes
+	s.FinalBytes += origBytes
+	s.Mu.Unlock()
+}
+
 // AudioStream holds information about a single audio stream in a video file.
 type AudioStream struct {
 	CodecName string
@@ -162,6 +227,7 @@ type VideoInfo struct {
 	Width           int
 	Height          int
 	CodecID         string
+	HasDolbyVision  bool
 	Color           ColorInfo
 	AudioStreams    []AudioStream
 	SubtitleStreams []SubtitleStream

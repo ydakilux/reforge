@@ -95,12 +95,89 @@ func (m setupModel) viewStepConfirm(w int) string {
 	return b.String()
 }
 
+func (m setupModel) viewStepCodec() string {
+	var b strings.Builder
+	b.WriteString(m.renderAnsweredAbove())
+	b.WriteString(setupStyleLabel.Render("Select target video codec") + "\n")
+	b.WriteString(setupStyleHint.Render("  [↑/k] [↓/j] navigate   [1-2 / Enter] confirm   [Esc] cancel") + "\n\n")
+
+	hevcSub := "Fast hardware/CPU encoding, universal compatibility"
+	if m.opts.HEVCEncoderLabel != "" {
+		hevcSub = fmt.Sprintf("Encoder: %s  —  fast encoding, universal compatibility", m.opts.HEVCEncoderLabel)
+	}
+	av1Sub := "Maximum space savings (25–35% smaller at identical quality)"
+	if m.opts.AV1EncoderLabel != "" {
+		av1Sub = fmt.Sprintf("Encoder: %s  —  maximum space savings at identical quality", m.opts.AV1EncoderLabel)
+	}
+
+	choices := []struct{ title, sub string }{
+		{"1. HEVC / H.265", hevcSub},
+		{"2. AV1", av1Sub},
+	}
+	for i, ch := range choices {
+		cursor := "  "
+		style := setupStyleDriveNormal
+		if i == m.codecCursor {
+			cursor = setupStyleCursor.Render("❯ ")
+			style = setupStyleDriveSelected
+		}
+		b.WriteString(cursor + style.Render(ch.title) + "  " + setupStyleHint.Render(ch.sub) + "\n")
+	}
+	return b.String()
+}
+
+func (m setupModel) viewStepQualityPreset() string {
+	var b strings.Builder
+	b.WriteString(m.renderAnsweredAbove())
+	b.WriteString(setupStyleLabel.Render("Select quality mode") + "\n")
+	b.WriteString(setupStyleHint.Render("  [↑/k] [↓/j] navigate   [1-4 / Enter] confirm   [Esc] cancel") + "\n\n")
+
+	opts := m.availablePresetOptions()
+	for i, opt := range opts {
+		cursor := "  "
+		style := setupStyleDriveNormal
+		if i == m.presetCursor {
+			cursor = setupStyleCursor.Render("❯ ")
+			style = setupStyleDriveSelected
+		}
+		title := fmt.Sprintf("%d. %s", i+1, opt.label)
+		b.WriteString(cursor + style.Render(title) + "  " + setupStyleHint.Render(opt.desc) + "\n")
+	}
+	return b.String()
+}
+
+func (m setupModel) viewStepFilmGrain() string {
+	var b strings.Builder
+	b.WriteString(m.renderAnsweredAbove())
+	b.WriteString(setupStyleLabel.Render("AV1 Film Grain Synthesis (libsvtav1)") + "\n")
+	b.WriteString(setupStyleHint.Render("  Preserves natural cinema texture while saving 15–25% extra space on grainy movies") + "\n")
+	b.WriteString(setupStyleHint.Render("  [↑/k] [↓/j] navigate   [1-3 / Enter] confirm   [Esc] cancel") + "\n\n")
+
+	items := []struct{ title, desc string }{
+		{"1. None (0)", "Clean videos, animation / CGI, screen recordings (safe default)"},
+		{"2. Light (6)", "Modern movies & streaming (recommended for cinema — prevents banding)"},
+		{"3. Strong (10)", "Classic 35mm film / heavy grain"},
+	}
+	for i, it := range items {
+		cursor := "  "
+		style := setupStyleDriveNormal
+		if i == m.grainCursor {
+			cursor = setupStyleCursor.Render("❯ ")
+			style = setupStyleDriveSelected
+		}
+		b.WriteString(cursor + style.Render(it.title) + "  " + setupStyleHint.Render(it.desc) + "\n")
+	}
+	return b.String()
+}
+
 func (m setupModel) viewStepYesNo() string {
 	var b strings.Builder
 	b.WriteString(m.renderAnsweredAbove())
 	var question string
 	if m.step == stepBypass {
 		question = "Force re-conversion of already-processed files? (bypass DB check)"
+	} else if m.activeCodecFamily() == "av1" {
+		question = "Convert files that are already HEVC/H.265 to AV1?"
 	} else {
 		question = "Re-compress files that are already HEVC/H.265?"
 	}
@@ -180,6 +257,18 @@ func (m *setupModel) renderAnsweredAbove() string {
 		}
 		b.WriteString(setupStyleHint.Render("  "+label+"  ") +
 			setupStyleAnswer.Render(strings.Join(m.answers.Paths, ", ")) + "\n")
+	}
+	if m.step > stepCodec && m.opts.NeedCodec && m.answers.CodecFamily != "" {
+		b.WriteString(setupStyleHint.Render("  Target codec  ") +
+			setupStyleAnswer.Render(strings.ToUpper(m.answers.CodecFamily)) + "\n")
+	}
+	if m.step > stepQualityPreset && m.opts.NeedQualityPreset && m.answers.QualityPreset != "" {
+		b.WriteString(setupStyleHint.Render("  Quality mode  ") +
+			setupStyleAnswer.Render(m.answers.QualityPreset) + "\n")
+	}
+	if m.step > stepFilmGrain && m.opts.NeedFilmGrain && m.answers.FilmGrainChosen {
+		b.WriteString(setupStyleHint.Render("  Film grain  ") +
+			setupStyleAnswer.Render(strconv.Itoa(m.answers.FilmGrain)) + "\n")
 	}
 	if m.step > stepBypass && m.opts.NeedBypass {
 		val := "No"

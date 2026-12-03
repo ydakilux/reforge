@@ -183,6 +183,70 @@ func TestFirstStepOnlyOutputDrive(t *testing.T) {
 	}
 }
 
+func TestCodecQualityAndFilmGrainSteps(t *testing.T) {
+	m := newSetupModel(SetupOptions{
+		NeedCodec:           true,
+		DefaultCodec:        "hevc",
+		HEVCEncoderLabel:    "hevc_nvenc",
+		AV1EncoderLabel:     "libsvtav1",
+		HEVCDefaultParallel: 3,
+		AV1DefaultParallel:  1,
+		NeedQualityPreset:   true,
+		HasVMAF:             true,
+		NeedFilmGrain:       true,
+		NeedParallelJobs:    true,
+		DefaultParallel:     3,
+	})
+
+	if m.step != stepCodec {
+		t.Fatalf("initial step = %d, want stepCodec(%d)", m.step, stepCodec)
+	}
+
+	// Pick "2" (AV1) -> should go to stepQualityPreset, then stepFilmGrain (because libsvtav1), then stepParallelJobs with DefaultParallel=1!
+	m, _ = m.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
+	if m.answers.CodecFamily != "av1" {
+		t.Fatalf("CodecFamily = %q, want av1", m.answers.CodecFamily)
+	}
+	if m.step != stepQualityPreset {
+		t.Fatalf("after stepCodec(av1), step = %d, want stepQualityPreset(%d)", m.step, stepQualityPreset)
+	}
+
+	// Pick "1" (auto_vmaf)
+	m, _ = m.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'1'}})
+	if m.answers.QualityPreset != "auto_vmaf" {
+		t.Fatalf("QualityPreset = %q, want auto_vmaf", m.answers.QualityPreset)
+	}
+	if m.step != stepFilmGrain {
+		t.Fatalf("after stepQualityPreset, step = %d, want stepFilmGrain(%d)", m.step, stepFilmGrain)
+	}
+
+	// Pick "2" (Light grain = 6)
+	m, _ = m.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
+	if !m.answers.FilmGrainChosen || m.answers.FilmGrain != 6 {
+		t.Fatalf("FilmGrain = %d (chosen=%v), want 6", m.answers.FilmGrain, m.answers.FilmGrainChosen)
+	}
+	if m.step != stepParallelJobs {
+		t.Fatalf("after stepFilmGrain, step = %d, want stepParallelJobs(%d)", m.step, stepParallelJobs)
+	}
+	if m.opts.DefaultParallel != 1 {
+		t.Errorf("DefaultParallel after switching to SVT-AV1 = %d, want 1", m.opts.DefaultParallel)
+	}
+}
+
+func TestFilmGrainSkippedWhenHEVCChosen(t *testing.T) {
+	m := newSetupModel(SetupOptions{
+		NeedCodec:       true,
+		AV1EncoderLabel: "libsvtav1",
+		NeedFilmGrain:   true,
+		NeedBypass:      true,
+	})
+	// Pick "1" (HEVC) -> must skip stepFilmGrain and go straight to stepBypass
+	m, _ = m.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'1'}})
+	if m.step != stepBypass {
+		t.Fatalf("after stepCodec(hevc), step = %d, want stepBypass(%d)", m.step, stepBypass)
+	}
+}
+
 // ── scanPaths ────────────────────────────────────────────────────────────────
 
 func TestScanPathsWithTempDir(t *testing.T) {

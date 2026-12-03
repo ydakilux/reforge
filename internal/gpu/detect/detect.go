@@ -37,14 +37,37 @@ var knownEncoders = []struct {
 	{"hevc_qsv", "Intel QSV", 0},
 }
 
-// PriorityOrder returns the encoder preference order: NVENC > AMF > QSV > libx265.
+var knownAV1Encoders = []struct {
+	encoder     string
+	name        string
+	deviceIndex int
+}{
+	{"av1_nvenc", "NVIDIA NVENC AV1", 0},
+	{"av1_amf", "AMD AMF AV1", 0},
+	{"av1_qsv", "Intel QSV AV1", 0},
+}
+
+// PriorityOrder returns the HEVC encoder preference order: NVENC > AMF > QSV > libx265.
 func PriorityOrder() []string {
 	return []string{"hevc_nvenc", "hevc_amf", "hevc_qsv", "libx265"}
 }
 
-// SelectBest picks the highest-priority available encoder from result, falling back to CPU.
+// AV1PriorityOrder returns the AV1 encoder preference order: NVENC > AMF > QSV > libsvtav1.
+func AV1PriorityOrder() []string {
+	return []string{"av1_nvenc", "av1_amf", "av1_qsv", "libsvtav1"}
+}
+
+// SelectBest picks the highest-priority available HEVC encoder from result, falling back to CPU.
 func SelectBest(result *DetectionResult) GPUInfo {
-	priority := PriorityOrder()
+	return selectByPriority(result, PriorityOrder())
+}
+
+// SelectBestAV1 picks the highest-priority available AV1 encoder from result, falling back to CPU.
+func SelectBestAV1(result *DetectionResult) GPUInfo {
+	return selectByPriority(result, AV1PriorityOrder())
+}
+
+func selectByPriority(result *DetectionResult, priority []string) GPUInfo {
 	lookup := make(map[string]GPUInfo, len(result.Available))
 	for _, info := range result.Available {
 		lookup[info.Encoder] = info
@@ -100,6 +123,81 @@ func DetectEncoders(ffmpegPath string, logger *logrus.Logger) (*DetectionResult,
 	result.Preferred = SelectBest(result)
 
 	return result, nil
+}
+
+// DetectAV1Encoders probes all known AV1 GPU encoders plus libsvtav1 via FFmpeg
+// trial encodes and returns a DetectionResult with availability status for each.
+func DetectAV1Encoders(ffmpegPath string, logger *logrus.Logger) (*DetectionResult, error) {
+	candidates := listAV1Encoders(ffmpegPath, logger)
+
+	svtAvail := false
+	var svtMs int64
+	if candidates["libsvtav1"] {
+		probed := trialEncode(ffmpegPath, "libsvtav1", logger)
+		svtAvail = probed.Available
+		svtMs = probed.TrialEncodeMs
+	}
+	cpuFallback := GPUInfo{
+		Name:          "CPU SVT-AV1",
+		Encoder:       "libsvtav1",
+		DeviceIndex:   -1,
+		Available:     svtAvail,
+		TrialEncodeMs: svtMs,
+	}
+
+	var available []GPUInfo
+	for _, known := range knownAV1Encoders {
+		info := GPUInfo{
+			Name:        known.name,
+			Encoder:     known.encoder,
+			DeviceIndex: known.deviceIndex,
+			Available:   false,
+		}
+		if candidates[known.encoder] {
+			logger.Infof("  %-14s  listed by FFmpeg — running trial encode…", known.encoder)
+			probed := trialEncode(ffmpegPath, known.encoder, logger)
+			info.Available = probed.Available
+			info.TrialEncodeMs = probed.TrialEncodeMs
+		} else {
+			logger.Infof("  %-14s  not listed by FFmpeg — skipped", known.encoder)
+		}
+		available = append(available, info)
+	}
+	available = append(available, cpuFallback)
+
+	result := &DetectionResult{
+		Available:   available,
+		CPUFallback: cpuFallback,
+	}
+	result.Preferred = SelectBestAV1(result)
+	return result, nil
+}
+
+func listAV1Encoders(ffmpegPath string, logger *logrus.Logger) map[string]bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, ffmpegPath, "-encoders", "-hide_banner")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		logger.Warnf("Failed to list AV1 encoders: %v", err)
+		return make(map[string]bool)
+	}
+	return parseAV1EncoderList(string(output))
+}
+
+func parseAV1EncoderList(output string) map[string]bool {
+	targets := []string{"av1_nvenc", "av1_amf", "av1_qsv", "libsvtav1"}
+	found := make(map[string]bool)
+	for _, line := range strings.Split(output, "\n") {
+		trimmed := strings.TrimSpace(line)
+		for _, target := range targets {
+			if strings.Contains(trimmed, target) {
+				found[target] = true
+			}
+		}
+	}
+	return found
 }
 
 func listEncoders(ffmpegPath string, logger *logrus.Logger) map[string]bool {

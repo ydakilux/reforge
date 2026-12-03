@@ -23,6 +23,7 @@ import (
 	"github.com/ydakilux/reforge/internal/ffmpeg"
 	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/pipeline"
+	"github.com/ydakilux/reforge/internal/quality"
 	"github.com/ydakilux/reforge/internal/tui"
 	"github.com/ydakilux/reforge/internal/types"
 )
@@ -52,6 +53,22 @@ type Converter struct {
 	RunID int64
 	// GPUSlots, when non-nil, caps concurrent encodes per GPU. Nil means no cap.
 	GPUSlots *pipeline.GPUSlots
+	// QualityCaps holds pre-probed libvmaf/ssim support. When QualityProbed is
+	// false, Process probes FFmpeg lazily once on demand.
+	QualityCaps   quality.Capabilities
+	QualityProbed bool
+	probeOnce     sync.Once
+}
+
+func (c *Converter) capabilities(ffmpegExe string) quality.Capabilities {
+	if c.QualityProbed {
+		return c.QualityCaps
+	}
+	c.probeOnce.Do(func() {
+		c.QualityCaps = quality.ProbeCapabilities(ffmpegExe)
+		c.QualityProbed = true
+	})
+	return c.QualityCaps
 }
 
 // Process converts a single job. It is safe to call from multiple goroutines.
@@ -127,15 +144,36 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 	tempPath := filepath.Join(tempDir, fmt.Sprintf("%s%s_%d%s", TempFilePrefix, hash8, job.FileNumber, outputExt))
 
 	// Once a GPU failure has been handled with a CPU fallback, every later file
-	// goes straight to CPU instead of retrying the GPU (and re-prompting).
+	// goes straight to the matching codec family's CPU encoder (libsvtav1 for AV1,
+	// libx265 for HEVC) instead of retrying the GPU (and re-prompting).
+	activeEnc := c.SelectedEncoder
 	encoderName := c.Config.VideoEncoder
-	cpuOnly := encoderName == "libx265" || (c.FallbackManager != nil && c.FallbackManager.CPUOnly())
+	if activeEnc != nil && encoderName == "" {
+		encoderName = activeEnc.Name()
+	}
+	isCPU := encoder.IsCPU(activeEnc) || encoderName == "libx265" || encoderName == "libsvtav1"
+	if !isCPU && c.FallbackManager != nil && c.FallbackManager.CPUOnly() {
+		fbName := encoder.CPUFallbackName(activeEnc)
+		cpuEncoder, ok := c.EncoderRegistry.Get(fbName)
+		if !ok && fbName != "libx265" {
+			fbName = "libx265"
+			cpuEncoder, ok = c.EncoderRegistry.Get(fbName)
+		}
+		if !ok {
+			c.Log.Errorf("CPU encoder %s is not registered; cannot encode %s on CPU", fbName, fileName)
+			c.failJob(ctx, jobID, job, fileName, "cpu_encoder_missing")
+			return
+		}
+		activeEnc = cpuEncoder
+		encoderName = fbName
+		isCPU = true
+	}
 
 	// Reserve a per-GPU slot so a GPU never runs more than MaxEncodesPerGPU
 	// encodes at once; the granted GPU may differ from the pre-assigned one.
 	releaseSlot := func() {}
 	gpuIndex := job.GPUIndex
-	if !cpuOnly {
+	if !isCPU {
 		var slotErr error
 		gpuIndex, releaseSlot, slotErr = c.GPUSlots.Acquire(ctx, job.GPUIndex)
 		if slotErr != nil {
@@ -147,26 +185,8 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 	}
 	defer func() { releaseSlot() }() // releaseSlot is idempotent per slot
 
-	// Build FFmpeg args
-	var qualityArgs, deviceArgs []string
-	if cpuOnly && encoderName != "libx265" {
-		cpuEncoder, ok := c.EncoderRegistry.Get("libx265")
-		if !ok {
-			c.Log.Errorf("CPU encoder libx265 is not registered; cannot encode %s on CPU", fileName)
-			c.failJob(ctx, jobID, job, fileName, "cpu_encoder_missing")
-			return
-		}
-		qualityArgs = cpuEncoder.QualityArgs(c.Config.QualityPreset, job.Width)
-		encoderName = "libx265"
-	} else {
-		qualityArgs = c.SelectedEncoder.QualityArgs(c.Config.QualityPreset, job.Width)
-		if !cpuOnly {
-			deviceArgs = c.SelectedEncoder.DeviceArgs(gpuIndex)
-		}
-	}
-	args := BuildConversionArgs(job.FilePath, tempPath, outputExt, encoderName, qualityArgs, deviceArgs, job.VideoInfo)
-
-	// Register suspend/resume callback with the pipeline controller
+	// Register suspend/resume callback with the pipeline controller so both
+	// Auto-CRF calibration, main encoding, and post-encode VMAF honour Pause [p].
 	var registerSuspend func(fn func(suspend bool)) (unregister func())
 	if c.Ctrl != nil {
 		registerSuspend = func(fn func(suspend bool)) func() {
@@ -175,9 +195,109 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		}
 	}
 
-	// Run FFmpeg
 	ffmpegExe := config.ResolveExecutable(c.Config.FFmpegPath, config.ExeName("ffmpeg"), c.ExecDir)
 	convStart := time.Now()
+	targetCodec := string(encoder.CodecOf(activeEnc))
+
+	var deviceArgs []string
+	if !isCPU && activeEnc != nil {
+		deviceArgs = activeEnc.DeviceArgs(gpuIndex)
+	}
+
+	customQ := config.CustomQualityForWidth(c.Config, job.Width)
+	var (
+		qualityArgs  []string
+		effectiveCRF int
+	)
+
+	if strings.EqualFold(c.Config.QualityPreset, "auto_vmaf") {
+		caps := c.capabilities(ffmpegExe)
+		extEnc, isExt := activeEnc.(encoder.ExtendedEncoder)
+		if isExt && caps.HasVMAF && customQ <= 0 {
+			c.UI.SetJobStage(jobID, "Auto-CRF · preparing…", true)
+			calRes, calErr := quality.FindOptimalCRF(ctx, quality.CalibrateOptions{
+				FFmpegExe:       ffmpegExe,
+				SourcePath:      job.FilePath,
+				TempDir:         tempDir,
+				JobTag:          fmt.Sprintf("%s_%d", hash8, job.FileNumber),
+				Encoder:         extEnc,
+				DeviceArgs:      deviceArgs,
+				Preset:          "balanced",
+				Width:           job.Width,
+				TotalDuration:   job.DurationSeconds,
+				TargetVMAF:      c.Config.TargetVMAF,
+				Caps:            caps,
+				Logger:          c.Log,
+				RegisterSuspend: registerSuspend,
+				OnStage: func(stage string) {
+					c.UI.SetJobStage(jobID, stage, false)
+				},
+				OnPctProgress: onProgress,
+				OnIterationResult: func(iter, maxIter, crf int, meanVMAF, minVMAF float64) {
+					c.Log.Infof("  [Auto-CRF %d/%d] %s: q=%d → VMAF %.1f (min %.1f)",
+						iter, maxIter, fileutil.TruncateString(fileName, 28), crf, meanVMAF, minVMAF)
+				},
+			})
+			if ctx.Err() != nil {
+				c.Log.Infof("Conversion cancelled during Auto-CRF: %s", fileName)
+				c.UI.CompleteError(jobID, fmt.Sprintf("■ CANCELLED [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
+				c.removeTemp(tempPath)
+				return
+			}
+			if calErr != nil {
+				c.Log.Warnf("Auto-CRF calibration failed for %s (%v) — falling back to high_quality preset", fileName, calErr)
+				qualityArgs, effectiveCRF = encoder.ResolveQualityArgs(activeEnc, "high_quality", job.Width, 0)
+			} else if calRes.NotBeneficialAbort {
+				origMB := float64(job.OriginalSize) / (1024 * 1024)
+				summary := fmt.Sprintf("✗ DISCARD [%d/%d] %-32s  %.2f MB  (already optimal — Auto-CRF q=%d)",
+					job.FileNumber, job.TotalFiles, fileutil.TruncateString(fileName, 32), origMB, calRes.OptimalCRF)
+				c.Log.Infof("%s%s", tui.FileOnlyPrefix, summary)
+				c.UI.CompleteDiscard(jobID, summary)
+				c.removeTemp(tempPath)
+				if err := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
+					OriginalSize:           job.OriginalSize,
+					ConvertedSize:          job.OriginalSize,
+					Note:                   "not_beneficial",
+					SourceCodec:            job.CodecID,
+					TargetCodec:            targetCodec,
+					SourceContainer:        strings.ToLower(filepath.Ext(job.FilePath)),
+					SourcePath:             job.FilePath,
+					Width:                  job.Width,
+					Height:                 job.Height,
+					DurationSecs:           job.DurationSeconds,
+					EffectiveCRF:           calRes.OptimalCRF,
+					VMAFScore:              calRes.EstimatedVMAF,
+					VMAFMin:                calRes.MinSampleVMAF,
+					QualityMetric:          string(quality.MetricVMAF),
+					ConvertedAt:            time.Now().UTC().Format(time.RFC3339),
+					ConversionDurationSecs: time.Since(convStart).Seconds(),
+					RunID:                  c.RunID,
+				}); err != nil {
+					c.Log.Errorf("Failed to update record for %s: %v", job.FilePath, err)
+				}
+				c.Stats.AddConverted(false, job.OriginalSize, job.OriginalSize)
+				return
+			} else {
+				effectiveCRF = calRes.OptimalCRF
+				qualityArgs = extEnc.QualityArgsWithCRF("balanced", job.Width, effectiveCRF)
+				c.Log.Infof("Auto-CRF selected q=%d (est. VMAF %.1f) for %s", effectiveCRF, calRes.EstimatedVMAF, fileName)
+			}
+		} else {
+			qualityArgs, effectiveCRF = encoder.ResolveQualityArgs(activeEnc, "high_quality", job.Width, customQ)
+		}
+	} else {
+		qualityArgs, effectiveCRF = encoder.ResolveQualityArgs(activeEnc, c.Config.QualityPreset, job.Width, customQ)
+	}
+
+	if effectiveCRF > 0 {
+		c.UI.SetJobStage(jobID, fmt.Sprintf("%s q=%d", strings.ToUpper(targetCodec), effectiveCRF), true)
+	} else {
+		c.UI.SetJobStage(jobID, strings.ToUpper(targetCodec), true)
+	}
+
+	args := BuildConversionArgsWithOptions(job.FilePath, tempPath, outputExt, encoderName, qualityArgs, deviceArgs, job.VideoInfo, !c.Config.DisableHWDecode)
+
+	// Run FFmpeg
 	rc, stderrOut := ffmpeg.Run(ctx, ffmpegExe, args, job.FilePath, job.DurationSeconds, c.Log, onProgress, registerSuspend)
 
 	// User-requested stop: FFmpeg was killed, which is not a conversion failure.
@@ -190,20 +310,37 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 	}
 
 	// GPU fallback
-	if rc != 0 && encoderName != "libx265" {
-		shouldFallback, fbErr := c.FallbackManager.HandleGPUError(stderrOut, c.SelectedEncoder, &jobStringer{job})
+	if rc != 0 && !isCPU {
+		shouldFallback, fbErr := c.FallbackManager.HandleGPUError(stderrOut, activeEnc, &jobStringer{job})
 		if fbErr != nil {
 			c.Log.Warnf("Fallback error: %v", fbErr)
 		}
 		if shouldFallback {
-			cpuEncoder, ok := c.EncoderRegistry.Get("libx265")
+			fbName := encoder.CPUFallbackName(activeEnc)
+			cpuEncoder, ok := c.EncoderRegistry.Get(fbName)
+			if !ok && fbName != "libx265" {
+				fbName = "libx265"
+				cpuEncoder, ok = c.EncoderRegistry.Get(fbName)
+			}
 			if !ok {
-				c.Log.Errorf("CPU fallback requested but libx265 is not registered for %s", fileName)
+				c.Log.Errorf("CPU fallback requested but %s is not registered for %s", fbName, fileName)
 			} else {
 				releaseSlot() // CPU encode no longer occupies a GPU
-				c.Log.Info("Falling back to CPU encoder (libx265)...")
-				cpuQualityArgs := cpuEncoder.QualityArgs(c.Config.QualityPreset, job.Width)
-				cpuArgs := BuildConversionArgs(job.FilePath, tempPath, outputExt, "libx265", cpuQualityArgs, nil, job.VideoInfo)
+				c.Log.Infof("Falling back to CPU encoder (%s)...", fbName)
+				activeEnc = cpuEncoder
+				encoderName = fbName
+				isCPU = true
+				targetCodec = string(encoder.CodecOf(cpuEncoder))
+				fbPreset := c.Config.QualityPreset
+				if strings.EqualFold(fbPreset, "auto_vmaf") {
+					fbPreset = "high_quality"
+				}
+				cpuQualityArgs, fbCRF := encoder.ResolveQualityArgs(cpuEncoder, fbPreset, job.Width, customQ)
+				effectiveCRF = fbCRF
+				if effectiveCRF > 0 {
+					c.UI.SetJobStage(jobID, fmt.Sprintf("%s q=%d", strings.ToUpper(targetCodec), effectiveCRF), true)
+				}
+				cpuArgs := BuildConversionArgsWithOptions(job.FilePath, tempPath, outputExt, fbName, cpuQualityArgs, nil, job.VideoInfo, !c.Config.DisableHWDecode)
 				rc, stderrOut = ffmpeg.Run(ctx, ffmpegExe, cpuArgs, job.FilePath, job.DurationSeconds, c.Log, onProgress, registerSuspend)
 			}
 		}
@@ -226,11 +363,13 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 			OriginalSize:    job.OriginalSize,
 			Error:           fmt.Sprintf("rc_%d", rc),
 			SourceCodec:     job.CodecID,
+			TargetCodec:     targetCodec,
 			SourceContainer: strings.ToLower(filepath.Ext(job.FilePath)),
 			SourcePath:      job.FilePath,
 			Width:           job.Width,
 			Height:          job.Height,
 			DurationSecs:    job.DurationSeconds,
+			EffectiveCRF:    effectiveCRF,
 			ConvertedAt:     time.Now().UTC().Format(time.RFC3339),
 			RunID:           c.RunID,
 		}); err != nil {
@@ -250,11 +389,13 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 			OriginalSize:    job.OriginalSize,
 			Error:           "stat_temp_failed",
 			SourceCodec:     job.CodecID,
+			TargetCodec:     targetCodec,
 			SourceContainer: strings.ToLower(filepath.Ext(job.FilePath)),
 			SourcePath:      job.FilePath,
 			Width:           job.Width,
 			Height:          job.Height,
 			DurationSecs:    job.DurationSeconds,
+			EffectiveCRF:    effectiveCRF,
 			ConvertedAt:     time.Now().UTC().Format(time.RFC3339),
 			RunID:           c.RunID,
 		}); dbErr != nil {
@@ -273,11 +414,13 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 			OriginalSize:    job.OriginalSize,
 			Error:           "empty_output",
 			SourceCodec:     job.CodecID,
+			TargetCodec:     targetCodec,
 			SourceContainer: strings.ToLower(filepath.Ext(job.FilePath)),
 			SourcePath:      job.FilePath,
 			Width:           job.Width,
 			Height:          job.Height,
 			DurationSecs:    job.DurationSeconds,
+			EffectiveCRF:    effectiveCRF,
 			ConvertedAt:     time.Now().UTC().Format(time.RFC3339),
 			RunID:           c.RunID,
 		}); dbErr != nil {
@@ -292,11 +435,95 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 	newMB := float64(newSize) / (1024 * 1024)
 
 	if newSize < job.OriginalSize {
+		// Optional post-encode VMAF / SSIM verification before moving to final location.
+		var (
+			vmafScore  float64
+			vmafMin    float64
+			qualMetric string
+			qualSuffix string
+		)
+		if c.Config.VerifyQuality && !c.Config.NoVerifyQuality {
+			caps := c.capabilities(ffmpegExe)
+			if caps.PreferredMetric() != quality.MetricNone {
+				c.UI.SetJobStage(jobID, "Verifying quality…", true)
+				verRes, verErr := quality.Verify(ctx, quality.VerifyOptions{
+					FFmpegExe:       ffmpegExe,
+					SourcePath:      job.FilePath,
+					EncodedPath:     tempPath,
+					TotalDuration:   job.DurationSeconds,
+					Width:           job.Width,
+					Caps:            caps,
+					Logger:          c.Log,
+					RegisterSuspend: registerSuspend,
+					OnPctProgress:   onProgress,
+					OnProgress: func(sampleIdx, totalSamples int) {
+						if totalSamples > 1 {
+							c.UI.SetJobStage(jobID, fmt.Sprintf("Verifying VMAF %d/%d…", sampleIdx, totalSamples), false)
+						}
+					},
+				})
+				if ctx.Err() != nil {
+					c.Log.Infof("Conversion cancelled during quality verification: %s", fileName)
+					c.UI.CompleteError(jobID, fmt.Sprintf("■ CANCELLED [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
+					c.removeTemp(tempPath)
+					return
+				}
+				if verErr != nil {
+					c.Log.Warnf("Quality verification failed for %s (keeping output): %v", fileName, verErr)
+				} else {
+					vmafScore = verRes.Mean
+					vmafMin = verRes.Min
+					qualMetric = string(verRes.Metric)
+					if verRes.Metric == quality.MetricVMAF {
+						if c.Config.MinVMAF > 0 && verRes.Mean < c.Config.MinVMAF {
+							summary := fmt.Sprintf("✗ LOW VMAF [%d/%d] %-32s  VMAF %.1f < %.1f (min %.1f)",
+								job.FileNumber, job.TotalFiles, fileutil.TruncateString(fileName, 32),
+								verRes.Mean, c.Config.MinVMAF, verRes.Min)
+							c.Log.Infof("%s%s", tui.FileOnlyPrefix, summary)
+							c.UI.CompleteDiscard(jobID, summary)
+							c.removeTemp(tempPath)
+							if err := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
+								OriginalSize:           job.OriginalSize,
+								ConvertedSize:          newSize,
+								Note:                   "low_quality",
+								SourceCodec:            job.CodecID,
+								TargetCodec:            targetCodec,
+								SourceContainer:        strings.ToLower(filepath.Ext(job.FilePath)),
+								SourcePath:             job.FilePath,
+								Width:                  job.Width,
+								Height:                 job.Height,
+								DurationSecs:           job.DurationSeconds,
+								EffectiveCRF:           effectiveCRF,
+								VMAFScore:              vmafScore,
+								VMAFMin:                vmafMin,
+								QualityMetric:          qualMetric,
+								ConvertedAt:            time.Now().UTC().Format(time.RFC3339),
+								ConversionDurationSecs: time.Since(convStart).Seconds(),
+								RunID:                  c.RunID,
+							}); err != nil {
+								c.Log.Errorf("Failed to update low_quality record for %s: %v", job.FilePath, err)
+							}
+							c.Stats.AddLowQuality(job.OriginalSize)
+							return
+						}
+						c.Stats.AddQualityScore(verRes.Mean, verRes.Min)
+						if effectiveCRF > 0 {
+							qualSuffix = fmt.Sprintf("  q=%d · VMAF %.1f", effectiveCRF, verRes.Mean)
+						} else {
+							qualSuffix = fmt.Sprintf("  VMAF %.1f", verRes.Mean)
+						}
+					} else if verRes.Metric == quality.MetricSSIM {
+						qualSuffix = fmt.Sprintf("  SSIM %.3f", verRes.Mean)
+					}
+				}
+			}
+		}
+
 		// KEPT
 		reduction := float64(job.OriginalSize-newSize) / float64(job.OriginalSize) * 100
 		savedMB := origMB - newMB
-		summary := fmt.Sprintf("✓ KEPT    [%d/%d] %-32s  %.2f MB → %.2f MB  (-%.2f MB, %.1f%%)",
-			job.FileNumber, job.TotalFiles, fileutil.TruncateString(fileName, 32), origMB, newMB, savedMB, reduction)
+		summary := fmt.Sprintf("✓ KEPT    [%d/%d] %-32s  %.2f MB → %.2f MB  (-%.2f MB, %.1f%%)%s",
+			job.FileNumber, job.TotalFiles, fileutil.TruncateString(fileName, 32), origMB, newMB, savedMB, reduction, qualSuffix)
 		if err := os.MkdirAll(finalDir, 0755); err != nil {
 			c.Log.Errorf("Failed to create output directory %s: %v", finalDir, err)
 			c.removeTemp(tempPath)
@@ -325,11 +552,13 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 				OriginalSize:    job.OriginalSize,
 				Error:           "move_failed",
 				SourceCodec:     job.CodecID,
+				TargetCodec:     targetCodec,
 				SourceContainer: strings.ToLower(filepath.Ext(job.FilePath)),
 				SourcePath:      job.FilePath,
 				Width:           job.Width,
 				Height:          job.Height,
 				DurationSecs:    job.DurationSeconds,
+				EffectiveCRF:    effectiveCRF,
 				ConvertedAt:     time.Now().UTC().Format(time.RFC3339),
 				RunID:           c.RunID,
 			}); dbErr != nil {
@@ -351,11 +580,16 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 			ConvertedSize:          newSize,
 			Output:                 finalPath,
 			SourceCodec:            job.CodecID,
+			TargetCodec:            targetCodec,
 			SourceContainer:        strings.ToLower(filepath.Ext(job.FilePath)),
 			SourcePath:             job.FilePath,
 			Width:                  job.Width,
 			Height:                 job.Height,
 			DurationSecs:           job.DurationSeconds,
+			EffectiveCRF:           effectiveCRF,
+			VMAFScore:              vmafScore,
+			VMAFMin:                vmafMin,
+			QualityMetric:          qualMetric,
 			ConvertedAt:            time.Now().UTC().Format(time.RFC3339),
 			ConversionDurationSecs: time.Since(convStart).Seconds(),
 			RunID:                  c.RunID,
@@ -381,11 +615,13 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 			ConvertedSize:          newSize,
 			Note:                   "not_beneficial",
 			SourceCodec:            job.CodecID,
+			TargetCodec:            targetCodec,
 			SourceContainer:        strings.ToLower(filepath.Ext(job.FilePath)),
 			SourcePath:             job.FilePath,
 			Width:                  job.Width,
 			Height:                 job.Height,
 			DurationSecs:           job.DurationSeconds,
+			EffectiveCRF:           effectiveCRF,
 			ConvertedAt:            time.Now().UTC().Format(time.RFC3339),
 			ConversionDurationSecs: time.Since(convStart).Seconds(),
 			RunID:                  c.RunID,
@@ -491,12 +727,23 @@ var hdrColorTransfers = map[string]bool{
 // videoInfo may be nil (e.g. when called from the GPU-fallback path where info
 // is already available on the Job); the function degrades gracefully.
 func BuildConversionArgs(inputPath, outputPath, outputExt, encoderName string, qualityArgs, deviceArgs []string, videoInfo *types.VideoInfo) []string {
+	return BuildConversionArgsWithOptions(inputPath, outputPath, outputExt, encoderName, qualityArgs, deviceArgs, videoInfo, true)
+}
+
+// BuildConversionArgsWithOptions constructs FFmpeg arguments for a conversion job,
+// optionally enabling hardware-accelerated input decoding (-hwaccel auto) before -i.
+func BuildConversionArgsWithOptions(inputPath, outputPath, outputExt, encoderName string, qualityArgs, deviceArgs []string, videoInfo *types.VideoInfo, hwDecode bool) []string {
 	args := []string{
 		"-hide_banner", "-y", "-nostats",
 		"-progress", "pipe:1",
+	}
+	if hwDecode {
+		args = append(args, "-hwaccel", "auto")
+	}
+	args = append(args,
 		"-err_detect", "explode",
 		"-i", inputPath,
-	}
+	)
 
 	if len(deviceArgs) > 0 {
 		args = append(args, deviceArgs...)

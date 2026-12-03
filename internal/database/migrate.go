@@ -26,11 +26,101 @@ func migrateSchema(ctx context.Context, db *sql.DB) error {
 	if err := ensureRunIDColumn(ctx, db); err != nil {
 		return fmt.Errorf("ensure run_id column: %w", err)
 	}
+	if err := ensureAV1AndQualityColumns(ctx, db, "conversions"); err != nil {
+		return fmt.Errorf("ensure conversions quality columns: %w", err)
+	}
+	if err := ensureRunsExtraColumns(ctx, db); err != nil {
+		return fmt.Errorf("ensure runs extra columns: %w", err)
+	}
 	if err := backfillLegacyRuns(ctx, db); err != nil {
 		return fmt.Errorf("backfill legacy runs: %w", err)
 	}
 	if err := ensureRunFilesTable(ctx, db); err != nil {
 		return fmt.Errorf("ensure run_files: %w", err)
+	}
+	if err := ensureAV1AndQualityColumns(ctx, db, "run_files"); err != nil {
+		return fmt.Errorf("ensure run_files quality columns: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, createConcurrencySamplesSQL); err != nil {
+		return fmt.Errorf("ensure run_concurrency_samples: %w", err)
+	}
+	return nil
+}
+
+type colDef struct {
+	name string
+	decl string
+}
+
+func tableColumns(ctx context.Context, db *sql.DB, table string) (map[string]bool, error) {
+	rows, err := db.QueryContext(ctx, fmt.Sprintf(`PRAGMA table_info(%s)`, table))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	cols := make(map[string]bool)
+	for rows.Next() {
+		var (
+			cid     int
+			name    string
+			ctype   string
+			notnull int
+			dflt    sql.NullString
+			pk      int
+		)
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return nil, err
+		}
+		cols[name] = true
+	}
+	return cols, rows.Err()
+}
+
+func ensureAV1AndQualityColumns(ctx context.Context, db *sql.DB, table string) error {
+	cols, err := tableColumns(ctx, db, table)
+	if err != nil {
+		return err
+	}
+	wanted := []colDef{
+		{"target_codec", "TEXT"},
+		{"effective_crf", "INTEGER"},
+		{"vmaf_score", "REAL"},
+		{"vmaf_min", "REAL"},
+		{"quality_metric", "TEXT"},
+	}
+	addedTargetCodec := false
+	for _, c := range wanted {
+		if cols[c.name] {
+			continue
+		}
+		stmt := fmt.Sprintf(`ALTER TABLE %s ADD COLUMN %s %s`, table, c.name, c.decl)
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			return fmt.Errorf("add %s.%s: %w", table, c.name, err)
+		}
+		if c.name == "target_codec" {
+			addedTargetCodec = true
+		}
+	}
+	if addedTargetCodec {
+		// Pre-AV1 databases produced exclusively HEVC files whenever output_path was recorded.
+		backfill := fmt.Sprintf(`UPDATE %s SET target_codec = 'hevc' WHERE target_codec IS NULL AND output_path IS NOT NULL AND output_path <> ''`, table)
+		if _, err := db.ExecContext(ctx, backfill); err != nil {
+			return fmt.Errorf("backfill %s.target_codec: %w", table, err)
+		}
+	}
+	return nil
+}
+
+func ensureRunsExtraColumns(ctx context.Context, db *sql.DB) error {
+	cols, err := tableColumns(ctx, db, "runs")
+	if err != nil {
+		return err
+	}
+	if !cols["film_grain"] {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE runs ADD COLUMN film_grain INTEGER`); err != nil {
+			return fmt.Errorf("add runs.film_grain: %w", err)
+		}
 	}
 	return nil
 }
@@ -54,9 +144,11 @@ func ensureRunFilesTable(ctx context.Context, db *sql.DB) error {
 	if _, err := db.ExecContext(ctx, `
 		INSERT OR IGNORE INTO run_files
 			(run_id, file_hash, drive_root, source_path, output_path, original_size,
-			 converted_size, note, error, source_codec, converted_at)
+			 converted_size, note, error, source_codec, target_codec,
+			 effective_crf, vmaf_score, vmaf_min, quality_metric, converted_at)
 		SELECT run_id, file_hash, drive_root, source_path, output_path, original_size,
-		       converted_size, note, error, source_codec, converted_at
+		       converted_size, note, error, source_codec, target_codec,
+		       effective_crf, vmaf_score, vmaf_min, quality_metric, converted_at
 		FROM conversions
 		WHERE run_id IS NOT NULL`); err != nil {
 		return fmt.Errorf("backfill run_files: %w", err)

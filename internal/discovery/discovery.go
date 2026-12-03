@@ -16,6 +16,7 @@ import (
 	cfgpkg "github.com/ydakilux/reforge/internal/config"
 	"github.com/ydakilux/reforge/internal/converter"
 	"github.com/ydakilux/reforge/internal/database"
+	"github.com/ydakilux/reforge/internal/encoder"
 	"github.com/ydakilux/reforge/internal/ffmpeg"
 	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/pipeline"
@@ -115,6 +116,10 @@ type ProducerConfig struct {
 	FFprobePath string // resolved ffprobe path (may be empty → resolves from ffmpeg dir)
 	Log         *logrus.Logger
 	GPUAssigner *pipeline.GPUAssigner
+	// TargetCodec is the codec family being produced ("hevc" or "av1"). Empty defaults to "hevc".
+	TargetCodec encoder.CodecFamily
+	// ForceAV1 allows re-compressing files that are already encoded in AV1 when TargetCodec == CodecAV1.
+	ForceAV1 bool
 	// RunID, when non-zero, is stamped onto every conversion record this
 	// producer writes (currently only the "already_hevc" prescan rows).
 	// Leaving it zero preserves the pre-runs behaviour of writing run_id
@@ -126,6 +131,44 @@ type ProducerConfig struct {
 	// skipped, or errored) so external callers (e.g. the TUI) can update
 	// progress. sizeBytes is the original file size (0 if unknown). May be nil.
 	OnFileFinished func(sizeBytes int64)
+	// OnFileStatus is an optional observer notified as each numbered file moves
+	// through prescan ("analyzing", "ready", "skipped", "error").
+	OnFileStatus func(fileNum int, status, detail string, heightP int)
+}
+
+// OrderedFolder groups discovered file paths by sorted parent folder name,
+// matching the exact traversal order used by [Produce].
+type OrderedFolder struct {
+	Name  string
+	Files []string
+}
+
+// OrderFilesByFolder groups and sorts files into the exact deterministic order
+// in which [Produce] assigns FileNumber 1..N.
+func OrderFilesByFolder(files []string) []OrderedFolder {
+	folderMap := make(map[string][]string)
+	for _, filePath := range files {
+		driveRoot := fileutil.GetDriveRoot(filePath)
+		parentFolder := fileutil.GetParentFolderName(filePath, driveRoot)
+		folderMap[parentFolder] = append(folderMap[parentFolder], filePath)
+	}
+	folders := make([]string, 0, len(folderMap))
+	for folder := range folderMap {
+		folders = append(folders, folder)
+	}
+	sort.Slice(folders, func(i, j int) bool {
+		return strings.ToLower(folders[i]) < strings.ToLower(folders[j])
+	})
+
+	out := make([]OrderedFolder, 0, len(folders))
+	for _, f := range folders {
+		list := folderMap[f]
+		sort.Slice(list, func(i, j int) bool {
+			return strings.ToLower(list[i]) < strings.ToLower(list[j])
+		})
+		out = append(out, OrderedFolder{Name: f, Files: list})
+	}
+	return out
 }
 
 // Produce analyses files, filters already-processed ones, and submits Jobs to
@@ -138,32 +181,26 @@ func Produce(files []string, fileToBaseDir map[string]string, pipe *pipeline.Pip
 			cfg.OnFileFinished(size)
 		}
 	}
+	notifyStatus := func(num int, status, detail string, heightP int) {
+		if cfg.OnFileStatus != nil {
+			cfg.OnFileStatus(num, status, detail, heightP)
+		}
+	}
 
 	ffprobeExe := resolveFFprobeExe(cfg.Config, cfg.ExecDir)
 
-	// Group files by parent folder for nicer log ordering
-	folderMap := make(map[string][]string)
-	for _, filePath := range files {
-		driveRoot := fileutil.GetDriveRoot(filePath)
-		parentFolder := fileutil.GetParentFolderName(filePath, driveRoot)
-		folderMap[parentFolder] = append(folderMap[parentFolder], filePath)
-	}
-
-	var folders []string
-	for folder := range folderMap {
-		folders = append(folders, folder)
-	}
-	sort.Strings(folders)
+	ordered := OrderFilesByFolder(files)
 
 	seenHashes := make(map[string]bool)
-	totalFolders := len(folders)
+	totalFolders := len(ordered)
 	totalFiles := len(files)
 	globalFileNumber := 0
 
 scan:
-	for folderIdx, folder := range folders {
+	for folderIdx, group := range ordered {
 		folderNumber := folderIdx + 1
-		filesInFolder := folderMap[folder]
+		folder := group.Name
+		filesInFolder := group.Files
 
 		cfg.Log.Infof("\nProcessing folder %d/%d: %s (%d files)", folderNumber, totalFolders, folder, len(filesInFolder))
 
@@ -176,6 +213,7 @@ scan:
 				break scan
 			}
 			globalFileNumber++
+			notifyStatus(globalFileNumber, "analyzing", "", 0)
 			cfg.Log.Debugf("[%d/%d] Analyzing: %s", globalFileNumber, totalFiles, filepath.Base(filePath))
 
 			cfg.Stats.IncrFilesAnalyzed()
@@ -184,6 +222,7 @@ scan:
 			if err != nil {
 				cfg.Log.Warnf("Failed to stat %s: %v", filePath, err)
 				cfg.Stats.IncrFilesErrored()
+				notifyStatus(globalFileNumber, "error", "stat_failed", 0)
 				notifyFinished(0)
 				continue
 			}
@@ -195,6 +234,7 @@ scan:
 			if err != nil {
 				cfg.Log.Warnf("Failed to hash %s: %v", filePath, err)
 				cfg.Stats.IncrFilesErrored()
+				notifyStatus(globalFileNumber, "error", "hash_failed", 0)
 				notifyFinished(info.Size())
 				continue
 			}
@@ -205,22 +245,27 @@ scan:
 			if seenHashes[dupKey] {
 				cfg.Log.Infof("Skipping %s (duplicate content of a file already handled in this run)", filePath)
 				cfg.Stats.IncrFilesSkipped()
+				notifyStatus(globalFileNumber, "skipped", "duplicate", 0)
 				notifyFinished(info.Size())
 				continue
 			}
 			seenHashes[dupKey] = true
 
+			targetAV1 := cfg.TargetCodec == encoder.CodecAV1
 			if !bypass {
 				rec, err := cfg.DB.GetRecord(context.Background(), driveRoot, fileHash)
 				if err != nil {
 					cfg.Log.Warnf("Failed to check DB for %s: %v", filePath, err)
 				}
 				// An "already_hevc" note only means "skipped because HEVC"; it must not
-				// block a run where the user explicitly forces HEVC re-encoding.
+				// block a run where the user explicitly forces HEVC re-encoding (or HEVC→AV1).
 				alreadyHEVCSkip := rec != nil && rec.Note == "already_hevc" && !forceHevc
-				if rec != nil && (rec.Output != "" || rec.Note == "not_beneficial" || alreadyHEVCSkip) {
+				alreadyAV1Skip := rec != nil && rec.Note == "already_av1" && !(targetAV1 && cfg.ForceAV1)
+				dolbyVisionSkip := rec != nil && rec.Note == "dolby_vision"
+				if rec != nil && (rec.Output != "" || rec.Note == "not_beneficial" || rec.Note == "low_quality" || alreadyHEVCSkip || alreadyAV1Skip || dolbyVisionSkip) {
 					cfg.Log.Debugf("Skipping %s (already processed)", filePath)
 					cfg.Stats.IncrFilesSkipped()
+					notifyStatus(globalFileNumber, "skipped", "cached", rec.Height)
 					notifyFinished(info.Size())
 					continue
 				}
@@ -241,6 +286,7 @@ scan:
 					}
 				}
 				cfg.Stats.IncrFilesErrored()
+				notifyStatus(globalFileNumber, "error", "probe_failed", 0)
 				notifyFinished(info.Size())
 				continue
 			}
@@ -258,6 +304,56 @@ scan:
 					}
 				}
 				cfg.Stats.IncrFilesErrored()
+				notifyStatus(globalFileNumber, "error", "no_video_track", 0)
+				notifyFinished(info.Size())
+				continue
+			}
+
+			if videoInfo.HasDolbyVision {
+				cfg.Log.Infof("Skipping %s (Dolby Vision — skipping to preserve dynamic RPU metadata)", filePath)
+				if err := cfg.DB.UpdateRecord(context.Background(), driveRoot, fileHash, types.Record{
+					OriginalSize:    info.Size(),
+					ConvertedSize:   info.Size(),
+					Note:            "dolby_vision",
+					SourceCodec:     videoInfo.CodecID,
+					SourceContainer: strings.ToLower(filepath.Ext(filePath)),
+					SourcePath:      filePath,
+					Width:           videoInfo.Width,
+					Height:          videoInfo.Height,
+					ConvertedAt:     time.Now().UTC().Format(time.RFC3339),
+					RunID:           cfg.RunID,
+				}); err != nil {
+					cfg.Log.Warnf("Failed to update dolby_vision record for %s: %v", filePath, err)
+				}
+				cfg.Stats.IncrFilesSkipped()
+				notifyStatus(globalFileNumber, "skipped", "dolby_vision", videoInfo.Height)
+				notifyFinished(info.Size())
+				continue
+			}
+
+			// Never re-encode AV1 -> HEVC (regression), and skip AV1 -> AV1 unless ForceAV1 is set.
+			if ffmpeg.IsAV1(videoInfo.Format, videoInfo.CodecID) && !(targetAV1 && cfg.ForceAV1) {
+				cfg.Log.Infof("Skipping %s (already AV1)", filePath)
+				codecRec := videoInfo.CodecID
+				if codecRec == "" {
+					codecRec = videoInfo.Format
+				}
+				if err := cfg.DB.UpdateRecord(context.Background(), driveRoot, fileHash, types.Record{
+					OriginalSize:    info.Size(),
+					ConvertedSize:   info.Size(),
+					Note:            "already_av1",
+					SourceCodec:     codecRec,
+					SourceContainer: strings.ToLower(filepath.Ext(filePath)),
+					SourcePath:      filePath,
+					Width:           videoInfo.Width,
+					Height:          videoInfo.Height,
+					ConvertedAt:     time.Now().UTC().Format(time.RFC3339),
+					RunID:           cfg.RunID,
+				}); err != nil {
+					cfg.Log.Warnf("Failed to update already_av1 record for %s: %v", filePath, err)
+				}
+				cfg.Stats.IncrFilesSkipped()
+				notifyStatus(globalFileNumber, "skipped", "already_av1", videoInfo.Height)
 				notifyFinished(info.Size())
 				continue
 			}
@@ -279,11 +375,13 @@ scan:
 					cfg.Log.Warnf("Failed to update already_hevc record for %s: %v", filePath, err)
 				}
 				cfg.Stats.IncrFilesSkipped()
+				notifyStatus(globalFileNumber, "skipped", "already_hevc", videoInfo.Height)
 				notifyFinished(info.Size())
 				continue
 			}
 
 			duration := ffmpeg.GetDuration(filePath, ffprobeExe, cfg.Log)
+			notifyStatus(globalFileNumber, "ready", strings.ToUpper(videoInfo.Format), videoInfo.Height)
 
 			job := types.Job{
 				FilePath:        filePath,

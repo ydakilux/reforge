@@ -115,6 +115,16 @@ type msgJobProgress struct {
 	pct int
 }
 
+type msgSetWebURL struct {
+	url string
+}
+
+type msgJobStage struct {
+	id         uint64
+	stage      string
+	resetStart bool
+}
+
 type msgJobComplete struct {
 	id      uint64
 	summary string
@@ -150,6 +160,13 @@ type msgControlState struct {
 	stopping StopKind
 }
 
+// msgActivityState updates the displayed PC user-activity throttling indicator.
+type msgActivityState struct {
+	badge      string
+	autoPaused bool
+	idleMins   int
+}
+
 // StopKind distinguishes the three control states visible in the status bar.
 type StopKind int
 
@@ -183,6 +200,7 @@ func tickCmd() tea.Cmd {
 type jobState struct {
 	id           uint64
 	label        string
+	stage        string
 	fileNum      int
 	totalFiles   int
 	heightP      int
@@ -250,6 +268,7 @@ type model struct {
 
 	width       int
 	height      int
+	webURL      string               // optional live Web UI URL shown in header
 	jobs        []*jobState          // active jobs, in insertion order
 	jobIndex    map[uint64]*jobState // fast lookup
 	logLines    []logLine
@@ -263,9 +282,12 @@ type model struct {
 	// state Enter/q quits the TUI instead of triggering control actions.
 	summaryReady bool
 	// control state
-	paused    bool
-	stopKind  StopKind
-	onControl func(action controlAction) // called on key press
+	paused        bool
+	autoPaused    bool
+	activityBadge string
+	idleMins      int
+	stopKind      StopKind
+	onControl     func(action controlAction) // called on key press
 	// confirmQuit is true while waiting for the user to confirm an immediate
 	// cancel (q / Ctrl+C), so a stray keypress cannot kill running encodes.
 	confirmQuit bool
@@ -290,7 +312,18 @@ const (
 	actionPause controlAction = iota // toggle pause/resume
 	actionStopAfterCurrent
 	actionStopNow
+	actionCycleActivity
 )
+
+func (m *model) syncPauseSpan(effPaused bool) {
+	now := time.Now()
+	openSpan := len(m.pauses) > 0 && m.pauses[len(m.pauses)-1].to.IsZero()
+	if effPaused && !openSpan {
+		m.pauses = append(m.pauses, pauseSpan{from: now})
+	} else if !effPaused && openSpan {
+		m.pauses[len(m.pauses)-1].to = now
+	}
+}
 
 type logLine struct {
 	text string
@@ -382,7 +415,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// In summary-ready mode the only action is to quit.
 		if m.summaryReady {
 			switch msg.String() {
-			case "enter", "q", "Q", "ctrl+c", " ":
+			case "esc", "enter", "q", "Q", "ctrl+c", " ":
 				return m, tea.Quit
 			}
 			// still allow scroll keys
@@ -438,6 +471,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "p", "P":
 				fn := m.onControl
 				return m, func() tea.Msg { fn(actionPause); return nil }
+			case "e", "E":
+				fn := m.onControl
+				return m, func() tea.Msg { fn(actionCycleActivity); return nil }
 			case "s", "S":
 				if m.stopKind == StopKindNone {
 					fn := m.onControl
@@ -453,17 +489,27 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case msgControlState:
-		now := time.Now()
-		if msg.paused && !m.paused {
-			m.pauses = append(m.pauses, pauseSpan{from: now})
-		} else if !msg.paused && m.paused && len(m.pauses) > 0 {
-			m.pauses[len(m.pauses)-1].to = now
-		}
 		m.paused = msg.paused
+		if msg.paused {
+			// Manual pause cleared or superseded; sync effective pause span.
+		} else if m.autoPaused {
+			// Explicit resume from UI also clears autoPaused until next idle->active cycle.
+			m.autoPaused = false
+		}
+		m.syncPauseSpan(m.paused || m.autoPaused)
 		m.stopKind = msg.stopping
 		if m.stopKind == StopKindNow {
 			m.confirmQuit = false
 		}
+		return m, nil
+
+	case msgActivityState:
+		m.activityBadge = msg.badge
+		m.autoPaused = msg.autoPaused
+		if msg.idleMins > 0 {
+			m.idleMins = msg.idleMins
+		}
+		m.syncPauseSpan(m.paused || m.autoPaused)
 		return m, nil
 
 	case tea.WindowSizeMsg:
@@ -532,6 +578,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case msgJobStage:
+		if js, ok := m.jobIndex[msg.id]; ok {
+			js.stage = msg.stage
+			if msg.resetStart {
+				js.startedAt = time.Now()
+				js.pct = 0
+			}
+		}
+		return m, nil
+
 	case msgJobComplete:
 		// Remove from active jobs
 		if js, ok := m.jobIndex[msg.id]; ok {
@@ -591,6 +647,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case msgSetConversionStats:
 		m.etaTotalFiles = msg.totalFiles
 		m.etaTotalBytes = msg.totalBytes
+		return m, nil
+
+	case msgSetWebURL:
+		m.webURL = msg.url
 		return m, nil
 
 	case msgFileFinished:
@@ -772,7 +832,7 @@ func (m model) View() string {
 	if available < 20 {
 		available = 20
 	}
-	return styleBorder.Width(available).Render(inner) + "\n"
+	return styleBorder.Width(available).MaxHeight(m.height).Render(inner)
 }
 
 func (m model) renderInner() string {
@@ -781,6 +841,9 @@ func (m model) renderInner() string {
 
 	// ── Title bar ──
 	title := styleTitle.Render("Reforge")
+	if m.webURL != "" && w >= 60 {
+		title += styleMeta.Render("  ·  " + m.webURL)
+	}
 	var timerStr string
 	if m.timerActive {
 		elapsed := m.activeDuration(m.timerStart, time.Now()).Round(time.Second)
@@ -791,7 +854,7 @@ func (m model) renderInner() string {
 			timerStr = timerPart
 		}
 	}
-	titleLine := padBetween(title, timerStr, w)
+	titleLine := truncateANSI(padBetween(title, timerStr, w-1), w-1)
 	b.WriteString(titleLine + "\n")
 
 	// ── Control status bar ──
@@ -820,11 +883,15 @@ func (m model) renderInner() string {
 		// First time: initialize viewport
 		// (can't mutate m here; do it next tick after size is known)
 		// For now render log lines directly
-		for _, ll := range m.lastLogLines(m.logHeight()) {
-			b.WriteString(m.renderLogLine(ll, w) + "\n")
+		lines := m.lastLogLines(m.logHeight())
+		for i, ll := range lines {
+			b.WriteString(m.renderLogLine(ll, w))
+			if i < len(lines)-1 {
+				b.WriteString("\n")
+			}
 		}
 	} else {
-		b.WriteString(m.vp.View() + "\n")
+		b.WriteString(m.vp.View())
 	}
 
 	return b.String()
@@ -832,10 +899,22 @@ func (m model) renderInner() string {
 
 // renderControlBar renders the one-line hint/status row just below the title.
 func (m model) renderControlBar(w int) string {
+	actHint := m.activityBadge
+	if actHint == "" {
+		actHint = "eco"
+	}
+	mins := m.idleMins
+	if mins <= 0 {
+		mins = 3
+	}
 	var status string
 	switch {
 	case m.summaryReady:
-		status = styleLogOK.Render("✓ Conversion complete — [Enter/q] Exit  ↑↓/PgUp/PgDn scroll")
+		if m.webURL != "" {
+			status = styleLogOK.Render("✓ Done — Web UI still active (add batches in browser) · [Esc/q] Exit")
+		} else {
+			status = styleLogOK.Render("✓ Conversion complete — [Esc/Enter/q] Exit  ↑↓/PgUp/PgDn scroll")
+		}
 	case m.confirmQuit:
 		status = styleLogErr.Render("⚠  Cancel all conversions now?  [y] yes, cancel   [any other key] keep going")
 	case m.stopKind == StopKindNow:
@@ -843,11 +922,13 @@ func (m model) renderControlBar(w int) string {
 	case m.stopKind == StopKindAfterCurrent:
 		status = styleLogDiscard.Render("⏹  Finishing current files, then stopping…  [q] cancel now")
 	case m.paused:
-		status = styleTimer.Render("⏸  Paused — [p] resume  [s] finish current  [q] cancel now")
+		status = styleTimer.Render("⏸  Paused — [p] resume  [e] " + actHint + "  [s] finish current  [q] cancel")
+	case m.autoPaused:
+		status = styleLogDiscard.Render(fmt.Sprintf("⏸  Auto-paused (PC in use, resumes after %dm idle) — [p] resume  [e] %s  [q] cancel", mins, actHint))
 	case m.userScrolled:
-		status = styleMuted.Render("[p] pause  [s] finish current  [q] cancel now  ↑↓/PgUp/PgDn scroll  [G] follow")
+		status = styleMuted.Render("[p] pause  [e] " + actHint + "  [s] finish  [q] cancel  ↑↓ scroll  [G] follow")
 	default:
-		status = styleMuted.Render("[p] pause  [s] finish current  [q] cancel now  ↑↓/PgUp/PgDn scroll")
+		status = styleMuted.Render("[p] pause  [e] " + actHint + "  [s] finish current  [q] cancel now  ↑↓ scroll")
 	}
 	// Pad/truncate to width
 	sw := lipgloss.Width(status)
@@ -860,13 +941,25 @@ func (m model) renderControlBar(w int) string {
 func (m model) renderJob(js *jobState, w int) string {
 	var b strings.Builder
 
-	// Row 1: filename + resolution
-	label := truncate(js.label, w-12)
-	res := ""
+	// Row 1: filename + resolution / stage
+	var rightMetaParts []string
 	if js.heightP > 0 {
-		res = styleMeta.Render(fmt.Sprintf("%dp", js.heightP))
+		rightMetaParts = append(rightMetaParts, fmt.Sprintf("%dp", js.heightP))
+	}
+	if js.stage != "" {
+		rightMetaParts = append(rightMetaParts, js.stage)
+	}
+	resRaw := strings.Join(rightMetaParts, " · ")
+	res := ""
+	if resRaw != "" {
+		res = styleMeta.Render(resRaw)
 	}
 	counter := styleMeta.Render(fmt.Sprintf("[%d/%d]", js.fileNum, js.totalFiles))
+	labelBudget := w - lipgloss.Width(counter) - lipgloss.Width(res) - 3
+	if labelBudget < 10 {
+		labelBudget = 10
+	}
+	label := truncate(js.label, labelBudget)
 	nameLine := counter + " " + styleFileName.Render(label)
 	row1 := padBetween(nameLine, res, w)
 	b.WriteString(row1 + "\n")
@@ -937,7 +1030,7 @@ func (m model) innerWidth() int {
 }
 
 func (m model) logHeight() int {
-	// title(1) + controlBar(1) + sep(1) + blank before jobs(1 if any) + jobs*3 + border/padding(4)
+	// title(1) + controlBar(1) + sep(1) + blank before jobs(1 if any) + jobs*3 + top/bottom border(2) + 1 margin
 	used := 3 + len(m.jobs)*3
 	if len(m.jobs) > 0 {
 		used++ // blank line before first job
@@ -1059,17 +1152,72 @@ func truncateANSI(s string, maxLen int) string {
 
 // ── UI (thread-safe façade) ───────────────────────────────────────────────────
 
+// Observer receives live UI telemetry events from [UI] in both interactive
+// Bubble Tea mode and headless plain-text mode.
+type Observer interface {
+	OnStartTimer()
+	OnConversionStats(totalFiles int, totalBytes int64)
+	OnFileFinished(sizeBytes int64)
+	OnJobStart(id uint64, label string, fileNum, totalFiles, heightP int, totalSeconds float64)
+	OnJobProgress(id uint64, pct int)
+	OnJobStage(id uint64, stage string, resetStart bool)
+	OnJobComplete(id uint64, summary string, kind string)
+	OnLog(line string)
+	OnControlState(paused bool, stopping StopKind)
+	OnSummary(lines []string)
+}
+
+func kindToString(k completionKind) string {
+	switch k {
+	case kindKept:
+		return "kept"
+	case kindDiscard:
+		return "discard"
+	case kindError:
+		return "error"
+	case kindSummary:
+		return "summary"
+	default:
+		return "info"
+	}
+}
+
 // UI wraps a Bubble Tea program and exposes a thread-safe API for worker
 // goroutines to drive the display.
 type UI struct {
 	prog       *tea.Program
 	nextID     atomic.Uint64
 	mu         sync.Mutex
+	observer   Observer
 	logW       *tuiWriter
 	timerStart time.Time
 	// plain mode: used when stdout is not a TTY
 	plain  bool
 	plainW io.Writer
+}
+
+func (u *UI) notify(fn func(Observer)) {
+	u.mu.Lock()
+	obs := u.observer
+	u.mu.Unlock()
+	if obs != nil {
+		fn(obs)
+	}
+}
+
+// SetObserver attaches (or replaces) a live telemetry Observer on u.
+func (u *UI) SetObserver(obs Observer) {
+	u.mu.Lock()
+	u.observer = obs
+	u.mu.Unlock()
+}
+
+// SetWebURL displays the active Web UI URL in the TUI title bar when wide enough.
+func (u *UI) SetWebURL(url string) {
+	if u.plain {
+		return
+	}
+	u.prog.Send(msgSetWebURL{url: url})
 }
 
 // New creates and starts a Bubble Tea UI writing to stdout.
@@ -1129,6 +1277,9 @@ func New(opts SetupOptions, onControl func(action ControlAction)) (*UI, <-chan S
 	)
 	w := &tuiWriter{prog: prog}
 	u := &UI{prog: prog, logW: w}
+	w.onLine = func(line string) {
+		u.notify(func(o Observer) { o.OnLog(line) })
+	}
 	go func() { prog.Run() }() //nolint:errcheck
 
 	// Wait for the alt-screen to be ready (first WindowSizeMsg).
@@ -1152,7 +1303,12 @@ func New(opts SetupOptions, onControl func(action ControlAction)) (*UI, <-chan S
 // Bubble Tea program. It is what New uses when stdout is not a terminal, and it
 // lets callers (and tests) run the conversion code without a TTY.
 func NewPlain(w io.Writer) *UI {
-	return &UI{plain: true, plainW: w, logW: &tuiWriter{plain: true, plainW: w}}
+	tw := &tuiWriter{plain: true, plainW: w}
+	u := &UI{plain: true, plainW: w, logW: tw}
+	tw.onLine = func(line string) {
+		u.notify(func(o Observer) { o.OnLog(line) })
+	}
+	return u
 }
 
 // ControlAction mirrors the internal controlAction for external callers.
@@ -1165,15 +1321,26 @@ const (
 	ActionStopAfterCurrent ControlAction = ControlAction(actionStopAfterCurrent)
 	// ActionStopNow requests an immediate pipeline abort.
 	ActionStopNow ControlAction = ControlAction(actionStopNow)
+	// ActionCycleActivity cycles the PC user-activity mode (Eco -> Pause -> Off -> Eco).
+	ActionCycleActivity ControlAction = ControlAction(actionCycleActivity)
 )
 
 // SendControlState pushes updated pause/stop state into the TUI so the
 // status bar reflects the current reality.
 func (u *UI) SendControlState(paused bool, stopping StopKind) {
+	u.notify(func(o Observer) { o.OnControlState(paused, stopping) })
 	if u.plain {
 		return
 	}
 	u.prog.Send(msgControlState{paused: paused, stopping: stopping})
+}
+
+// SendActivityState updates the PC user-activity badge and auto-pause state in the TUI.
+func (u *UI) SendActivityState(badge string, autoPaused bool, idleMins int) {
+	if u.plain {
+		return
+	}
+	u.prog.Send(msgActivityState{badge: badge, autoPaused: autoPaused, idleMins: idleMins})
 }
 
 // Wait shuts down the Bubble Tea program and waits for it to finish.
@@ -1195,6 +1362,7 @@ func (u *UI) Wait() {
 // the alt-screen is torn down.  After ShowSummary returns the alt-screen has
 // been restored and it is safe to print to stdout normally.
 func (u *UI) ShowSummary(lines []string) {
+	u.notify(func(o Observer) { o.OnSummary(lines) })
 	if u.plain {
 		// Plain mode: just print the lines directly.
 		for _, l := range lines {
@@ -1212,6 +1380,7 @@ func (u *UI) ShowSummary(lines []string) {
 // StartTimer signals that work has begun — starts the global elapsed timer.
 func (u *UI) StartTimer() {
 	u.timerStart = time.Now()
+	u.notify(func(o Observer) { o.OnStartTimer() })
 	if u.plain {
 		return
 	}
@@ -1221,6 +1390,7 @@ func (u *UI) StartTimer() {
 // SetConversionStats informs the TUI of the total file count and total byte
 // size for all files that will be processed, enabling a global ETA estimate.
 func (u *UI) SetConversionStats(totalFiles int, totalBytes int64) {
+	u.notify(func(o Observer) { o.OnConversionStats(totalFiles, totalBytes) })
 	if u.plain {
 		return
 	}
@@ -1231,6 +1401,7 @@ func (u *UI) SetConversionStats(totalFiles int, totalBytes int64) {
 // (converted, skipped, or errored), updating the global ETA.
 // sizeBytes should be the original file size (0 if unknown).
 func (u *UI) FileFinished(sizeBytes int64) {
+	u.notify(func(o Observer) { o.OnFileFinished(sizeBytes) })
 	if u.plain {
 		return
 	}
@@ -1252,6 +1423,7 @@ func (u *UI) Elapsed() time.Duration {
 // totalSeconds is the video duration (used for ETA; 0 = unknown).
 func (u *UI) StartJob(label string, fileNum, totalFiles, heightP int, totalSeconds float64) uint64 {
 	id := u.nextID.Add(1)
+	u.notify(func(o Observer) { o.OnJobStart(id, label, fileNum, totalFiles, heightP, totalSeconds) })
 	if u.plain {
 		fmt.Fprintf(u.plainW, "[%d/%d] Converting: %s (%dp)\n", fileNum, totalFiles, label, heightP)
 		return id
@@ -1270,14 +1442,27 @@ func (u *UI) StartJob(label string, fileNum, totalFiles, heightP int, totalSecon
 // UpdateProgress updates the progress for a running job (0–100).
 // Thread-safe; can be called from any goroutine.
 func (u *UI) UpdateProgress(id uint64, pct int) {
+	u.notify(func(o Observer) { o.OnJobProgress(id, pct) })
 	if u.plain {
 		return // no progress output in plain mode
 	}
 	u.prog.Send(msgJobProgress{id: id, pct: pct})
 }
 
+// SetJobStage updates the live stage subtitle shown next to resolution for a
+// running job (e.g. "Calibrating VMAF…", "AV1 CRF 25", "Verifying VMAF…").
+// When resetStart is true, the job's elapsed/ETA clock restarts from now.
+func (u *UI) SetJobStage(id uint64, stage string, resetStart bool) {
+	u.notify(func(o Observer) { o.OnJobStage(id, stage, resetStart) })
+	if u.plain {
+		return
+	}
+	u.prog.Send(msgJobStage{id: id, stage: stage, resetStart: resetStart})
+}
+
 // CompleteJob removes the active bar and appends a completion summary line.
 func (u *UI) CompleteJob(id uint64, summary string, kind completionKind) {
+	u.notify(func(o Observer) { o.OnJobComplete(id, summary, kindToString(kind)) })
 	if u.plain {
 		fmt.Fprintln(u.plainW, summary)
 		return
@@ -1302,6 +1487,7 @@ func (u *UI) CompleteError(id uint64, summary string) {
 
 // Log appends an informational line to the log area.
 func (u *UI) Log(text string) {
+	u.notify(func(o Observer) { o.OnLog(text) })
 	if u.plain {
 		fmt.Fprintln(u.plainW, text)
 		return
@@ -1327,9 +1513,10 @@ func (u *UI) PrintSummary(lines []string) {
 
 // tuiWriter adapts io.Writer to route log lines into the TUI via Send.
 type tuiWriter struct {
-	prog *tea.Program
-	buf  strings.Builder
-	mu   sync.Mutex
+	prog   *tea.Program
+	buf    strings.Builder
+	mu     sync.Mutex
+	onLine func(string)
 	// plain mode: write directly instead of sending to Bubble Tea
 	plain  bool
 	plainW io.Writer
@@ -1347,18 +1534,8 @@ const FileOnlyPrefix = fileOnlyPrefix
 
 func (w *tuiWriter) Write(p []byte) (n int, err error) {
 	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.plain {
-		// In plain mode strip the sentinel before writing.
-		out := strings.ReplaceAll(string(p), fileOnlyPrefix, "")
-		if out == "" || out == "\n" {
-			return len(p), nil
-		}
-		_, err = w.plainW.Write([]byte(out))
-		return len(p), err
-	}
+	var emitted []string
 	w.buf.Write(p)
-	// Flush complete lines
 	for {
 		s := w.buf.String()
 		idx := strings.IndexByte(s, '\n')
@@ -1369,8 +1546,26 @@ func (w *tuiWriter) Write(p []byte) (n int, err error) {
 		w.buf.Reset()
 		w.buf.WriteString(s[idx+1:])
 		if line != "" && !strings.Contains(line, fileOnlyPrefix) {
+			emitted = append(emitted, line)
+		}
+	}
+	if w.plain {
+		out := strings.ReplaceAll(string(p), fileOnlyPrefix, "")
+		if out != "" && out != "\n" {
+			_, err = w.plainW.Write([]byte(out))
+		}
+	} else {
+		for _, line := range emitted {
 			w.prog.Send(msgLog{text: line})
 		}
 	}
-	return len(p), nil
+	onLine := w.onLine
+	w.mu.Unlock()
+
+	if onLine != nil {
+		for _, line := range emitted {
+			onLine(line)
+		}
+	}
+	return len(p), err
 }

@@ -20,6 +20,10 @@ func TestQsvName(t *testing.T) {
 func TestQsvQualityArgs(t *testing.T) {
 	enc := NewQsvEncoder()
 
+	wantSlice := func(gq, preset string) []string {
+		return []string{"-pix_fmt", "p010le", "-global_quality", gq, "-preset", preset}
+	}
+
 	tests := []struct {
 		name   string
 		preset string
@@ -27,30 +31,30 @@ func TestQsvQualityArgs(t *testing.T) {
 		want   []string
 	}{
 		// balanced preset (default)
-		{"balanced_sd", "balanced", 800, []string{"-global_quality", "21", "-preset", "medium"}},
-		{"balanced_720p", "balanced", 1280, []string{"-global_quality", "23", "-preset", "medium"}},
-		{"balanced_1080p", "balanced", 1920, []string{"-global_quality", "25", "-preset", "medium"}},
-		{"balanced_4k", "balanced", 3840, []string{"-global_quality", "28", "-preset", "medium"}},
+		{"balanced_sd", "balanced", 800, wantSlice("21", "medium")},
+		{"balanced_720p", "balanced", 1280, wantSlice("23", "medium")},
+		{"balanced_1080p", "balanced", 1920, wantSlice("25", "medium")},
+		{"balanced_4k", "balanced", 3840, wantSlice("28", "medium")},
 
 		// high_quality preset
-		{"hq_sd", "high_quality", 1024, []string{"-global_quality", "17", "-preset", "veryslow"}},
-		{"hq_720p", "high_quality", 1280, []string{"-global_quality", "19", "-preset", "veryslow"}},
-		{"hq_1080p", "high_quality", 1920, []string{"-global_quality", "21", "-preset", "veryslow"}},
-		{"hq_4k", "high_quality", 3840, []string{"-global_quality", "23", "-preset", "veryslow"}},
+		{"hq_sd", "high_quality", 1024, wantSlice("17", "veryslow")},
+		{"hq_720p", "high_quality", 1280, wantSlice("19", "veryslow")},
+		{"hq_1080p", "high_quality", 1920, wantSlice("21", "veryslow")},
+		{"hq_4k", "high_quality", 3840, wantSlice("23", "veryslow")},
 
 		// space_saver preset
-		{"ss_sd", "space_saver", 640, []string{"-global_quality", "25", "-preset", "faster"}},
-		{"ss_720p", "space_saver", 1280, []string{"-global_quality", "27", "-preset", "faster"}},
-		{"ss_1080p", "space_saver", 1920, []string{"-global_quality", "30", "-preset", "faster"}},
-		{"ss_4k", "space_saver", 2560, []string{"-global_quality", "33", "-preset", "faster"}},
+		{"ss_sd", "space_saver", 640, wantSlice("25", "faster")},
+		{"ss_720p", "space_saver", 1280, wantSlice("27", "faster")},
+		{"ss_1080p", "space_saver", 1920, wantSlice("30", "faster")},
+		{"ss_4k", "space_saver", 2560, []string{"-pix_fmt", "p010le", "-global_quality", "33", "-preset", "faster"}},
 
 		// unknown preset falls back to balanced
-		{"unknown_1080p", "custom", 1920, []string{"-global_quality", "25", "-preset", "medium"}},
-		{"empty_1080p", "", 1920, []string{"-global_quality", "25", "-preset", "medium"}},
+		{"unknown_1080p", "custom", 1920, wantSlice("25", "medium")},
+		{"empty_1080p", "", 1920, wantSlice("25", "medium")},
 
 		// case-insensitive preset matching
-		{"uppercase_balanced", "BALANCED", 1920, []string{"-global_quality", "25", "-preset", "medium"}},
-		{"mixedcase_hq", "High_Quality", 1920, []string{"-global_quality", "21", "-preset", "veryslow"}},
+		{"uppercase_balanced", "BALANCED", 1920, wantSlice("25", "medium")},
+		{"mixedcase_hq", "High_Quality", 1920, wantSlice("21", "veryslow")},
 	}
 
 	for _, tt := range tests {

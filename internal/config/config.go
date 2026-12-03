@@ -16,7 +16,16 @@ import (
 // ValidEncoders returns the list of accepted encoder names.
 // Returned as a fresh slice so callers cannot mutate the canonical list.
 func ValidEncoders() []string {
-	return []string{"auto", "hevc_nvenc", "hevc_amf", "hevc_qsv", "libx265"}
+	return []string{
+		"auto", "auto_av1",
+		"hevc_nvenc", "hevc_amf", "hevc_qsv", "libx265",
+		"av1_nvenc", "av1_amf", "av1_qsv", "libsvtav1",
+	}
+}
+
+// ValidQualityPresets returns the list of accepted quality preset names.
+func ValidQualityPresets() []string {
+	return []string{"auto_vmaf", "high_quality", "balanced", "space_saver"}
 }
 
 // ExeName appends ".exe" to name on Windows, returns name unchanged elsewhere.
@@ -57,6 +66,29 @@ func LoadConfig(path string) (types.Config, error) {
 	if err := ValidateEncoder(cfg.VideoEncoder); err != nil {
 		return types.Config{}, err
 	}
+
+	// Default verify_quality, web server, and user-activity settings when omitted
+	// from legacy config files, without triggering a file rewrite on their own.
+	var rawKeys map[string]json.RawMessage
+	if err := json.Unmarshal(data, &rawKeys); err == nil {
+		if _, hasVerify := rawKeys["verify_quality"]; !hasVerify {
+			cfg.VerifyQuality = true
+		}
+		if _, hasWeb := rawKeys["web"]; !hasWeb {
+			cfg.Web.Enabled = true
+			cfg.Web.ListenAddr = DefaultWebListenAddr
+		}
+		if _, hasActivity := rawKeys["activity"]; !hasActivity {
+			cfg.Activity.Mode = "eco"
+			cfg.Activity.IdleMinutes = 3
+		}
+		if _, hasExpress := rawKeys["express_setup"]; !hasExpress {
+			cfg.ExpressSetup = true
+		}
+	}
+	ApplyQualityDefaults(&cfg)
+	ApplyWebDefaults(&cfg)
+	ApplyActivityDefaults(&cfg)
 
 	migrated := migrate(&cfg, data)
 	if migrated {
@@ -142,19 +174,34 @@ func CreateDefaultConfig(path string) (types.Config, error) {
 			ServerURL: "http://localhost:5341/",
 			APIKey:    "",
 		},
+		Web: types.WebConfig{
+			Enabled:    true,
+			ListenAddr: DefaultWebListenAddr,
+			AuthToken:  "",
+		},
+		Activity: types.ActivityConfig{
+			Mode:        "eco",
+			IdleMinutes: 3,
+		},
 		UsePartialHash:     true,
 		MaxQueueSize:       3,
 		MaxParallelJobs:    1,
+		ExpressSetup:       true,
+		DefaultOutputDrive: "",
 		MediaInfoPath:      defaultMediaInfoPath(),
 		FFmpegPath:         defaultFFmpegPath(),
 		FFprobePath:        "",
 		TempDirectory:      "",
 		VideoEncoder:       "auto",
-		QualityPreset:      "balanced",
+		QualityPreset:      "auto_vmaf",
 		CustomQualitySD:    0,
 		CustomQuality720p:  0,
 		CustomQuality1080p: 0,
 		CustomQuality4K:    0,
+		AV1FilmGrain:       0,
+		VerifyQuality:      true,
+		TargetVMAF:         95.0,
+		MinVMAF:            92.0,
 		FileExtensions:     defaultExtensions(),
 		LogLevel:           "INFO",
 	}
@@ -245,5 +292,76 @@ func ApplyGPUDefaults(cfg *types.Config) {
 	}
 	if cfg.MaxParallelJobs == 0 {
 		cfg.MaxParallelJobs = 1
+	}
+}
+
+// DefaultWebListenAddr is the default TCP bind address for the remote Web UI server.
+const DefaultWebListenAddr = "0.0.0.0:8300"
+
+// ApplyWebDefaults ensures Web.ListenAddr has a valid default when empty.
+func ApplyWebDefaults(cfg *types.Config) {
+	if cfg == nil {
+		return
+	}
+	if strings.TrimSpace(cfg.Web.ListenAddr) == "" {
+		cfg.Web.ListenAddr = DefaultWebListenAddr
+	}
+}
+
+// ApplyActivityDefaults normalizes user-activity throttling mode and idle timeout bounds.
+func ApplyActivityDefaults(cfg *types.Config) {
+	if cfg == nil {
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.Activity.Mode)) {
+	case "off", "none", "disabled", "full":
+		cfg.Activity.Mode = "off"
+	case "pause", "auto_pause", "autopause":
+		cfg.Activity.Mode = "pause"
+	default:
+		cfg.Activity.Mode = "eco"
+	}
+	if cfg.Activity.IdleMinutes <= 0 {
+		cfg.Activity.IdleMinutes = 3
+	}
+	if cfg.Activity.IdleMinutes > 120 {
+		cfg.Activity.IdleMinutes = 120
+	}
+}
+
+// ApplyQualityDefaults sets sensible defaults and bounds for quality/VMAF and AV1 grain settings.
+func ApplyQualityDefaults(cfg *types.Config) {
+	if cfg.TargetVMAF <= 0 {
+		cfg.TargetVMAF = 95.0
+	}
+	if cfg.TargetVMAF > 99.5 {
+		cfg.TargetVMAF = 99.5
+	}
+	if cfg.MinVMAF <= 0 {
+		cfg.MinVMAF = 92.0
+	}
+	if cfg.AV1FilmGrain < 0 {
+		cfg.AV1FilmGrain = 0
+	}
+	if cfg.AV1FilmGrain > 50 {
+		cfg.AV1FilmGrain = 50
+	}
+}
+
+// CustomQualityForWidth returns the configured custom quality override for the
+// resolution band matching width, or 0 when no custom override is set.
+func CustomQualityForWidth(cfg *types.Config, width int) int {
+	if cfg == nil {
+		return 0
+	}
+	switch {
+	case width <= 1024:
+		return cfg.CustomQualitySD
+	case width <= 1280:
+		return cfg.CustomQuality720p
+	case width <= 1920:
+		return cfg.CustomQuality1080p
+	default:
+		return cfg.CustomQuality4K
 	}
 }

@@ -16,6 +16,10 @@ func TestAmfName(t *testing.T) {
 func TestAmfQualityArgs(t *testing.T) {
 	enc := NewAmfEncoder()
 
+	wantSlice := func(qp, qual string) []string {
+		return []string{"-pix_fmt", "p010le", "-rc", "cqp", "-qp_i", qp, "-qp_p", qp, "-quality", qual}
+	}
+
 	tests := []struct {
 		name   string
 		preset string
@@ -23,26 +27,26 @@ func TestAmfQualityArgs(t *testing.T) {
 		want   []string
 	}{
 		// balanced preset (default)
-		{"balanced_sd", "balanced", 800, []string{"-rc", "cqp", "-qp_i", "20", "-qp_p", "20", "-quality", "balanced"}},
-		{"balanced_720p", "balanced", 1280, []string{"-rc", "cqp", "-qp_i", "22", "-qp_p", "22", "-quality", "balanced"}},
-		{"balanced_1080p", "balanced", 1920, []string{"-rc", "cqp", "-qp_i", "24", "-qp_p", "24", "-quality", "balanced"}},
-		{"balanced_4k", "balanced", 3840, []string{"-rc", "cqp", "-qp_i", "27", "-qp_p", "27", "-quality", "balanced"}},
+		{"balanced_sd", "balanced", 800, wantSlice("20", "balanced")},
+		{"balanced_720p", "balanced", 1280, wantSlice("22", "balanced")},
+		{"balanced_1080p", "balanced", 1920, wantSlice("24", "balanced")},
+		{"balanced_4k", "balanced", 3840, wantSlice("27", "balanced")},
 
 		// high_quality preset
-		{"hq_sd", "high_quality", 1024, []string{"-rc", "cqp", "-qp_i", "16", "-qp_p", "16", "-quality", "quality"}},
-		{"hq_720p", "high_quality", 1280, []string{"-rc", "cqp", "-qp_i", "18", "-qp_p", "18", "-quality", "quality"}},
-		{"hq_1080p", "high_quality", 1920, []string{"-rc", "cqp", "-qp_i", "20", "-qp_p", "20", "-quality", "quality"}},
-		{"hq_4k", "high_quality", 3840, []string{"-rc", "cqp", "-qp_i", "22", "-qp_p", "22", "-quality", "quality"}},
+		{"hq_sd", "high_quality", 1024, wantSlice("16", "quality")},
+		{"hq_720p", "high_quality", 1280, wantSlice("18", "quality")},
+		{"hq_1080p", "high_quality", 1920, wantSlice("20", "quality")},
+		{"hq_4k", "high_quality", 3840, wantSlice("22", "quality")},
 
 		// space_saver preset
-		{"ss_sd", "space_saver", 640, []string{"-rc", "cqp", "-qp_i", "24", "-qp_p", "24", "-quality", "speed"}},
-		{"ss_720p", "space_saver", 1280, []string{"-rc", "cqp", "-qp_i", "26", "-qp_p", "26", "-quality", "speed"}},
-		{"ss_1080p", "space_saver", 1920, []string{"-rc", "cqp", "-qp_i", "28", "-qp_p", "28", "-quality", "speed"}},
-		{"ss_4k", "space_saver", 2560, []string{"-rc", "cqp", "-qp_i", "31", "-qp_p", "31", "-quality", "speed"}},
+		{"ss_sd", "space_saver", 640, wantSlice("24", "speed")},
+		{"ss_720p", "space_saver", 1280, wantSlice("26", "speed")},
+		{"ss_1080p", "space_saver", 1920, wantSlice("28", "speed")},
+		{"ss_4k", "space_saver", 2560, wantSlice("31", "speed")},
 
 		// unknown preset falls back to balanced
-		{"unknown_1080p", "custom", 1920, []string{"-rc", "cqp", "-qp_i", "24", "-qp_p", "24", "-quality", "balanced"}},
-		{"empty_1080p", "", 1920, []string{"-rc", "cqp", "-qp_i", "24", "-qp_p", "24", "-quality", "balanced"}},
+		{"unknown_1080p", "custom", 1920, wantSlice("24", "balanced")},
+		{"empty_1080p", "", 1920, wantSlice("24", "balanced")},
 	}
 
 	for _, tt := range tests {

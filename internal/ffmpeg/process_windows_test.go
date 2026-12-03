@@ -156,3 +156,13 @@ func TestSuspendResumeRoundTrip(t *testing.T) {
 	}
 	t.Logf("round-trip complete, Wait returned: %v", err)
 }
+
+func TestDisablePowerThrottling(t *testing.T) {
+	if !DisablePowerThrottlingSelf() {
+		t.Error("DisablePowerThrottlingSelf returned false on Windows")
+	}
+	// Invalid PIDs must be safe no-ops
+	disablePowerThrottlingPID(-1)
+	disablePowerThrottlingPID(0)
+	disablePowerThrottlingPID(99999999)
+}

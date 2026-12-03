@@ -7,17 +7,34 @@ import (
 	"strings"
 )
 
+const keptRowCond = `(error IS NULL OR error = '') AND (note IS NULL OR note NOT IN ('not_beneficial', 'low_quality', 'already_hevc', 'already_av1', 'dolby_vision'))`
+
 // GetStats returns aggregate conversion statistics, optionally filtered by drive root.
 // Pass driveRoot="" for all drives.
 func (s *SQLiteStore) GetStats(ctx context.Context, driveRoot string) (*Stats, error) {
-	query := `
+	query := fmt.Sprintf(`
 		SELECT COUNT(*),
 		       COALESCE(SUM(original_size), 0),
 		       COALESCE(SUM(converted_size), 0),
+		       COALESCE(SUM(CASE WHEN %s THEN original_size ELSE 0 END), 0),
+		       COALESCE(SUM(CASE WHEN %s THEN converted_size ELSE 0 END), 0),
 		       COUNT(CASE WHEN error IS NOT NULL AND error != '' THEN 1 END),
 		       COUNT(CASE WHEN note = 'not_beneficial' THEN 1 END),
-		       COUNT(CASE WHEN note = 'already_hevc' THEN 1 END)
-		FROM conversions`
+		       COUNT(CASE WHEN note = 'low_quality' THEN 1 END),
+		       COUNT(CASE WHEN note = 'already_hevc' THEN 1 END),
+		       COUNT(CASE WHEN note = 'already_av1' THEN 1 END),
+		       COUNT(CASE WHEN note = 'dolby_vision' THEN 1 END),
+		       COUNT(CASE WHEN %s THEN 1 END),
+		       COUNT(CASE WHEN %s AND COALESCE(target_codec, 'hevc') = 'hevc' THEN 1 END),
+		       COUNT(CASE WHEN %s AND target_codec = 'av1' THEN 1 END),
+		       COALESCE(AVG(CASE WHEN %s AND quality_metric = 'vmaf' AND vmaf_score > 0 THEN vmaf_score END), 0),
+		       COALESCE(MIN(CASE WHEN %s AND quality_metric = 'vmaf' AND vmaf_min > 0 THEN vmaf_min
+		                         WHEN %s AND quality_metric = 'vmaf' AND vmaf_score > 0 THEN vmaf_score END), 0),
+		       COUNT(CASE WHEN %s AND quality_metric = 'vmaf' AND vmaf_score > 0 THEN 1 END)
+		FROM conversions`,
+		keptRowCond, keptRowCond, keptRowCond, keptRowCond, keptRowCond,
+		keptRowCond, keptRowCond, keptRowCond, keptRowCond,
+	)
 
 	var args []interface{}
 	if driveRoot != "" {
@@ -30,21 +47,29 @@ func (s *SQLiteStore) GetStats(ctx context.Context, driveRoot string) (*Stats, e
 		&st.TotalFiles,
 		&st.TotalOriginal,
 		&st.TotalConverted,
+		&st.KeptOriginal,
+		&st.KeptConverted,
 		&st.ErrorCount,
 		&st.NotBeneficial,
+		&st.LowQuality,
 		&st.AlreadyHEVC,
+		&st.AlreadyAV1,
+		&st.SkippedDolbyVision,
+		&st.SuccessCount,
+		&st.KeptHEVC,
+		&st.KeptAV1,
+		&st.AvgVMAF,
+		&st.MinVMAF,
+		&st.VMAFCount,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("get stats: %w", err)
 	}
-
-	st.SuccessCount = st.TotalFiles - st.ErrorCount - st.NotBeneficial - st.AlreadyHEVC
 	return &st, nil
 }
 
 // GetErrors returns records that failed conversion.
 // Pass driveRoot="" for all drives, pathFilter="" for no path filter.
-// pathFilter uses SQL LIKE syntax (e.g. "%Movies%").
 func (s *SQLiteStore) GetErrors(ctx context.Context, driveRoot, pathFilter string) ([]ErrorRecord, error) {
 	query := `
 		SELECT file_hash, drive_root, source_path, original_size, error, converted_at
@@ -139,7 +164,8 @@ func (s *SQLiteStore) GetNotBeneficial(ctx context.Context, driveRoot string) ([
 func (s *SQLiteStore) GetRecent(ctx context.Context, limit int) ([]RecentRecord, error) {
 	query := `
 		SELECT file_hash, drive_root, source_path, original_size, converted_size,
-		       output_path, note, error, source_codec, converted_at
+		       output_path, note, error, source_codec, target_codec,
+		       effective_crf, vmaf_score, vmaf_min, quality_metric, converted_at
 		FROM conversions
 		ORDER BY converted_at DESC
 		LIMIT ?`
@@ -160,12 +186,18 @@ func (s *SQLiteStore) GetRecent(ctx context.Context, limit int) ([]RecentRecord,
 			note          sql.NullString
 			errField      sql.NullString
 			sourceCodec   sql.NullString
+			targetCodec   sql.NullString
+			effectiveCRF  sql.NullInt64
+			vmafScore     sql.NullFloat64
+			vmafMin       sql.NullFloat64
+			qualityMetric sql.NullString
 			convertedAt   sql.NullString
 		)
 		if err := rows.Scan(
 			&rec.FileHash, &rec.DriveRoot, &sourcePath,
 			&rec.OriginalSize, &convertedSize, &outputPath,
-			&note, &errField, &sourceCodec, &convertedAt,
+			&note, &errField, &sourceCodec, &targetCodec,
+			&effectiveCRF, &vmafScore, &vmafMin, &qualityMetric, &convertedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan recent record: %w", err)
 		}
@@ -175,6 +207,11 @@ func (s *SQLiteStore) GetRecent(ctx context.Context, limit int) ([]RecentRecord,
 		rec.Note = note.String
 		rec.Error = errField.String
 		rec.SourceCodec = sourceCodec.String
+		rec.TargetCodec = targetCodec.String
+		rec.EffectiveCRF = int(effectiveCRF.Int64)
+		rec.VMAFScore = vmafScore.Float64
+		rec.VMAFMin = vmafMin.Float64
+		rec.QualityMetric = qualityMetric.String
 		rec.ConvertedAt = convertedAt.String
 		results = append(results, rec)
 	}
@@ -237,9 +274,6 @@ func (s *SQLiteStore) GetSpaceSaved(ctx context.Context, period string) (*SpaceS
 	conditions = append(conditions, `(note IS NULL OR note = '')`)
 
 	var args []interface{}
-	// converted_at is stored as RFC3339 UTC ("2006-01-02T15:04:05Z"). The bound
-	// must use the same format: datetime() yields "YYYY-MM-DD HH:MM:SS", and as
-	// strings 'T' > ' ', which skewed the cutoff by up to a day.
 	switch period {
 	case "week":
 		conditions = append(conditions, `converted_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-7 days')`)
