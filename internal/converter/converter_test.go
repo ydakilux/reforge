@@ -68,6 +68,23 @@ func TestBuildConversionArgs_BasicMP4_NilVideoInfo(t *testing.T) {
 	}
 }
 
+func TestBuildConversionArgsFull_ApplyCroppingCodecBeforeInput(t *testing.T) {
+	args := BuildConversionArgsFull("clip.mov", "out.mp4", ".mp4", "hevc_nvenc", []string{"-cq", "28"}, nil, nil, true, true)
+	cropIdx := -1
+	inIdx := -1
+	for i := 0; i < len(args)-1; i++ {
+		if args[i] == "-apply_cropping" && args[i+1] == "codec" {
+			cropIdx = i
+		}
+		if args[i] == "-i" {
+			inIdx = i
+		}
+	}
+	if cropIdx < 0 || inIdx < 0 || cropIdx >= inIdx {
+		t.Fatalf("expected -apply_cropping codec before -i, got %v", args)
+	}
+}
+
 func TestBuildConversionArgs_MKV(t *testing.T) {
 	args := BuildConversionArgs("input.mkv", "output.mkv", ".mkv", "libx265", []string{"-crf", "22"}, nil, nil)
 

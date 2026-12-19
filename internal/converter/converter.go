@@ -295,7 +295,8 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		c.UI.SetJobStage(jobID, strings.ToUpper(targetCodec), true)
 	}
 
-	args := BuildConversionArgsWithOptions(job.FilePath, tempPath, outputExt, encoderName, qualityArgs, deviceArgs, job.VideoInfo, !c.Config.DisableHWDecode)
+	useCodecCrop := ffmpeg.SupportsApplyCropping(ffmpegExe)
+	args := BuildConversionArgsFull(job.FilePath, tempPath, outputExt, encoderName, qualityArgs, deviceArgs, job.VideoInfo, !c.Config.DisableHWDecode, useCodecCrop)
 
 	// Run FFmpeg
 	rc, stderrOut := ffmpeg.Run(ctx, ffmpegExe, args, job.FilePath, job.DurationSeconds, c.Log, onProgress, registerSuspend)
@@ -340,7 +341,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 				if effectiveCRF > 0 {
 					c.UI.SetJobStage(jobID, fmt.Sprintf("%s q=%d", strings.ToUpper(targetCodec), effectiveCRF), true)
 				}
-				cpuArgs := BuildConversionArgsWithOptions(job.FilePath, tempPath, outputExt, fbName, cpuQualityArgs, nil, job.VideoInfo, !c.Config.DisableHWDecode)
+				cpuArgs := BuildConversionArgsFull(job.FilePath, tempPath, outputExt, fbName, cpuQualityArgs, nil, job.VideoInfo, !c.Config.DisableHWDecode, useCodecCrop)
 				rc, stderrOut = ffmpeg.Run(ctx, ffmpegExe, cpuArgs, job.FilePath, job.DurationSeconds, c.Log, onProgress, registerSuspend)
 			}
 		}
@@ -435,6 +436,20 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 	newMB := float64(newSize) / (1024 * 1024)
 
 	if newSize < job.OriginalSize {
+		// Guard against unexpected container-level cropping (e.g. QuickTime clap):
+		// verify output dimensions match source dimensions when ffprobe is available.
+		if job.Width > 0 && job.Height > 0 {
+			ffprobeExe := config.ResolveExecutable(c.Config.FFprobePath, config.ExeName("ffprobe"), c.ExecDir)
+			if ffprobeExe != "" {
+				if outVI, probeErr := ffmpeg.GetMediaInfo(tempPath, ffprobeExe); probeErr == nil && outVI != nil && outVI.Width > 0 && outVI.Height > 0 {
+					if outVI.Width != job.Width || outVI.Height != job.Height {
+						c.Log.Warnf("Resolution mismatch for %s: source %dx%d -> encoded %dx%d",
+							fileName, job.Width, job.Height, outVI.Width, outVI.Height)
+					}
+				}
+			}
+		}
+
 		// Optional post-encode VMAF / SSIM verification before moving to final location.
 		var (
 			vmafScore  float64
@@ -733,12 +748,22 @@ func BuildConversionArgs(inputPath, outputPath, outputExt, encoderName string, q
 // BuildConversionArgsWithOptions constructs FFmpeg arguments for a conversion job,
 // optionally enabling hardware-accelerated input decoding (-hwaccel auto) before -i.
 func BuildConversionArgsWithOptions(inputPath, outputPath, outputExt, encoderName string, qualityArgs, deviceArgs []string, videoInfo *types.VideoInfo, hwDecode bool) []string {
+	return BuildConversionArgsFull(inputPath, outputPath, outputExt, encoderName, qualityArgs, deviceArgs, videoInfo, hwDecode, false)
+}
+
+// BuildConversionArgsFull constructs FFmpeg arguments for a conversion job with
+// explicit control over hardware input decoding (-hwaccel auto) and
+// `-apply_cropping codec` (which prevents QuickTime clap container cropping on FFmpeg 7+).
+func BuildConversionArgsFull(inputPath, outputPath, outputExt, encoderName string, qualityArgs, deviceArgs []string, videoInfo *types.VideoInfo, hwDecode, applyCroppingCodec bool) []string {
 	args := []string{
 		"-hide_banner", "-y", "-nostats",
 		"-progress", "pipe:1",
 	}
 	if hwDecode {
 		args = append(args, "-hwaccel", "auto")
+	}
+	if applyCroppingCodec {
+		args = append(args, "-apply_cropping", "codec")
 	}
 	args = append(args,
 		"-err_detect", "explode",

@@ -52,6 +52,27 @@ func SetGlobalEcoMode(eco bool) {
 	}
 }
 
+var applyCroppingCache sync.Map // ffmpegExe -> bool
+
+// SupportsApplyCropping reports whether ffmpegExe supports the FFmpeg 7+
+// input option `-apply_cropping codec` (which preserves codec macroblock
+// cropping while ignoring QuickTime container `clap` Frame Cropping).
+// Results are cached per executable path.
+func SupportsApplyCropping(ffmpegExe string) bool {
+	if ffmpegExe == "" {
+		return false
+	}
+	if cached, ok := applyCroppingCache.Load(ffmpegExe); ok {
+		return cached.(bool)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, ffmpegExe, "-hide_banner", "-h", "full").CombinedOutput()
+	supported := err == nil && strings.Contains(string(out), "-apply_cropping")
+	applyCroppingCache.Store(ffmpegExe, supported)
+	return supported
+}
+
 func registerActivePID(pid int) func() {
 	ecoMu.Lock()
 	activePIDs[pid] = struct{}{}

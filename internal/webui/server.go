@@ -197,7 +197,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	mux.HandleFunc("/api/fs/list", s.requireAuth(s.handleFSList))
 
 	s.httpSrv = &http.Server{
-		Handler:           s.securityHeaders(gzipMiddleware(mux)),
+		Handler:           s.securityHeaders(s.timingMiddleware(gzipMiddleware(mux))),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -404,7 +404,19 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 
+	if s.cfg.Logger != nil {
+		s.cfg.Logger.Debugf("WEB SSE connected: remote=%s", r.RemoteAddr)
+	}
+	sseStart := time.Now()
+	var sseEvents int64
+	defer func() {
+		if s.cfg.Logger != nil {
+			s.cfg.Logger.Debugf("WEB SSE disconnected: remote=%s duration=%v events=%d", r.RemoteAddr, time.Since(sseStart).Round(time.Millisecond), sseEvents)
+		}
+	}()
+
 	sendSnapshot := func() error {
+		t0 := time.Now()
 		var snap Snapshot
 		if s.cfg.Hub != nil {
 			snap = s.cfg.Hub.Snapshot()
@@ -419,6 +431,10 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		flusher.Flush()
+		sseEvents++
+		if d := time.Since(t0); d >= 250*time.Millisecond && s.cfg.Logger != nil {
+			s.cfg.Logger.Warnf("WEB SSE SLOW snapshot: %d bytes in %v (remote=%s)", len(b), d.Round(time.Millisecond), r.RemoteAddr)
+		}
 		return nil
 	}
 
@@ -721,12 +737,14 @@ func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) withStore(w http.ResponseWriter, fn func(store database.Store)) {
+func (s *Server) withStore(w http.ResponseWriter, r *http.Request, fn func(store database.Store)) {
 	if s.cfg.StoreProvider == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "database unavailable")
 		return
 	}
+	tOpen := time.Now()
 	store, cleanup, err := s.cfg.StoreProvider()
+	openDur := time.Since(tOpen)
 	if err != nil || store == nil {
 		msg := "database unavailable"
 		if err != nil {
@@ -738,7 +756,12 @@ func (s *Server) withStore(w http.ResponseWriter, fn func(store database.Store))
 	if cleanup != nil {
 		defer cleanup()
 	}
+	tQuery := time.Now()
 	fn(store)
+	queryDur := time.Since(tQuery)
+	if s.cfg.Logger != nil && (openDur >= 100*time.Millisecond || queryDur >= 250*time.Millisecond) {
+		s.cfg.Logger.Warnf("WEB DB SLOW (%s): open=%v query=%v", r.URL.Path, openDur.Round(time.Millisecond), queryDur.Round(time.Millisecond))
+	}
 }
 
 func (s *Server) handleRuns(w http.ResponseWriter, r *http.Request) {
@@ -748,7 +771,7 @@ func (s *Server) handleRuns(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	s.withStore(w, func(store database.Store) {
+	s.withStore(w, r, func(store database.Store) {
 		runs, err := store.GetRuns(r.Context(), limit)
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
@@ -775,7 +798,7 @@ func (s *Server) handleRunFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(parts) >= 2 && parts[1] == "concurrency" {
-		s.withStore(w, func(store database.Store) {
+		s.withStore(w, r, func(store database.Store) {
 			samples, err := store.GetRunConcurrency(r.Context(), runID)
 			if err != nil {
 				writeJSONError(w, http.StatusInternalServerError, err.Error())
@@ -788,7 +811,7 @@ func (s *Server) handleRunFiles(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	s.withStore(w, func(store database.Store) {
+	s.withStore(w, r, func(store database.Store) {
 		files, err := store.GetRunFiles(r.Context(), runID)
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
@@ -802,7 +825,7 @@ func (s *Server) handleRunFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
-	s.withStore(w, func(store database.Store) {
+	s.withStore(w, r, func(store database.Store) {
 		data, err := dashboard.CollectData(r.Context(), store)
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
@@ -912,6 +935,53 @@ type gzipResponseWriter struct {
 
 func (g *gzipResponseWriter) Write(b []byte) (int, error) {
 	return g.Writer.Write(b)
+}
+
+type statusResponseWriter struct {
+	http.ResponseWriter
+	status int
+	bytes  int
+}
+
+func (w *statusResponseWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusResponseWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	n, err := w.ResponseWriter.Write(b)
+	w.bytes += n
+	return n, err
+}
+
+func (w *statusResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+func (s *Server) timingMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/events" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		start := time.Now()
+		sw := &statusResponseWriter{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(sw, r)
+		dur := time.Since(start)
+		if s.cfg.Logger == nil {
+			return
+		}
+		if dur >= 250*time.Millisecond {
+			s.cfg.Logger.Warnf("WEB SLOW: %s %s -> %d (%d B) in %v [remote=%s]",
+				r.Method, r.URL.RequestURI(), sw.status, sw.bytes, dur.Round(time.Millisecond), r.RemoteAddr)
+		} else {
+			s.cfg.Logger.Debugf("WEB HTTP: %s %s -> %d (%d B) in %v",
+				r.Method, r.URL.RequestURI(), sw.status, sw.bytes, dur.Round(time.Millisecond))
+		}
+	})
 }
 
 func gzipMiddleware(next http.Handler) http.Handler {

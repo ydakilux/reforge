@@ -309,16 +309,23 @@ func measureWindow(
 	if subsample <= 0 {
 		subsample = 3
 	}
+	useCodecCrop := ffmpeg.SupportsApplyCropping(ffmpegExe)
 	args := []string{
 		"-hide_banner", "-nostats",
 		"-progress", "pipe:1",
 		"-export_side_data", "film_grain",
+	}
+	if useCodecCrop {
+		args = append(args, "-apply_cropping", "codec")
 	}
 	if w.DurationSec > 0 {
 		args = append(args, "-ss", fmt.Sprintf("%.3f", w.StartSec), "-t", fmt.Sprintf("%.3f", w.DurationSec))
 	}
 	args = append(args, "-i", encodedPath)
 	args = append(args, "-hwaccel", "auto")
+	if useCodecCrop {
+		args = append(args, "-apply_cropping", "codec")
+	}
 	if w.DurationSec > 0 {
 		args = append(args, "-ss", fmt.Sprintf("%.3f", w.StartSec), "-t", fmt.Sprintf("%.3f", w.DurationSec))
 	}
@@ -447,6 +454,9 @@ func FindOptimalCRF(ctx context.Context, opts CalibrateOptions) (CalibrateResult
 		cleanupPaths = append(cleanupPaths, refPath)
 
 		copyArgs := []string{"-hide_banner", "-y", "-nostats", "-progress", "pipe:1"}
+		if ffmpeg.SupportsApplyCropping(opts.FFmpegExe) {
+			copyArgs = append(copyArgs, "-apply_cropping", "codec")
+		}
 		if w.DurationSec > 0 && w.StartSec > 0 {
 			copyArgs = append(copyArgs, "-noaccurate_seek", "-ss", fmt.Sprintf("%.3f", w.StartSec))
 		}
@@ -533,7 +543,11 @@ func FindOptimalCRF(ctx context.Context, opts CalibrateOptions) (CalibrateResult
 			encPath := filepath.Join(opts.TempDir, fmt.Sprintf("__vmaf_enc_%s_%d_%d.mkv", opts.JobTag, iter, i))
 			cleanupPaths = append(cleanupPaths, encPath)
 
-			encArgs := []string{"-hide_banner", "-y", "-nostats", "-progress", "pipe:1", "-hwaccel", "auto", "-i", refPath}
+			encArgs := []string{"-hide_banner", "-y", "-nostats", "-progress", "pipe:1", "-hwaccel", "auto"}
+			if ffmpeg.SupportsApplyCropping(opts.FFmpegExe) {
+				encArgs = append(encArgs, "-apply_cropping", "codec")
+			}
+			encArgs = append(encArgs, "-i", refPath)
 			if len(opts.DeviceArgs) > 0 {
 				encArgs = append(encArgs, opts.DeviceArgs...)
 			}

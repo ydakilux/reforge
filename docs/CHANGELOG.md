@@ -18,8 +18,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **PC Hardware & Codec Advisor (`Test PC & Recommend`)** — 4s 1080p real-world encode + VMAF benchmark available in both the Web UI (`POST /api/advisor/run`) and TUI Launcher (`Test PC & Recommend`), with 1-click profile saving to `reforge.json`.
 - **Per-Run & Live Concurrency History (`run_concurrency_samples`)** — tracks active vs configured parallel workers over time in SQLite (`GET /api/runs/{id}/concurrency`) and renders ECharts step charts in both Live and Runs History tabs, along with live saved-space totals for in-progress runs.
 - **Web UI Fluidity, Full FR/EN i18n, Hash URLs & Queue Polish** — HTTP Gzip compression, `requestAnimationFrame` SSE coalescing, in-place progress bar updates, incremental log appending, `🇫🇷 FR / 🇬🇧 EN` switcher, `#live`/`#launch`/`#runs/<id>`/`#dashboard`/`#config` URL persistence, highlighted active queue rows, sorted run folders, and companion Web server staying active until `Esc` after a run.
+- **Web UI request/DB/SSE timing logs** — `timingMiddleware`, `withStore` open/query timing, SSE snapshot/connect/disconnect logs, and client-side `console.warn` for slow API calls (`>= 500ms`) to diagnose latency spikes.
 
 ### Fixed
+- **QuickTime `.mov` container cropping (`clap`) on FFmpeg 7+** — added cached `ffmpeg.SupportsApplyCropping` detection and passed `-apply_cropping codec` before `-i` across main conversion, CPU fallback, Auto-CRF calibration, and VMAF/SSIM verification (ignoring container `Frame Cropping` while preserving codec macroblock cropping), plus a post-encode resolution mismatch warning.
+- **Web UI SSE auto-reconnect & non-blocking load** — added automatic `EventSource` reconnect + 30s watchdog + 5s `/api/status` fallback polling when SSE drops, and added `defer` on the external ECharts `<script>` so a slow CDN never blocks page load.
+- **TUI Web UI URL missing during setup** — handled `msgSetWebURL` during `phaseSetup` so the header URL and `Web UI still active` summary bar display reliably.
 - **TUI alt-screen line duplication** — removed trailing newlines in `View()` / `renderInner()` and clamped title width so Windows Terminal never overflows `m.height`.
 - **Case-insensitive folder & file ordering** — `OrderFilesByFolder` in `internal/discovery` and both TUI/Web run views sort folders and files case-insensitively.
 

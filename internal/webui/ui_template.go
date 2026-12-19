@@ -6,7 +6,7 @@ const webUIHTML = `<!DOCTYPE html>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Reforge — Remote Control & Telemetry</title>
-<script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js" defer></script>
 <style>
 :root {
   --bg: #0b0e17;
@@ -1319,7 +1319,12 @@ function syncFromHash() {
 window.addEventListener('hashchange', syncFromHash);
 
 async function apiFetch(url, opts) {
+  const t0 = performance.now();
   const res = await fetch(url, opts);
+  const dt = Math.round(performance.now() - t0);
+  if (dt >= 500) {
+    console.warn('[Reforge Web] Slow request:', url, res.status, dt + 'ms');
+  }
   if (res.status === 401) {
     document.getElementById('authModal').classList.add('open');
     throw new Error('Authentification requise');
@@ -1358,10 +1363,61 @@ async function submitLogin() {
   bootRealtime();
 }
 
+let sseConnected = false;
+let sseReconnectTimer = 0;
+let sseWatchdogTimer = 0;
+let fallbackPollTimer = 0;
+
+function scheduleSSEReconnect() {
+  if (sseReconnectTimer) return;
+  sseReconnectTimer = setTimeout(() => {
+    sseReconnectTimer = 0;
+    bootRealtime();
+  }, 3000);
+}
+
+function startFallbackPoll() {
+  if (fallbackPollTimer) return;
+  fallbackPollTimer = setInterval(async () => {
+    if (sseConnected) return;
+    try {
+      const r = await apiFetch('./api/status');
+      if (r.ok) {
+        const d = await r.json();
+        renderSnapshot(d);
+      }
+    } catch (_) {}
+  }, 5000);
+}
+
+function stopFallbackPoll() {
+  if (fallbackPollTimer) {
+    clearInterval(fallbackPollTimer);
+    fallbackPollTimer = 0;
+  }
+}
+
+function resetSSEWatchdog() {
+  if (sseWatchdogTimer) clearTimeout(sseWatchdogTimer);
+  sseWatchdogTimer = setTimeout(() => {
+    sseConnected = false;
+    document.getElementById('hdrConn').textContent = t('conn_reconn');
+    document.getElementById('hdrConn').style.color = '#fcd34d';
+    startFallbackPoll();
+    bootRealtime();
+  }, 30000);
+}
+
 function bootRealtime() {
-  if (evtSource) evtSource.close();
+  if (evtSource) {
+    evtSource.close();
+    evtSource = null;
+  }
   evtSource = new EventSource('./api/events');
   evtSource.addEventListener('status', e => {
+    sseConnected = true;
+    stopFallbackPoll();
+    resetSSEWatchdog();
     document.getElementById('hdrConn').textContent = t('conn_live');
     document.getElementById('hdrConn').style.color = '#86efac';
     pendingSnap = JSON.parse(e.data);
@@ -1373,9 +1429,15 @@ function bootRealtime() {
     }
   });
   evtSource.onerror = () => {
+    sseConnected = false;
     document.getElementById('hdrConn').textContent = t('conn_reconn');
     document.getElementById('hdrConn').style.color = '#fcd34d';
+    startFallbackPoll();
+    if (evtSource && evtSource.readyState === EventSource.CLOSED) {
+      scheduleSSEReconnect();
+    }
   };
+  resetSSEWatchdog();
 }
 
 function renderSnapshot(s) {

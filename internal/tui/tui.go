@@ -359,6 +359,10 @@ func (m model) Init() tea.Cmd {
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// ── Setup phase ───────────────────────────────────────────────────────────
 	if m.phase == phaseSetup {
+		if wu, ok := msg.(msgSetWebURL); ok {
+			m.webURL = wu.url
+			return m, nil
+		}
 		// Keep the repaint loop alive: if it dies here nothing restarts it, and
 		// the converting phase would only repaint when some other message
 		// arrives (timers/ETA frozen, nothing at all while paused).
