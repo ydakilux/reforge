@@ -1,6 +1,6 @@
 # Reforge
 
-A high-performance CLI batch video conversion tool for Windows and Linux that converts videos to **HEVC/H.265** or **AV1** (10-bit) with GPU auto-detection, VMAF/SSIM objective quality verification, Auto-CRF calibration, Dolby Vision protection, intelligent SQLite caching, concurrent processing, and interactive reporting.
+A high-performance batch video conversion tool for Windows and Linux — featuring a **CLI**, interactive **Terminal TUI**, and an embedded **Remote Web UI & Telemetry Server** — that converts videos to **HEVC/H.265** or **AV1** (10-bit) with GPU auto-detection, VMAF/SSIM objective quality verification, Auto-CRF calibration, adaptive PC-in-use throttling, Dolby Vision protection, intelligent SQLite caching, concurrent processing, and interactive analytics.
 
 ## ✨ Key Features
 

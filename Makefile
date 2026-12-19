@@ -1,5 +1,5 @@
 # Makefile for Reforge
-# Go-based CLI batch video conversion tool using FFmpeg
+# Go-based CLI, TUI & Remote Web UI batch video conversion tool using FFmpeg
 #
 # Usage: make [target]
 # Run 'make help' for available targets.
