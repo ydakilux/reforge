@@ -294,6 +294,7 @@ button, select, input {
 }
 @media (max-width: 860px) {
   .browser-grid, .runs-layout, .charts-grid { grid-template-columns: 1fr !important; }
+  .runs-list-pane { position: static; height: auto; max-height: 360px; }
 }
 .dir-list {
   background: #090c14;
@@ -343,6 +344,51 @@ button, select, input {
   align-items: start;
 }
 .runs-layout > * { min-width: 0; }
+.runs-list-pane {
+  position: sticky;
+  top: 4.5rem;
+  height: calc(100vh - 12.5rem);
+  min-height: 360px;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+tr.run-folder-hdr {
+  background: rgba(124,58,237,0.10);
+  cursor: pointer;
+  user-select: none;
+  transition: background 0.12s;
+}
+tr.run-folder-hdr:hover { background: rgba(124,58,237,0.20); }
+.run-folder-hdr-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+.run-folder-caret {
+  display: inline-block;
+  width: 1rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+  transition: transform 0.15s;
+}
+tr.run-folder-hdr.collapsed .run-folder-caret { transform: rotate(-90deg); }
+tr.run-file-row.collapsed { display: none; }
+.run-folder-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.45rem;
+  flex-wrap: wrap;
+}
+.run-folder-stats {
+  font-weight: 400;
+  font-size: 0.78rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
 .run-card {
   padding: 0.65rem 0.8rem;
   border: 1px solid var(--border);
@@ -659,7 +705,7 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-light); color
         <button class="btn btn-sm" onclick="loadRuns()" data-i18n="btn_refresh">↻ Actualiser</button>
       </div>
       <div class="runs-layout">
-        <div id="runsListPane" style="max-height:620px; overflow-y:auto;"></div>
+        <div id="runsListPane" class="runs-list-pane"></div>
         <div id="runDetailPane">
           <div class="muted" data-i18n="runs_select_hint">Sélectionnez un run à gauche pour inspecter ses dossiers, fichiers, codecs, scores VMAF et gains d'espace.</div>
         </div>
@@ -1000,6 +1046,10 @@ const I18N = {
     runs_gain_word: 'Gain',
     runs_folders_lbl: 'Dossier(s) source',
     runs_no_files: 'Aucun fichier enregistré pour ce run.',
+    runs_expand_all: '▾ Tout ouvrir',
+    runs_collapse_all: '▸ Tout fermer',
+    runs_saved_lbl: 'Gain',
+    runs_files_word: 'fichier(s)',
     db_title: 'Statistiques globales (SQLite conversions.db)',
     all_drives: 'Tous les disques',
     db_tl_title: 'Historique quotidien & Espace économisé',
@@ -1153,6 +1203,10 @@ const I18N = {
     runs_gain_word: 'Saved',
     runs_folders_lbl: 'Source folder(s)',
     runs_no_files: 'No files recorded for this run.',
+    runs_expand_all: '▾ Expand all',
+    runs_collapse_all: '▸ Collapse all',
+    runs_saved_lbl: 'Saved',
+    runs_files_word: 'file(s)',
     db_title: 'Global Statistics (SQLite conversions.db)',
     all_drives: 'All drives',
     db_tl_title: 'Daily History & Space Saved',
@@ -2273,19 +2327,43 @@ async function selectRun(id) {
       files.forEach(f => {
         const dir = parentFolderOf(f.SourcePath) || f.DriveRoot || '—';
         if (!groupMap[dir]) {
-          groupMap[dir] = { dir, files: [] };
+          groupMap[dir] = { dir, files: [], orig: 0, final: 0, kept: 0, errs: 0 };
           groups.push(groupMap[dir]);
         }
-        groupMap[dir].files.push(f);
+        const g = groupMap[dir];
+        g.files.push(f);
+        const origSz = f.OriginalSize || 0;
+        g.orig += origSz;
+        if (f.Error) {
+          g.errs++;
+          g.final += origSz;
+        } else if (f.ConvertedSize > 0 && !f.Note) {
+          g.kept++;
+          g.final += f.ConvertedSize;
+        } else {
+          g.final += origSz;
+        }
       });
       groups.sort((a, b) => {
         const al = a.dir.toLowerCase(), bl = b.dir.toLowerCase();
         return al < bl ? -1 : (al > bl ? 1 : 0);
       });
 
-      const tbodyHTML = groups.map(g => {
-        const hdr = '<tr style="background:rgba(124,58,237,0.08);"><td colspan="6" style="font-weight:600; color:var(--accent-light);">📁 ' +
-          esc(g.dir) + ' <span class="muted">(' + g.files.length + ')</span></td></tr>';
+      const defaultCollapsed = groups.length > 1;
+      const tbodyHTML = groups.map((g, gi) => {
+        const saved = Math.max(0, g.orig - g.final);
+        const pct = g.orig > 0 ? (saved / g.orig * 100) : 0;
+        const savedHTML = saved > 0
+          ? '<span style="color:var(--ok); font-weight:600;">' + esc(t('runs_saved_lbl')) + ' : ' + fmtBytes(saved) + ' (' + pct.toFixed(1) + '%)</span>'
+          : '<span>' + esc(t('runs_saved_lbl')) + ' : 0 B (0.0%)</span>';
+        const errHTML = g.errs > 0 ? ' · <span style="color:var(--err);">' + g.errs + ' err</span>' : '';
+        const cls = defaultCollapsed ? ' collapsed' : '';
+        const hdr = '<tr class="run-folder-hdr' + cls + '" data-grp="' + gi + '" onclick="toggleRunFolder(' + gi + ')">' +
+          '<td colspan="6"><div class="run-folder-hdr-inner">' +
+          '<div style="font-weight:600; color:var(--accent-light); word-break:break-all;">' +
+          '<span class="run-folder-caret">▾</span>📁 ' + esc(g.dir) + ' <span class="muted">(' + g.files.length + ')</span></div>' +
+          '<div class="run-folder-stats">' + fmtBytes(g.orig) + ' → ' + fmtBytes(g.final) + ' · ' + savedHTML + errHTML + '</div>' +
+          '</div></td></tr>';
         const rows = g.files.map(f => {
           const name = (f.SourcePath || f.FileHash || '').split(/[\\/]/).pop();
           let stBadge = '<span class="badge b-ok">' + esc(t('kept_badge')) + '</span>';
@@ -2298,12 +2376,19 @@ async function selectRun(id) {
           const sizes = f.ConvertedSize > 0 && !f.Note && !f.Error
             ? fmtBytes(f.OriginalSize) + ' → ' + fmtBytes(f.ConvertedSize)
             : fmtBytes(f.OriginalSize);
-          return '<tr><td>' + stBadge + '</td><td>' + esc(name) + '</td><td>' + codecs + '</td><td>' + crf + '</td><td>' + vmaf + '</td><td>' + sizes + '</td></tr>';
+          return '<tr class="run-file-row' + cls + '" data-grp="' + gi + '"><td>' + stBadge + '</td><td>' + esc(name) + '</td><td>' + codecs + '</td><td>' + crf + '</td><td>' + vmaf + '</td><td>' + sizes + '</td></tr>';
         }).join('');
         return hdr + rows;
       }).join('');
 
-      detail.innerHTML = metaHTML + concHTML + '<div class="table-wrap"><table><thead><tr>' +
+      const barHTML = '<div class="run-folder-bar">' +
+        '<div class="muted" style="font-size:0.8rem;">📁 ' + groups.length + ' ' + esc(t('runs_folders_lbl')) + ' · ' + files.length + ' ' + esc(t('runs_files_word')) + '</div>' +
+        '<div class="controls-bar">' +
+        '<button class="btn btn-sm" onclick="setAllRunFolders(false)">' + esc(t('runs_expand_all')) + '</button>' +
+        '<button class="btn btn-sm" onclick="setAllRunFolders(true)">' + esc(t('runs_collapse_all')) + '</button>' +
+        '</div></div>';
+
+      detail.innerHTML = metaHTML + concHTML + barHTML + '<div class="table-wrap"><table><thead><tr>' +
         '<th>' + esc(t('col_status')) + '</th><th>' + esc(t('col_file')) + '</th><th>Codecs</th><th>CRF</th><th>VMAF</th><th>' + esc(t('col_size')) + '</th>' +
         '</tr></thead><tbody>' + tbodyHTML + '</tbody></table></div>';
     }
@@ -2314,6 +2399,25 @@ async function selectRun(id) {
   } catch (e) {
     detail.innerHTML = '<div class="muted">Error: ' + esc(e.message) + '</div>';
   }
+}
+
+function toggleRunFolder(gi) {
+  const hdr = document.querySelector('#runDetailPane tr.run-folder-hdr[data-grp="' + gi + '"]');
+  if (!hdr) return;
+  const collapse = !hdr.classList.contains('collapsed');
+  hdr.classList.toggle('collapsed', collapse);
+  document.querySelectorAll('#runDetailPane tr.run-file-row[data-grp="' + gi + '"]').forEach(r => {
+    r.classList.toggle('collapsed', collapse);
+  });
+}
+
+function setAllRunFolders(collapse) {
+  document.querySelectorAll('#runDetailPane tr.run-folder-hdr').forEach(hdr => {
+    hdr.classList.toggle('collapsed', collapse);
+  });
+  document.querySelectorAll('#runDetailPane tr.run-file-row').forEach(r => {
+    r.classList.toggle('collapsed', collapse);
+  });
 }
 
 // ── Dashboard & Analytics Tab ────────────────────────────────────────────────
