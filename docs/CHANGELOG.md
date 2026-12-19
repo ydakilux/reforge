@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+---
+
+## [0.12.0] - 2026-12-19
+
 ### Added
 - **Adaptive PC-in-use mode (`internal/activity`)** — detects keyboard/mouse activity (`GetLastInputInfo`) and fullscreen games/videos (`SHQueryUserNotificationState`):
   - `eco` (default): lowers FFmpeg to `IDLE_PRIORITY_CLASS` + Windows EcoQoS, limits affinity to the upper half of logical CPUs, and caps active workers to 1; restores full speed after `idle_minutes` (default 3).

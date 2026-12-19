@@ -1998,7 +1998,7 @@ function bootRealtime() {
 
 function renderSnapshot(s) {
   latestSnap = s;
-  document.getElementById('hdrVersion').textContent = 'v' + (s.version || '—');
+  document.getElementById('hdrVersion').textContent = 'v' + String(s.version || '—').replace(/^v/, '');
 
   const stPill = document.getElementById('hdrState');
   const stTxt = document.getElementById('hdrStateTxt');
