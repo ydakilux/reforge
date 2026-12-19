@@ -6,140 +6,329 @@ const webUIHTML = `<!DOCTYPE html>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Reforge — Remote Control & Telemetry</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;600;700&family=Hubot+Sans:wght@600;700&family=Reddit+Mono:wght@400;500&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js" defer></script>
 <style>
 :root {
-  --bg: #0b0e17;
-  --surface: #131826;
-  --surface2: #1b2236;
-  --border: #28324e;
-  --text: #e5e7eb;
-  --muted: #8b95b0;
-  --accent: #7c3aed;
-  --accent-light: #a78bfa;
-  --ok: #22c55e;
-  --warn: #f59e0b;
-  --err: #ef4444;
-  --info: #38bdf8;
+  /* Reforge Media-Ops Design System Tokens */
+  --bg: #100D16;
+  --surface: #15121B;
+  --surface-low: #1D1A24;
+  --surface2: #221E28;
+  --surface-high: #2C2833;
+  --surface-highest: #37333E;
+  --border: #4A4455;
+  --border-subtle: rgba(74, 68, 85, 0.55);
+  --text: #E8DFEE;
+  --muted: #B8AEC6;
+  --outline: #958DA1;
+  --accent: #7C3AED;
+  --accent-soft: #A78BFA;
+  --accent-light: #D2BBFF;
+  --accent-bg: rgba(124, 58, 237, 0.16);
+  --ok: #22C55E;
+  --ok-bg: #12281D;
+  --warn: #F59E0B;
+  --warn-bg: #2B2110;
+  --err: #EF4444;
+  --err-bg: #2E1518;
+  --info: #22D3EE;
+  --info-bg: #102830;
+  --font-display: "Hubot Sans", "Segoe UI", system-ui, sans-serif;
+  --font-sans: "Commissioner", "Segoe UI", Roboto, Inter, sans-serif;
+  --font-mono: "Reddit Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-pill: 9999px;
+  --ease-state: 120ms ease-out;
+  --ease-enter: 200ms cubic-bezier(0.2, 0, 0, 1);
 }
 * { box-sizing: border-box; margin: 0; padding: 0; }
+html { color-scheme: dark; }
 body {
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  font-family: var(--font-sans);
   background: var(--bg);
   color: var(--text);
   min-height: 100vh;
-  line-height: 1.45;
+  line-height: 1.5;
+  font-size: 13.5px;
+  -webkit-font-smoothing: antialiased;
+}
+code, .mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 button, select, input {
-  font-family: inherit;
-  font-size: 0.9rem;
+  font-family: var(--font-sans);
+  font-size: 0.86rem;
   color: var(--text);
 }
+button:focus-visible, select:focus-visible, input:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(167, 139, 250, 0.5);
+}
+
+/* Subtle dark scrollbars */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: var(--surface-highest); border-radius: var(--radius-pill); border: 2px solid var(--bg); }
+::-webkit-scrollbar-thumb:hover { background: var(--border); }
+
 .topbar {
   position: sticky;
   top: 0;
   z-index: 50;
-  background: rgba(19, 24, 38, 0.95);
-  backdrop-filter: blur(10px);
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
-  padding: 0.75rem 1.25rem;
+}
+.topbar-inner {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 0 1.5rem;
+}
+.topbar-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
+  padding: 0.7rem 0;
+  border-bottom: 1px solid var(--border-subtle);
 }
 .brand {
   display: flex;
   align-items: center;
   gap: 0.65rem;
 }
+.brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  background: var(--accent);
+  color: #FFFFFF;
+  flex-shrink: 0;
+}
 .brand h1 {
-  font-size: 1.2rem;
-  font-weight: 700;
-  background: linear-gradient(135deg, #a78bfa, #38bdf8);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+.lang-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: var(--surface-low);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.lang-toggle button {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 0.22rem 0.55rem;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background-color var(--ease-state), color var(--ease-state);
+}
+.lang-toggle button:hover { color: var(--text); }
+.lang-toggle button.active {
+  background: var(--surface-high);
+  color: var(--text);
+}
+.grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem;
+  margin-bottom: 1rem;
+  align-items: stretch;
+}
+.grid-2 > .card {
+  margin-bottom: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+}
+.page-title {
+  font-family: var(--font-display);
+  font-size: 1.28rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--text);
+}
+.page-sub {
+  font-size: 0.82rem;
+  color: var(--muted);
+  margin-top: 0.15rem;
+}
+.ico {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.run-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.3rem;
+}
+.run-card-title {
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--text);
+}
+.run-card-meta {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+.run-card-folder {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.45rem;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  color: var(--text);
+}
+.run-card-folder-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+.run-card-more { color: var(--accent-soft); flex-shrink: 0; }
+.run-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.55rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+.run-card-saved {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ok);
+  font-weight: 500;
 }
 .ver {
-  font-size: 0.75rem;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.74rem;
   color: var(--muted);
   background: var(--surface2);
-  padding: 0.15rem 0.5rem;
-  border-radius: 999px;
-  border: 1px solid var(--border);
+  padding: 0.18rem 0.55rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
 }
 .status-cluster {
   display: flex;
   align-items: center;
-  gap: 0.65rem;
+  gap: 0.6rem;
   flex-wrap: wrap;
 }
 .pill {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  font-size: 0.78rem;
+  font-size: 0.74rem;
   font-weight: 600;
-  padding: 0.25rem 0.65rem;
-  border-radius: 999px;
+  padding: 0.24rem 0.7rem;
+  border-radius: var(--radius-pill);
   text-transform: uppercase;
   letter-spacing: 0.04em;
+  border: 1px solid transparent;
 }
-.pill-idle { background: rgba(139,149,176,0.16); color: var(--muted); }
-.pill-running { background: rgba(34,197,94,0.16); color: var(--ok); }
-.pill-paused { background: rgba(245,158,11,0.18); color: var(--warn); }
-.pill-stopping { background: rgba(239,68,68,0.18); color: var(--err); }
-.pill-completed { background: rgba(56,189,248,0.16); color: var(--info); }
-.dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.pill-idle { background: var(--surface2); border-color: var(--border-subtle); color: var(--muted); }
+.pill-running { background: var(--ok-bg); border-color: rgba(34, 197, 94, 0.35); color: var(--ok); }
+.pill-paused { background: var(--warn-bg); border-color: rgba(245, 158, 11, 0.35); color: var(--warn); }
+.pill-stopping { background: var(--err-bg); border-color: rgba(239, 68, 68, 0.35); color: var(--err); }
+.pill-completed { background: var(--info-bg); border-color: rgba(34, 211, 238, 0.35); color: var(--info); }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .dot-pulse { animation: pulse 1.4s infinite; }
 @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
 .timer-badge {
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 0.85rem;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.8rem;
   color: var(--accent-light);
   background: var(--surface2);
-  padding: 0.25rem 0.65rem;
-  border-radius: 6px;
-  border: 1px solid var(--border);
+  padding: 0.24rem 0.65rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
 }
 .tabs {
   display: flex;
-  gap: 0.35rem;
-  padding: 0.6rem 1.25rem;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  gap: 0.25rem;
+  padding: 0.5rem 0;
   overflow-x: auto;
 }
 .tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
   background: transparent;
   border: 1px solid transparent;
   color: var(--muted);
-  padding: 0.45rem 0.9rem;
-  border-radius: 8px;
+  padding: 0.45rem 0.85rem;
+  border-radius: var(--radius-md);
   cursor: pointer;
   font-weight: 600;
+  font-size: 0.84rem;
   white-space: nowrap;
-  transition: all 0.15s;
+  transition: color var(--ease-state), background-color var(--ease-state), border-color var(--ease-state);
 }
 .tab-btn:hover { color: var(--text); background: var(--surface2); }
 .tab-btn.active {
-  color: #fff;
+  color: #EDE0FF;
   background: var(--accent);
-  border-color: var(--accent-light);
+  border-color: rgba(210, 187, 255, 0.35);
 }
 .container {
-  max-width: 1400px;
+  max-width: 1440px;
   margin: 0 auto;
-  padding: 1.1rem 1.25rem 2.5rem;
+  padding: 1.25rem 1.5rem 2.5rem;
 }
 .tab-panel { display: none; }
 .tab-panel.active { display: block; }
 .card {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 1rem 1.15rem;
+  background: var(--surface-low);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 1.1rem 1.25rem;
   margin-bottom: 1rem;
 }
 .card-header {
@@ -147,178 +336,212 @@ button, select, input {
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  margin-bottom: 0.85rem;
+  margin-bottom: 0.9rem;
   flex-wrap: wrap;
 }
 .card-title {
-  font-size: 0.95rem;
-  font-weight: 700;
+  font-family: var(--font-display);
+  font-size: 0.96rem;
+  font-weight: 600;
   color: var(--text);
-  letter-spacing: 0.01em;
+  letter-spacing: -0.01em;
 }
 .controls-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.6rem;
+  gap: 0.55rem;
   align-items: center;
 }
 .btn {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.5rem 0.95rem;
-  border-radius: 8px;
+  padding: 0.46rem 0.95rem;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--surface2);
   color: var(--text);
   font-weight: 600;
+  font-size: 0.84rem;
   cursor: pointer;
-  transition: all 0.15s;
+  transition: background-color var(--ease-state), border-color var(--ease-state), color var(--ease-state);
 }
-.btn:hover:not(:disabled) { filter: brightness(1.15); border-color: var(--accent-light); }
+.btn:hover:not(:disabled) { background: var(--surface-high); border-color: var(--accent-soft); }
 .btn:disabled { opacity: 0.4; cursor: not-allowed; }
-.btn-primary { background: var(--accent); border-color: var(--accent-light); color: #fff; }
-.btn-warn { background: rgba(245,158,11,0.18); border-color: rgba(245,158,11,0.5); color: #fcd34d; }
-.btn-ok { background: rgba(34,197,94,0.18); border-color: rgba(34,197,94,0.5); color: #86efac; }
-.btn-danger { background: rgba(239,68,68,0.18); border-color: rgba(239,68,68,0.5); color: #fca5a5; }
-.btn-sm { padding: 0.3rem 0.65rem; font-size: 0.8rem; }
+.btn-primary { background: var(--accent); border-color: rgba(210, 187, 255, 0.35); color: #fff; }
+.btn-primary:hover:not(:disabled) { background: #6D28D9; border-color: var(--accent-light); }
+.btn-warn { background: var(--warn-bg); border-color: rgba(245, 158, 11, 0.45); color: #FCD34D; }
+.btn-warn:hover:not(:disabled) { background: #3A2C14; border-color: var(--warn); }
+.btn-ok { background: var(--ok-bg); border-color: rgba(34, 197, 94, 0.45); color: #86EFAC; }
+.btn-ok:hover:not(:disabled) { background: #183626; border-color: var(--ok); }
+.btn-danger { background: var(--err-bg); border-color: rgba(239, 68, 68, 0.45); color: #FCA5A5; }
+.btn-danger:hover:not(:disabled) { background: #3D1B1F; border-color: var(--err); }
+.btn-sm { padding: 0.3rem 0.65rem; font-size: 0.78rem; border-radius: var(--radius-sm); }
 
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
-  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 0.85rem;
   margin-bottom: 1rem;
 }
 .kpi {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 0.85rem 1rem;
+  background: var(--surface-low);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 0.95rem 1.1rem;
 }
-.kpi-label { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-.kpi-val { font-size: 1.35rem; font-weight: 700; margin-top: 0.25rem; }
-.kpi-sub { font-size: 0.78rem; color: var(--muted); margin-top: 0.15rem; }
+.kpi-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--outline);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.kpi-val {
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums;
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin-top: 0.3rem;
+}
+.kpi-sub {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.75rem;
+  color: var(--muted);
+  margin-top: 0.2rem;
+}
 
 .job-row {
   background: var(--surface2);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 0.75rem 0.95rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 0.8rem 1rem;
   margin-bottom: 0.6rem;
 }
 .job-top {
   display: flex;
   justify-content: space-between;
   gap: 0.5rem;
-  font-size: 0.88rem;
-  margin-bottom: 0.45rem;
+  font-size: 0.86rem;
+  margin-bottom: 0.5rem;
   flex-wrap: wrap;
 }
 .job-name { font-weight: 600; word-break: break-all; }
-.job-meta { color: var(--accent-light); font-family: ui-monospace, monospace; font-size: 0.82rem; }
+.job-meta {
+  color: var(--accent-light);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.78rem;
+}
 .bar-wrap {
-  height: 10px;
-  background: #0d111c;
-  border-radius: 999px;
+  height: 8px;
+  background: var(--bg);
+  border-radius: var(--radius-pill);
   overflow: hidden;
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-subtle);
 }
 .bar-fill {
   height: 100%;
-  background: linear-gradient(90deg, #7c3aed, #38bdf8);
+  background: linear-gradient(90deg, var(--accent), var(--info));
+  border-radius: var(--radius-pill);
   transition: width 0.35s ease;
 }
 .job-foot {
   display: flex;
   justify-content: space-between;
-  margin-top: 0.35rem;
-  font-size: 0.78rem;
+  margin-top: 0.38rem;
+  font-size: 0.76rem;
   color: var(--muted);
-  font-family: ui-monospace, monospace;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .log-box {
-  background: #090c14;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
   height: 330px;
   overflow-y: auto;
-  padding: 0.65rem 0.85rem;
-  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 0.8rem;
+  padding: 0.75rem 0.9rem;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.77rem;
+  line-height: 1.55;
 }
-.log-line { padding: 0.12rem 0; white-space: pre-wrap; word-break: break-word; }
-.log-time { color: #525d78; margin-right: 0.45rem; }
+.log-line { padding: 0.1rem 0; white-space: pre-wrap; word-break: break-word; }
+.log-time { color: var(--outline); margin-right: 0.5rem; }
 .log-kept { color: var(--ok); }
 .log-discard { color: var(--warn); }
 .log-error { color: var(--err); }
-.log-summary { color: var(--accent-light); font-weight: 600; }
-.log-info { color: #cbd5e1; }
+.log-summary { color: var(--accent-light); font-weight: 500; }
+.log-info { color: var(--text); }
 
 .form-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-  gap: 0.85rem;
+  gap: 0.9rem;
 }
 .field label {
   display: block;
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   color: var(--muted);
-  margin-bottom: 0.3rem;
+  margin-bottom: 0.32rem;
   font-weight: 600;
 }
 .field select, .field input[type="number"], .field input[type="text"], .field input[type="password"] {
   width: 100%;
-  padding: 0.5rem 0.65rem;
+  padding: 0.5rem 0.7rem;
   background: var(--surface2);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
+  transition: border-color var(--ease-state), background-color var(--ease-state);
 }
+.field select:hover, .field input:hover { border-color: var(--accent-soft); }
 .checks-row {
   display: flex;
   flex-wrap: wrap;
   gap: 1rem;
-  margin-top: 0.85rem;
+  margin-top: 0.9rem;
 }
 .check-item {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  font-size: 0.86rem;
+  gap: 0.45rem;
+  font-size: 0.85rem;
   cursor: pointer;
 }
+.check-item input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px; }
 .browser-grid {
   display: grid;
   grid-template-columns: 1.2fr 1fr;
   gap: 1rem;
 }
-@media (max-width: 860px) {
-  .browser-grid, .runs-layout, .charts-grid { grid-template-columns: 1fr !important; }
-  .runs-list-pane { position: static; height: auto; max-height: 360px; }
-}
 .dir-list {
-  background: #090c14;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
   height: 260px;
   overflow-y: auto;
-  padding: 0.4rem;
+  padding: 0.45rem;
 }
 .dir-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0.4rem 0.6rem;
-  border-radius: 6px;
+  padding: 0.42rem 0.65rem;
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  font-size: 0.86rem;
+  font-size: 0.84rem;
+  transition: background-color var(--ease-state);
 }
 .dir-item:hover { background: var(--surface2); }
 .selected-paths {
   list-style: none;
-  background: #090c14;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
   min-height: 120px;
   max-height: 260px;
   overflow-y: auto;
@@ -329,93 +552,188 @@ button, select, input {
   justify-content: space-between;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.35rem 0.55rem;
+  padding: 0.38rem 0.6rem;
   background: var(--surface2);
-  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
   margin-bottom: 0.35rem;
-  font-size: 0.83rem;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
   word-break: break-all;
 }
 
 .runs-layout {
   display: grid;
   grid-template-columns: 340px minmax(0, 1fr);
-  gap: 1rem;
+  gap: 1.15rem;
   align-items: start;
 }
 .runs-layout > * { min-width: 0; }
 .runs-list-pane {
   position: sticky;
-  top: 4.5rem;
-  height: calc(100vh - 12.5rem);
+  top: 7.75rem;
+  height: calc(100vh - 9.25rem);
   min-height: 360px;
   overflow-y: auto;
-  padding-right: 0.25rem;
+  padding-right: 0.3rem;
 }
-tr.run-folder-hdr {
-  background: rgba(124,58,237,0.10);
+.rf-folder-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+.rf-folder-card {
+  background: var(--surface-low);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.rf-folder-card.has-savings {
+  border-color: rgba(34, 197, 94, 0.28);
+}
+.rf-folder-card.filtered-out { display: none; }
+.rf-folder-hdr {
+  padding: 0.65rem 0.85rem;
+  background: var(--surface2);
   cursor: pointer;
   user-select: none;
-  transition: background 0.12s;
+  transition: background-color var(--ease-state);
 }
-tr.run-folder-hdr:hover { background: rgba(124,58,237,0.20); }
-.run-folder-hdr-inner {
+.rf-folder-hdr:hover { background: var(--surface-high); }
+.rf-folder-row1 {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
-  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+.rf-folder-title {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  flex: 1;
+}
+.rf-folder-name {
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 0.88rem;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rf-folder-count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.74rem;
+  color: var(--outline);
+  flex-shrink: 0;
+}
+.rf-folder-row2 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-top: 0.22rem;
+  padding-left: 1.4rem;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+.rf-folder-parent {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--outline);
+  max-width: 55%;
 }
 .run-folder-caret {
   display: inline-block;
-  width: 1rem;
+  width: 0.95rem;
   font-size: 0.75rem;
-  color: var(--muted);
-  transition: transform 0.15s;
+  color: var(--outline);
+  flex-shrink: 0;
+  transition: transform var(--ease-enter);
 }
-tr.run-folder-hdr.collapsed .run-folder-caret { transform: rotate(-90deg); }
-tr.run-file-row.collapsed { display: none; }
+.rf-folder-card.collapsed .run-folder-caret { transform: rotate(-90deg); }
+.rf-folder-card.collapsed .rf-folder-body { display: none; }
+.rf-folder-body {
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface);
+}
+.rf-file-list { display: none; }
 .run-folder-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  margin-bottom: 0.45rem;
+  margin-bottom: 0.55rem;
   flex-wrap: wrap;
 }
-.run-folder-stats {
-  font-weight: 400;
-  font-size: 0.78rem;
-  color: var(--muted);
-  white-space: nowrap;
+.rf-root-hint {
+  font-family: var(--font-mono);
+  font-size: 0.73rem;
+  color: var(--outline);
+  margin-bottom: 0.45rem;
+  word-break: break-all;
 }
 .run-card {
-  padding: 0.65rem 0.8rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  padding: 0.72rem 0.9rem;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
   margin-bottom: 0.5rem;
   cursor: pointer;
   background: var(--surface2);
+  transition: background-color var(--ease-state), border-color var(--ease-state);
 }
-.run-card.active { border-color: var(--accent-light); background: rgba(124,58,237,0.18); }
-.table-wrap { overflow-x: auto; }
-table { width: 100%; border-collapse: collapse; font-size: 0.83rem; }
-th, td { padding: 0.5rem 0.65rem; text-align: left; border-bottom: 1px solid var(--border); }
-th { color: var(--muted); font-weight: 600; font-size: 0.75rem; text-transform: uppercase; }
-.badge {
-  display: inline-block;
-  padding: 0.12rem 0.45rem;
-  border-radius: 5px;
-  font-size: 0.73rem;
+.run-card:hover { background: var(--surface-high); border-color: var(--border); }
+.run-card.active {
+  border-color: var(--accent-soft);
+  background: var(--accent-bg);
+}
+.table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+th, td {
+  padding: 0.55rem 0.75rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border-subtle);
+}
+tbody tr:last-child td { border-bottom: none; }
+tbody tr:not(.run-folder-hdr):hover { background: rgba(255, 255, 255, 0.025); }
+th {
+  color: var(--outline);
+  background: var(--surface-low);
   font-weight: 600;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
-.b-av1 { background: rgba(124,58,237,0.25); color: #c4b5fd; }
-.b-hevc { background: rgba(56,189,248,0.2); color: #7dd3fc; }
-.b-ok { background: rgba(34,197,94,0.2); color: #86efac; }
-.b-warn { background: rgba(245,158,11,0.2); color: #fcd34d; }
-.b-err { background: rgba(239,68,68,0.2); color: #fca5a5; }
-tr.row-active { background: rgba(124,58,237,0.16); }
-tr.row-active td:first-child { border-left: 3px solid var(--accent-light); color: var(--accent-light); font-weight: 700; }
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.14rem 0.5rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.72rem;
+  font-weight: 600;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-high);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.b-av1 { background: var(--accent-bg); border-color: rgba(167, 139, 250, 0.35); color: var(--accent-light); }
+.b-hevc { background: var(--info-bg); border-color: rgba(34, 211, 238, 0.35); color: var(--info); }
+.b-ok { background: var(--ok-bg); border-color: rgba(34, 197, 94, 0.35); color: var(--ok); }
+.b-warn { background: var(--warn-bg); border-color: rgba(245, 158, 11, 0.35); color: var(--warn); }
+.b-err { background: var(--err-bg); border-color: rgba(239, 68, 68, 0.35); color: var(--err); }
+tr.row-active { background: var(--accent-bg); }
+tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color: var(--accent-light); font-weight: 700; }
 
 .charts-grid {
   display: grid;
@@ -428,7 +746,7 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-light); color
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(5, 8, 15, 0.82);
+  background: rgba(16, 13, 22, 0.85);
   display: none;
   align-items: center;
   justify-content: center;
@@ -437,96 +755,269 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-light); color
 }
 .modal-backdrop.open { display: flex; }
 .modal {
-  background: var(--surface);
+  background: var(--surface-low);
   border: 1px solid var(--border);
-  border-radius: 12px;
-  max-width: 420px;
+  border-radius: var(--radius-lg);
+  max-width: 440px;
   width: 100%;
-  padding: 1.25rem;
+  padding: 1.4rem;
 }
 .toast {
   position: fixed;
-  bottom: 1.2rem;
-  right: 1.2rem;
-  background: var(--surface2);
-  border: 1px solid var(--accent-light);
-  padding: 0.65rem 1rem;
-  border-radius: 8px;
-  font-size: 0.86rem;
+  bottom: 1.25rem;
+  right: 1.25rem;
+  background: var(--surface-high);
+  border: 1px solid var(--accent-soft);
+  padding: 0.7rem 1.1rem;
+  border-radius: var(--radius-md);
+  font-size: 0.84rem;
   display: none;
   z-index: 250;
 }
-.muted { color: var(--muted); font-size: 0.84rem; }
+.muted { color: var(--muted); font-size: 0.82rem; }
+
+.mobile-run-nav { display: none; }
+
+/* Responsive overrides MUST come after base component rules */
+@media (max-width: 1024px) {
+  .container { padding: 1rem 1rem 2rem; }
+  .topbar-inner { padding: 0 1rem; }
+  .grid-2 { grid-template-columns: 1fr; }
+}
+@media (max-width: 860px) {
+  .browser-grid, .runs-layout, .charts-grid { grid-template-columns: 1fr !important; }
+  .mobile-run-nav {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    margin-bottom: 0.65rem;
+  }
+  .mobile-run-nav select {
+    flex: 1;
+    min-width: 0;
+    min-height: 40px;
+    padding: 0.4rem 0.65rem;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.78rem;
+  }
+  .mobile-run-nav .btn {
+    min-height: 40px;
+    padding: 0.4rem 0.7rem;
+    flex-shrink: 0;
+  }
+  .runs-list-pane {
+    position: static;
+    top: auto;
+    height: auto;
+    min-height: 0;
+    max-height: none;
+    display: flex;
+    flex-direction: row;
+    gap: 0.65rem;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    padding: 0 0.25rem 0.55rem 0;
+  }
+  .runs-list-pane .run-card {
+    flex: 0 0 225px;
+    width: 225px;
+    max-width: 68vw;
+    min-width: 0;
+    overflow: hidden;
+    margin-bottom: 0;
+    scroll-snap-align: start;
+  }
+  .runs-list-pane .run-card-foot {
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+}
+@media (max-width: 640px) {
+  .topbar-inner { padding: 0 0.85rem; }
+  .topbar-row { padding: 0.55rem 0; gap: 0.45rem; flex-wrap: nowrap; }
+  .brand { gap: 0.45rem; min-width: 0; }
+  .brand-mark { width: 28px; height: 28px; }
+  .brand h1 { font-size: 1.05rem; }
+  .brand #hdrVersion { display: none; }
+  #hdrConn { font-size: 0.68rem; padding: 0.14rem 0.45rem; }
+  .status-cluster { gap: 0.35rem; flex-wrap: nowrap; }
+  .status-cluster .pill { font-size: 0.68rem; padding: 0.2rem 0.5rem; }
+  #hdrTimer { display: none; }
+  .lang-toggle { padding: 2px; }
+  .lang-toggle button { font-size: 0.68rem; padding: 0.18rem 0.42rem; }
+  .tabs { padding: 0.4rem 0; gap: 0.25rem; justify-content: flex-start; overflow-x: auto; }
+  .tab-btn { padding: 0.4rem 0.65rem; font-size: 0.78rem; gap: 0.32rem; flex: 0 0 auto; }
+  .tab-btn .ico { width: 15px; height: 15px; }
+  .container { padding: 0.85rem 0.85rem 2rem; }
+  .card { padding: 0.95rem 1rem; }
+  .live-ctrl-bar {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.55rem !important;
+    width: 100%;
+  }
+  .live-ctrl-bar .btn {
+    width: 100%;
+    min-height: 44px;
+    justify-content: center;
+    padding: 0.5rem 0.6rem;
+    font-size: 0.82rem;
+  }
+  .live-ctrl-bar #btnStopNow { grid-column: 1 / -1; }
+  #activityCard .card-header { flex-wrap: nowrap; align-items: flex-start; gap: 0.5rem; }
+  #activityCard .act-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.55rem;
+    align-items: center;
+    width: 100%;
+  }
+  #activityCard #actMode { flex: 1 1 100% !important; width: 100% !important; min-height: 42px; }
+  #activityCard .act-idle-group { display: inline-flex; align-items: center; gap: 0.45rem; }
+  #activityCard #btnActApply { margin-left: auto; min-height: 40px; padding: 0.45rem 1.1rem; }
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.65rem; }
+  .kpi { padding: 0.8rem 0.9rem; }
+  .kpi-val { font-size: 1.35rem; }
+  .rf-folder-body .table-wrap { display: none; }
+  .rf-folder-body .rf-file-list { display: flex; flex-direction: column; }
+  .rf-file-item {
+    padding: 0.6rem 0.85rem;
+    border-bottom: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+  .rf-file-item:last-child { border-bottom: none; }
+  .rf-file-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+  .rf-file-name {
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    color: var(--text);
+    word-break: break-word;
+    flex: 1;
+    min-width: 0;
+  }
+  .rf-file-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+    font-size: 0.72rem;
+    color: var(--muted);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
 </style>
 </head>
 <body>
 
 <header class="topbar">
-  <div class="brand">
-    <h1>Reforge</h1>
-    <span class="ver" id="hdrVersion">v—</span>
-    <span class="ver" id="hdrConn">● Connexion…</span>
-  </div>
-  <div class="status-cluster">
-    <select id="langSelect" onchange="setLang(this.value)" aria-label="Language" style="padding:0.22rem 0.45rem; background:var(--surface2); border:1px solid var(--border); border-radius:6px; font-size:0.78rem;">
-      <option value="fr">🇫🇷 FR</option>
-      <option value="en">🇬🇧 EN</option>
-    </select>
-    <span class="pill pill-idle" id="hdrState"><span class="dot"></span> <span id="hdrStateTxt">IDLE</span></span>
-    <span class="timer-badge" id="hdrTimer">⏱ 0s</span>
+  <div class="topbar-inner">
+    <div class="topbar-row">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 10h18M3 14h18"/></svg>
+        </span>
+        <h1>Reforge</h1>
+        <span class="ver" id="hdrVersion">v—</span>
+        <span class="ver" id="hdrConn">● Connexion…</span>
+      </div>
+      <div class="status-cluster">
+        <div class="lang-toggle" role="group" aria-label="Language">
+          <button type="button" id="langBtnEn" onclick="setLang('en')">EN</button>
+          <button type="button" id="langBtnFr" onclick="setLang('fr')">FR</button>
+        </div>
+        <span class="pill pill-idle" id="hdrState"><span class="dot"></span> <span id="hdrStateTxt">IDLE</span></span>
+        <span class="timer-badge" id="hdrTimer">⏱ 0s</span>
+      </div>
+    </div>
+
+    <nav class="tabs" aria-label="Primary navigation">
+      <button class="tab-btn active" data-tab="live" onclick="switchTab('live')">
+        <svg class="ico" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+        <span data-i18n="tab_live">Direct (Live)</span>
+      </button>
+      <button class="tab-btn" data-tab="launch" onclick="switchTab('launch')">
+        <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>
+        <span data-i18n="tab_launch">Nouveau Run</span>
+      </button>
+      <button class="tab-btn" data-tab="runs" onclick="switchTab('runs')">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+        <span data-i18n="tab_runs">Historique des Runs</span>
+      </button>
+      <button class="tab-btn" data-tab="dashboard" onclick="switchTab('dashboard')">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 16v-5M12 16V8M17 16v-3"/></svg>
+        <span data-i18n="tab_dashboard">Statistiques & Dashboard</span>
+      </button>
+      <button class="tab-btn" data-tab="config" onclick="switchTab('config')">
+        <svg class="ico" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+        <span data-i18n="tab_config">Configuration</span>
+      </button>
+    </nav>
   </div>
 </header>
-
-<nav class="tabs">
-  <button class="tab-btn active" data-tab="live" onclick="switchTab('live')" data-i18n="tab_live">⚡ Direct (Live)</button>
-  <button class="tab-btn" data-tab="launch" onclick="switchTab('launch')" data-i18n="tab_launch">🚀 Nouveau Run</button>
-  <button class="tab-btn" data-tab="runs" onclick="switchTab('runs')" data-i18n="tab_runs">📜 Historique des Runs</button>
-  <button class="tab-btn" data-tab="dashboard" onclick="switchTab('dashboard')" data-i18n="tab_dashboard">📊 Statistiques & Dashboard</button>
-  <button class="tab-btn" data-tab="config" onclick="switchTab('config')" data-i18n="tab_config">⚙ Configuration</button>
-</nav>
 
 <main class="container">
   <!-- TAB 1: LIVE -->
   <section class="tab-panel active" id="tab-live">
-    <div class="card">
-      <div class="card-header">
-        <div>
-          <div class="card-title" data-i18n="live_ctrl_title">Contrôle à distance & Session active</div>
-          <div class="muted" id="liveRunSummary">Aucun encodage actif</div>
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header" style="margin-bottom:0.65rem;">
+          <div>
+            <div class="card-title" data-i18n="live_ctrl_title">Contrôle à distance & Session active</div>
+            <div class="muted mono" style="margin-top:0.15rem;" id="liveRunSummary">Aucun encodage actif</div>
+          </div>
         </div>
-        <div class="controls-bar">
+        <div class="controls-bar live-ctrl-bar">
           <button class="btn btn-warn" id="btnPauseResume" disabled onclick="sendControl('toggle_pause')">⏸ Pause</button>
           <button class="btn" id="btnStopAfter" disabled onclick="sendControl('stop_after_current')">⏹ Finir fichiers en cours</button>
           <button class="btn btn-danger" id="btnStopNow" disabled onclick="openCancelModal()">⛔ Annuler maintenant</button>
         </div>
-      </div>
-      <div id="globalProgressWrap" style="display:none; margin-top:0.4rem;">
-        <div class="job-top">
-          <span class="muted" id="globalProgressLabel" data-i18n="global_progress">Progression globale</span>
-          <span class="job-meta" id="globalProgressRight">0 / 0</span>
+        <div id="globalProgressWrap" style="display:none; margin-top:0.75rem;">
+          <div class="job-top">
+            <span class="muted" id="globalProgressLabel" data-i18n="global_progress">Progression globale</span>
+            <span class="job-meta" id="globalProgressRight">0 / 0</span>
+          </div>
+          <div class="bar-wrap"><div class="bar-fill" id="globalProgressBar" style="width:0%"></div></div>
         </div>
-        <div class="bar-wrap"><div class="bar-fill" id="globalProgressBar" style="width:0%"></div></div>
       </div>
-    </div>
 
-    <div class="card" id="activityCard">
-      <div class="card-header" style="margin-bottom:0.4rem;">
-        <div>
-          <div class="card-title" data-i18n="act_card_title">🖥 Mode d'activité PC</div>
-          <div class="muted" id="actDetail">…</div>
+      <div class="card" id="activityCard">
+        <div class="card-header" style="margin-bottom:0.65rem;">
+          <div>
+            <div class="card-title" data-i18n="act_card_title">Mode d'activité PC</div>
+            <div class="muted" style="margin-top:0.15rem;" id="actDetail">…</div>
+          </div>
+          <span class="pill pill-idle" id="actBadge"><span class="dot"></span> <span id="actBadgeTxt">—</span></span>
         </div>
-        <span class="pill pill-idle" id="actBadge"><span class="dot"></span> <span id="actBadgeTxt">—</span></span>
-      </div>
-      <div class="controls-bar">
-        <select id="actMode" style="padding:0.45rem 0.65rem; background:var(--surface2); border:1px solid var(--border); border-radius:8px;">
-          <option value="eco" data-i18n="act_opt_eco">🌙 Eco discret si PC utilisé (priorité basse, 1 job)</option>
-          <option value="pause" data-i18n="act_opt_pause">⏸ Pause auto si PC utilisé</option>
-          <option value="off" data-i18n="act_opt_off">⚡ Pleine puissance 100% (jamais bridé)</option>
-        </select>
-        <span class="muted" data-i18n="act_resume_after">Reprise après</span>
-        <input type="number" id="actIdle" min="1" max="120" value="3" style="width:70px; padding:0.45rem 0.5rem; background:var(--surface2); border:1px solid var(--border); border-radius:8px;">
-        <span class="muted" data-i18n="act_min_idle">min d'inactivité</span>
-        <button class="btn btn-sm btn-primary" onclick="applyActivityMode()" data-i18n="btn_apply">Appliquer</button>
+        <div class="controls-bar act-controls">
+          <select id="actMode" style="flex:1; min-width:180px; padding:0.45rem 0.65rem; background:var(--surface2); border:1px solid var(--border); border-radius:6px;">
+            <option value="eco" data-i18n="act_opt_eco">Eco discret si PC utilisé (priorité basse, 1 job)</option>
+            <option value="pause" data-i18n="act_opt_pause">Pause auto si PC utilisé</option>
+            <option value="off" data-i18n="act_opt_off">Pleine puissance 100% (jamais bridé)</option>
+          </select>
+          <span class="act-idle-group">
+            <input type="number" id="actIdle" min="1" max="120" value="3" title="min" style="width:64px; padding:0.45rem 0.5rem; background:var(--surface2); border:1px solid var(--border); border-radius:6px; text-align:center;">
+            <span class="muted" data-i18n="act_min_idle">min</span>
+          </span>
+          <button class="btn btn-sm btn-primary" id="btnActApply" onclick="applyActivityMode()" data-i18n="btn_apply">Appliquer</button>
+        </div>
       </div>
     </div>
 
@@ -699,16 +1190,21 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-light); color
 
   <!-- TAB 3: RUNS HISTORY -->
   <section class="tab-panel" id="tab-runs">
-    <div class="card">
-      <div class="card-header">
-        <div class="card-title" data-i18n="runs_title">Historique des campagnes d'encodage (Runs)</div>
-        <button class="btn btn-sm" onclick="loadRuns()" data-i18n="btn_refresh">↻ Actualiser</button>
+    <div class="page-head">
+      <div>
+        <div class="page-title" data-i18n="runs_title">Historique des campagnes d'encodage (Runs)</div>
       </div>
-      <div class="runs-layout">
-        <div id="runsListPane" class="runs-list-pane"></div>
-        <div id="runDetailPane">
-          <div class="muted" data-i18n="runs_select_hint">Sélectionnez un run à gauche pour inspecter ses dossiers, fichiers, codecs, scores VMAF et gains d'espace.</div>
-        </div>
+      <button class="btn btn-sm" onclick="loadRuns()" data-i18n="btn_refresh">↻ Actualiser</button>
+    </div>
+    <div class="mobile-run-nav" id="mobileRunNav" style="display:none;">
+      <button type="button" class="btn btn-sm" id="btnRunPrev" onclick="stepRun(-1)" title="Newer run" aria-label="Newer run">◀</button>
+      <select id="mobileRunSelect" onchange="selectRun(Number(this.value))" aria-label="Select run"></select>
+      <button type="button" class="btn btn-sm" id="btnRunNext" onclick="stepRun(1)" title="Older run" aria-label="Older run">▶</button>
+    </div>
+    <div class="runs-layout">
+      <div id="runsListPane" class="runs-list-pane"></div>
+      <div id="runDetailPane">
+        <div class="card"><div class="muted" data-i18n="runs_select_hint">Sélectionnez un run à gauche pour inspecter ses dossiers, fichiers, codecs, scores VMAF et gains d'espace.</div></div>
       </div>
     </div>
   </section>
@@ -958,11 +1454,11 @@ let requestedRunId = 0;
 
 const I18N = {
   fr: {
-    tab_live: '⚡ Direct (Live)',
-    tab_launch: '🚀 Nouveau Run',
-    tab_runs: '📜 Historique des Runs',
-    tab_dashboard: '📊 Statistiques & Dashboard',
-    tab_config: '⚙ Configuration',
+    tab_live: 'Direct (Live)',
+    tab_launch: 'Nouveau Run',
+    tab_runs: 'Historique des Runs',
+    tab_dashboard: 'Statistiques & Dashboard',
+    tab_config: 'Configuration',
     active_jobs: 'Encodages en cours',
     no_active_jobs: 'Aucun fichier en cours de traitement.',
     live_conc_title: '🧵 Parallélisme temps réel (30 min)',
@@ -1001,12 +1497,12 @@ const I18N = {
     act_idle: 'PC inactif · 100% pleine vitesse',
     live_ctrl_title: 'Contrôle à distance & Session active',
     global_progress: 'Progression globale',
-    act_card_title: '🖥 Mode d\'activité PC',
-    act_opt_eco: '🌙 Eco discret si PC utilisé (priorité basse, 1 job)',
-    act_opt_eco_short: '🌙 Eco discret si PC utilisé',
-    act_opt_pause: '⏸ Pause auto si PC utilisé',
-    act_opt_off: '⚡ Pleine puissance 100% (jamais bridé)',
-    act_opt_off_short: '⚡ Pleine puissance 100%',
+    act_card_title: 'Mode d\'activité PC',
+    act_opt_eco: 'Eco discret si PC utilisé (priorité basse, 1 job)',
+    act_opt_eco_short: 'Eco discret si PC utilisé',
+    act_opt_pause: 'Pause auto si PC utilisé',
+    act_opt_off: 'Pleine puissance 100% (jamais bridé)',
+    act_opt_off_short: 'Pleine puissance 100%',
     act_resume_after: 'Reprise après',
     act_min_idle: 'min d\'inactivité',
     btn_apply: 'Appliquer',
@@ -1050,6 +1546,8 @@ const I18N = {
     runs_collapse_all: '▸ Tout fermer',
     runs_saved_lbl: 'Gain',
     runs_files_word: 'fichier(s)',
+    runs_filter_saved: 'Avec gain',
+    runs_root_lbl: 'Racine commune :',
     db_title: 'Statistiques globales (SQLite conversions.db)',
     all_drives: 'Tous les disques',
     db_tl_title: 'Historique quotidien & Espace économisé',
@@ -1115,11 +1613,11 @@ const I18N = {
     kept_badge: '✓ Conservé'
   },
   en: {
-    tab_live: '⚡ Live',
-    tab_launch: '🚀 New Run',
-    tab_runs: '📜 Runs History',
-    tab_dashboard: '📊 Stats & Dashboard',
-    tab_config: '⚙ Settings',
+    tab_live: 'Live',
+    tab_launch: 'New Run',
+    tab_runs: 'Runs History',
+    tab_dashboard: 'Stats & Dashboard',
+    tab_config: 'Settings',
     active_jobs: 'Active Encodes',
     no_active_jobs: 'No file currently encoding.',
     live_conc_title: '🧵 Live Concurrency (30 min)',
@@ -1158,12 +1656,12 @@ const I18N = {
     act_idle: 'PC idle · 100% full speed',
     live_ctrl_title: 'Remote Control & Active Session',
     global_progress: 'Global progress',
-    act_card_title: '🖥 PC Activity Mode',
-    act_opt_eco: '🌙 Quiet Eco when PC in use (low priority, 1 job)',
-    act_opt_eco_short: '🌙 Quiet Eco when PC in use',
-    act_opt_pause: '⏸ Auto-pause when PC in use',
-    act_opt_off: '⚡ Full power 100% (never throttled)',
-    act_opt_off_short: '⚡ Full power 100%',
+    act_card_title: 'PC Activity Mode',
+    act_opt_eco: 'Quiet Eco when PC in use (low priority, 1 job)',
+    act_opt_eco_short: 'Quiet Eco when PC in use',
+    act_opt_pause: 'Auto-pause when PC in use',
+    act_opt_off: 'Full power 100% (never throttled)',
+    act_opt_off_short: 'Full power 100%',
     act_resume_after: 'Resume after',
     act_min_idle: 'min idle',
     btn_apply: 'Apply',
@@ -1207,6 +1705,8 @@ const I18N = {
     runs_collapse_all: '▸ Collapse all',
     runs_saved_lbl: 'Saved',
     runs_files_word: 'file(s)',
+    runs_filter_saved: 'Saved only',
+    runs_root_lbl: 'Common root:',
     db_title: 'Global Statistics (SQLite conversions.db)',
     all_drives: 'All drives',
     db_tl_title: 'Daily History & Space Saved',
@@ -1299,8 +1799,10 @@ function setLang(lang) {
 }
 
 function applyI18n() {
-  const sel = document.getElementById('langSelect');
-  if (sel) sel.value = currentLang;
+  const bEn = document.getElementById('langBtnEn');
+  const bFr = document.getElementById('langBtnFr');
+  if (bEn) bEn.classList.toggle('active', currentLang === 'en');
+  if (bFr) bFr.classList.toggle('active', currentLang === 'fr');
   document.documentElement.lang = currentLang;
   document.querySelectorAll('[data-i18n]').forEach(el => {
     const k = el.getAttribute('data-i18n');
@@ -2236,9 +2738,21 @@ function parentFolderOf(p) {
 
 function renderRunsList(runs) {
   const pane = document.getElementById('runsListPane');
+  const mobNav = document.getElementById('mobileRunNav');
+  const mobSel = document.getElementById('mobileRunSelect');
   if (!runs || runs.length === 0) {
     pane.innerHTML = '<div class="muted">' + esc(t('runs_none')) + '</div>';
+    if (mobNav) mobNav.style.display = 'none';
     return;
+  }
+  if (mobNav) mobNav.style.display = '';
+  if (mobSel) {
+    mobSel.innerHTML = runs.map((run, idx) => {
+      const saved = Math.max(0, (run.OriginalBytes || 0) - (run.ConvertedBytes || 0));
+      const dt = (run.StartedAt || '').replace('T', ' ').slice(0, 16);
+      const sel = (requestedRunId === run.ID) ? ' selected' : '';
+      return '<option value="' + run.ID + '"' + sel + '>(' + (idx + 1) + '/' + runs.length + ') Run #' + run.ID + ' · ' + esc(dt) + ' · +' + fmtBytes(saved) + '</option>';
+    }).join('');
   }
   pane.innerHTML = runs.map(run => {
     const saved = (run.OriginalBytes || 0) - (run.ConvertedBytes || 0);
@@ -2246,16 +2760,20 @@ function renderRunsList(runs) {
     const isAv1 = (run.Encoder || '').includes('av1');
     const badge = '<span class="badge ' + (isAv1 ? 'b-av1' : 'b-hevc') + '">' + esc(run.Encoder || 'auto') + '</span>';
     const pj = run.ParallelJobs > 0 ? ' · ' + run.ParallelJobs + ' threads' : '';
-    const fld = folderLabel(run.SourcePaths);
+    const paths = run.SourcePaths || [];
+    const primaryPath = paths.length > 0 ? paths[0] : '';
+    const moreCount = paths.length > 1 ? ' (+' + (paths.length - 1) + ')' : '';
     const activeCls = (requestedRunId === run.ID) ? ' active' : '';
+    const folderSVG = '<svg class="ico" style="width:14px;height:14px;color:var(--warn);" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
     return '<div class="run-card' + activeCls + '" id="rcard-' + run.ID + '" onclick="selectRun(' + run.ID + ')">' +
-      '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.25rem;">' +
-        '<strong>Run #' + run.ID + '</strong>' + badge +
+      '<div class="run-card-head">' +
+        '<span class="run-card-title">Run #' + run.ID + '</span>' + badge +
       '</div>' +
-      '<div class="muted">' + esc((run.StartedAt || '').replace('T',' ').replace('Z','')) + pj + '</div>' +
-      (fld ? '<div class="muted" style="font-size:0.78rem; margin-top:0.2rem; word-break:break-all;">📁 ' + esc(fld) + '</div>' : '') +
-      '<div style="font-size:0.8rem; margin-top:0.25rem;">' +
-        (run.AttachedTotal || run.FileCount || 0) + ' ' + esc(t('runs_files_word')) + ' · ' + esc(t('runs_gain_word')) + ': <strong style="color:var(--ok)">' + fmtBytes(saved > 0 ? saved : 0) + ' (' + pct + ')</strong>' +
+      '<div class="run-card-meta">' + esc((run.StartedAt || '').replace('T',' ').replace('Z','')) + pj + '</div>' +
+      (primaryPath ? '<div class="run-card-folder">' + folderSVG + '<span class="run-card-folder-path" title="' + esc(primaryPath) + '">' + esc(primaryPath) + '</span>' + (moreCount ? '<span class="run-card-more">' + moreCount + '</span>' : '') + '</div>' : '') +
+      '<div class="run-card-foot">' +
+        '<span class="mono">' + (run.AttachedTotal || run.FileCount || 0) + ' ' + esc(t('runs_files_word')) + '</span>' +
+        '<span class="run-card-saved">' + esc(t('runs_gain_word')) + ': ' + fmtBytes(saved > 0 ? saved : 0) + ' (' + pct + ')</span>' +
       '</div>' +
     '</div>';
   }).join('');
@@ -2276,6 +2794,26 @@ async function loadRuns() {
   }
 }
 
+function stepRun(delta) {
+  if (!cachedRuns || !cachedRuns.length) return;
+  const idx = cachedRuns.findIndex(x => x.ID === requestedRunId);
+  const nextIdx = (idx < 0 ? 0 : idx) + delta;
+  if (nextIdx >= 0 && nextIdx < cachedRuns.length) {
+    selectRun(cachedRuns[nextIdx].ID);
+  }
+}
+
+function updateMobileRunNav(id) {
+  const mobSel = document.getElementById('mobileRunSelect');
+  if (mobSel) mobSel.value = String(id);
+  if (!cachedRuns || !cachedRuns.length) return;
+  const idx = cachedRuns.findIndex(x => x.ID === id);
+  const prevBtn = document.getElementById('btnRunPrev');
+  const nextBtn = document.getElementById('btnRunNext');
+  if (prevBtn) prevBtn.disabled = (idx <= 0);
+  if (nextBtn) nextBtn.disabled = (idx < 0 || idx >= cachedRuns.length - 1);
+}
+
 async function selectRun(id) {
   requestedRunId = id;
   if (activeTab === 'runs') {
@@ -2284,7 +2822,13 @@ async function selectRun(id) {
   }
   document.querySelectorAll('.run-card').forEach(el => el.classList.remove('active'));
   const card = document.getElementById('rcard-' + id);
-  if (card) card.classList.add('active');
+  if (card) {
+    card.classList.add('active');
+    if (window.innerWidth <= 860 && card.scrollIntoView) {
+      card.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'start' });
+    }
+  }
+  updateMobileRunNav(id);
 
   const runMeta = (cachedRuns || []).find(x => x.ID === id);
   const detail = document.getElementById('runDetailPane');
@@ -2350,21 +2894,33 @@ async function selectRun(id) {
       });
 
       const defaultCollapsed = groups.length > 1;
-      const tbodyHTML = groups.map((g, gi) => {
+      // Find shared parent directory prefix across folders so we don't repeat D:\Media_Archive\ 150 times
+      const parentDirs = groups.map(g => parentFolderOf(g.dir));
+      const firstParent = parentDirs[0] || '';
+      const sharedParent = (groups.length > 1 && firstParent && parentDirs.every(p => p.toLowerCase() === firstParent.toLowerCase())) ? firstParent : '';
+      let groupsWithSavings = 0;
+
+      const folderSVG = '<svg class="ico" style="width:15px;height:15px;color:var(--warn);" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>';
+
+      const foldersHTML = groups.map((g, gi) => {
         const saved = Math.max(0, g.orig - g.final);
+        if (saved > 0) groupsWithSavings++;
         const pct = g.orig > 0 ? (saved / g.orig * 100) : 0;
-        const savedHTML = saved > 0
-          ? '<span style="color:var(--ok); font-weight:600;">' + esc(t('runs_saved_lbl')) + ' : ' + fmtBytes(saved) + ' (' + pct.toFixed(1) + '%)</span>'
-          : '<span>' + esc(t('runs_saved_lbl')) + ' : 0 B (0.0%)</span>';
-        const errHTML = g.errs > 0 ? ' · <span style="color:var(--err);">' + g.errs + ' err</span>' : '';
-        const cls = defaultCollapsed ? ' collapsed' : '';
-        const hdr = '<tr class="run-folder-hdr' + cls + '" data-grp="' + gi + '" onclick="toggleRunFolder(' + gi + ')">' +
-          '<td colspan="6"><div class="run-folder-hdr-inner">' +
-          '<div style="font-weight:600; color:var(--accent-light); word-break:break-all;">' +
-          '<span class="run-folder-caret">▾</span>📁 ' + esc(g.dir) + ' <span class="muted">(' + g.files.length + ')</span></div>' +
-          '<div class="run-folder-stats">' + fmtBytes(g.orig) + ' → ' + fmtBytes(g.final) + ' · ' + savedHTML + errHTML + '</div>' +
-          '</div></td></tr>';
-        const rows = g.files.map(f => {
+        const shortName = (g.dir || '—').split(/[\\/]/).filter(Boolean).pop() || g.dir;
+        const subParent = (!sharedParent && parentFolderOf(g.dir)) ? parentFolderOf(g.dir) : '';
+
+        let rightPill = '<span class="badge">0 B</span>';
+        if (g.errs > 0) {
+          rightPill = '<span class="badge b-err">' + g.errs + ' err</span>';
+        } else if (saved > 0) {
+          rightPill = '<span class="badge b-ok">−' + fmtBytes(saved) + ' (' + pct.toFixed(1) + '%)</span>';
+        }
+
+        const sizeLine = saved > 0
+          ? fmtBytes(g.orig) + ' → <span style="color:var(--ok);">' + fmtBytes(g.final) + '</span> · ' + g.kept + '/' + g.files.length + ' ' + esc(t('kept_badge')).replace(/^✓\s*/, '')
+          : fmtBytes(g.orig) + ' · ' + g.files.length + ' ' + esc(t('runs_files_word'));
+
+        const desktopRows = g.files.map(f => {
           const name = (f.SourcePath || f.FileHash || '').split(/[\\/]/).pop();
           let stBadge = '<span class="badge b-ok">' + esc(t('kept_badge')) + '</span>';
           if (f.Error) stBadge = '<span class="badge b-err">✗ ' + esc(f.Error) + '</span>';
@@ -2374,23 +2930,66 @@ async function selectRun(id) {
           const crf = f.EffectiveCRF > 0 ? 'q=' + f.EffectiveCRF : '—';
           const vmaf = f.VMAFScore > 0 ? f.VMAFScore.toFixed(1) : '—';
           const sizes = f.ConvertedSize > 0 && !f.Note && !f.Error
-            ? fmtBytes(f.OriginalSize) + ' → ' + fmtBytes(f.ConvertedSize)
+            ? fmtBytes(f.OriginalSize) + ' → <span style="color:var(--ok);">' + fmtBytes(f.ConvertedSize) + '</span>'
             : fmtBytes(f.OriginalSize);
-          return '<tr class="run-file-row' + cls + '" data-grp="' + gi + '"><td>' + stBadge + '</td><td>' + esc(name) + '</td><td>' + codecs + '</td><td>' + crf + '</td><td>' + vmaf + '</td><td>' + sizes + '</td></tr>';
+          return '<tr><td>' + stBadge + '</td><td class="mono" style="word-break:break-word;">' + esc(name) + '</td><td class="mono">' + codecs + '</td><td class="mono">' + crf + '</td><td class="mono">' + vmaf + '</td><td class="mono">' + sizes + '</td></tr>';
         }).join('');
-        return hdr + rows;
+
+        const mobileItems = g.files.map(f => {
+          const name = (f.SourcePath || f.FileHash || '').split(/[\\/]/).pop();
+          let stBadge = '<span class="badge b-ok">' + esc(t('kept_badge')) + '</span>';
+          if (f.Error) stBadge = '<span class="badge b-err">✗ ' + esc(f.Error) + '</span>';
+          else if (f.Note === 'not_beneficial' || f.Note === 'low_quality') stBadge = '<span class="badge b-warn">~ ' + esc(f.Note) + '</span>';
+          else if (f.Note) stBadge = '<span class="badge">= ' + esc(f.Note) + '</span>';
+          const codecs = esc((f.SourceCodec || '?') + (f.TargetCodec ? ' → ' + f.TargetCodec.toUpperCase() : ''));
+          const crf = f.EffectiveCRF > 0 ? ' · q=' + f.EffectiveCRF : '';
+          const vmaf = f.VMAFScore > 0 ? ' · VMAF ' + f.VMAFScore.toFixed(1) : '';
+          const sizes = f.ConvertedSize > 0 && !f.Note && !f.Error
+            ? fmtBytes(f.OriginalSize) + ' → <span style="color:var(--ok);">' + fmtBytes(f.ConvertedSize) + '</span>'
+            : fmtBytes(f.OriginalSize);
+          return '<div class="rf-file-item">' +
+            '<div class="rf-file-top"><span class="rf-file-name">' + esc(name) + '</span>' + stBadge + '</div>' +
+            '<div class="rf-file-meta"><span>' + codecs + crf + vmaf + '</span><span>' + sizes + '</span></div>' +
+          '</div>';
+        }).join('');
+
+        const cls = (defaultCollapsed ? ' collapsed' : '') + (saved > 0 ? ' has-savings' : '');
+        return '<div class="rf-folder-card' + cls + '" data-grp="' + gi + '" data-saved="' + (saved > 0 ? '1' : '0') + '">' +
+          '<div class="rf-folder-hdr" onclick="toggleRunFolder(' + gi + ')" title="' + esc(g.dir) + '">' +
+            '<div class="rf-folder-row1">' +
+              '<div class="rf-folder-title"><span class="run-folder-caret">▾</span>' + folderSVG +
+                '<span class="rf-folder-name">' + esc(shortName) + '</span>' +
+                '<span class="rf-folder-count">(' + g.files.length + ')</span></div>' +
+              rightPill +
+            '</div>' +
+            '<div class="rf-folder-row2">' +
+              '<span>' + sizeLine + '</span>' +
+              (subParent ? '<span class="rf-folder-parent">' + esc(subParent) + '</span>' : '') +
+            '</div>' +
+          '</div>' +
+          '<div class="rf-folder-body">' +
+            '<div class="table-wrap" style="border:none; border-radius:0;"><table><thead><tr>' +
+              '<th>' + esc(t('col_status')) + '</th><th>' + esc(t('col_file')) + '</th><th>Codecs</th><th>CRF</th><th>VMAF</th><th>' + esc(t('col_size')) + '</th>' +
+            '</tr></thead><tbody>' + desktopRows + '</tbody></table></div>' +
+            '<div class="rf-file-list">' + mobileItems + '</div>' +
+          '</div>' +
+        '</div>';
       }).join('');
 
+      const filterBtn = (groups.length > 1 && groupsWithSavings > 0 && groupsWithSavings < groups.length)
+        ? '<button class="btn btn-sm" id="btnFilterSavedFolders" onclick="toggleFilterSavedFolders()">' + esc(t('runs_filter_saved')) + ' (' + groupsWithSavings + ')</button>'
+        : '';
+
       const barHTML = '<div class="run-folder-bar">' +
-        '<div class="muted" style="font-size:0.8rem;">📁 ' + groups.length + ' ' + esc(t('runs_folders_lbl')) + ' · ' + files.length + ' ' + esc(t('runs_files_word')) + '</div>' +
+        '<div class="muted" style="font-size:0.8rem;">' + groups.length + ' ' + esc(t('runs_folders_lbl')) + ' · ' + files.length + ' ' + esc(t('runs_files_word')) + '</div>' +
         '<div class="controls-bar">' +
+        filterBtn +
         '<button class="btn btn-sm" onclick="setAllRunFolders(false)">' + esc(t('runs_expand_all')) + '</button>' +
         '<button class="btn btn-sm" onclick="setAllRunFolders(true)">' + esc(t('runs_collapse_all')) + '</button>' +
-        '</div></div>';
+        '</div></div>' +
+        (sharedParent ? '<div class="rf-root-hint">' + esc(t('runs_root_lbl')) + ' ' + esc(sharedParent) + '</div>' : '');
 
-      detail.innerHTML = metaHTML + concHTML + barHTML + '<div class="table-wrap"><table><thead><tr>' +
-        '<th>' + esc(t('col_status')) + '</th><th>' + esc(t('col_file')) + '</th><th>Codecs</th><th>CRF</th><th>VMAF</th><th>' + esc(t('col_size')) + '</th>' +
-        '</tr></thead><tbody>' + tbodyHTML + '</tbody></table></div>';
+      detail.innerHTML = metaHTML + concHTML + barHTML + '<div class="rf-folder-list">' + foldersHTML + '</div>';
     }
     if (samples && samples.length > 0) {
       runConcChart = null;
@@ -2402,21 +3001,23 @@ async function selectRun(id) {
 }
 
 function toggleRunFolder(gi) {
-  const hdr = document.querySelector('#runDetailPane tr.run-folder-hdr[data-grp="' + gi + '"]');
-  if (!hdr) return;
-  const collapse = !hdr.classList.contains('collapsed');
-  hdr.classList.toggle('collapsed', collapse);
-  document.querySelectorAll('#runDetailPane tr.run-file-row[data-grp="' + gi + '"]').forEach(r => {
-    r.classList.toggle('collapsed', collapse);
-  });
+  const card = document.querySelector('#runDetailPane .rf-folder-card[data-grp="' + gi + '"]');
+  if (card) card.classList.toggle('collapsed');
 }
 
 function setAllRunFolders(collapse) {
-  document.querySelectorAll('#runDetailPane tr.run-folder-hdr').forEach(hdr => {
-    hdr.classList.toggle('collapsed', collapse);
+  document.querySelectorAll('#runDetailPane .rf-folder-card').forEach(card => {
+    card.classList.toggle('collapsed', collapse);
   });
-  document.querySelectorAll('#runDetailPane tr.run-file-row').forEach(r => {
-    r.classList.toggle('collapsed', collapse);
+}
+
+function toggleFilterSavedFolders() {
+  const btn = document.getElementById('btnFilterSavedFolders');
+  if (!btn) return;
+  const active = btn.classList.toggle('btn-primary');
+  document.querySelectorAll('#runDetailPane .rf-folder-card').forEach(card => {
+    const hasSaved = card.getAttribute('data-saved') === '1';
+    card.classList.toggle('filtered-out', active && !hasSaved);
   });
 }
 

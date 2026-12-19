@@ -163,10 +163,10 @@ reforge.exe [flags] <directory>
 By default (`"web": { "enabled": true, "listen_addr": "0.0.0.0:8300" }`), Reforge starts an embedded HTTP + Server-Sent Events (SSE) web server accessible from your browser, smartphone on LAN, or behind a reverse proxy:
 
 - **Companion Mode (automatic during any run)**: displays `http://<LAN-IP>:8300` in the TUI header; Pause / Resume / Finish Current / Cancel Now stay synchronized in real time between your browser and the terminal TUI. After a run finishes, the Web UI stays active until you press **`Esc`** (or `q`) on the TUI summary screen so you can queue or launch follow-up batches from your browser.
-- **5-tab Responsive Web Interface (FR / EN i18n + Hash URLs `#live`, `#launch`, `#runs/<id>`, `#dashboard`, `#config`)**:
-  - **Live**: real-time SSE progress, in-place progress bars, incremental log, live waiting queue, 30-minute rolling concurrency step chart, and live PC Activity Mode switcher.
+- **5-tab Responsive "Reforge Media-Ops" Web Interface (segmented `EN / FR` i18n + Hash URLs `#live`, `#launch`, `#runs/<id>`, `#dashboard`, `#config`)**:
+  - **Live**: side-by-side Remote Control & PC Activity Mode cards (touch-friendly mobile layout), real-time SSE progress, in-place progress bars, incremental log, live waiting queue, and 30-minute rolling concurrency step chart.
   - **New Run**: remote drive & folder browser pre-filled from `reforge.json` defaults.
-  - **Runs History**: per-run source folders, folder-grouped file list, and **Active Workers / Configured Max** step chart over time.
+  - **Runs History**: full-height sticky runs sidebar on desktop + `◀ / dropdown / ▶` & swipeable peek carousel on mobile, **Active Workers / Configured Max** step chart, shared-root detection, and collapsible folder accordion cards with per-folder space savings, **Saved only** filter, and responsive 2-line mobile file rows.
   - **Stats & Dashboard**: ECharts daily timeline with date range pickers & zoom, breakdown donut, format chart, and recent conversions.
   - **Settings**: edit and save `reforge.json` defaults + **Test this PC & Recommend** benchmark (`POST /api/advisor/run`).
 - **Persistent Daemon Mode (`reforge serve`)**:

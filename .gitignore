@@ -76,3 +76,6 @@ reforge
 
 # Generated Windows resource files
 rsrc_windows_*.syso
+
+# Local UI design mockups & Stitch exports
+design/
