@@ -25,7 +25,27 @@ reforge.exe D:\Movies\ E:\Shows\
 ```
 
 > **WSL/Linux**: GPU encoding requires NVIDIA GPU + [CUDA on WSL](https://docs.nvidia.com/cuda/wsl-user-guide/) driver on the Windows host. Without it, the tool falls back to CPU (`libx265`) automatically. AMD/Intel GPU encoding is not available on WSL.
+
+## 🌐 Remote Web UI (`http://<PC-IP>:8300`)
+
+Reforge automatically runs its **Reforge Media-Ops** Web UI on port `8300` during every conversion (and keeps it open on the summary screen until you press `Esc` so you can queue more folders from your browser or phone).
+
+You can also run it standalone as a persistent remote server:
+
+```bash
+# Start persistent Web UI server on port 8300
+reforge.exe serve
+
+# With PIN / Bearer token authentication and auto-open in browser
+reforge.exe serve --addr 0.0.0.0:8300 --token 1234 --open
 ```
+
+The 5-tab interface (**EN / FR**, hash-routed `#live`, `#launch`, `#runs`, `#dashboard`, `#config`) lets you:
+- **Live (`#live`)**: Pause / Resume / Finish Current / Cancel Now, switch **PC Activity Mode** (`eco`, `pause`, `off`), monitor per-worker progress & 30-min concurrency chart, and inspect the waiting queue.
+- **New Run (`#launch`)**: Browse drives & folders remotely (e.g. `D:\Media_Archive\Nature_Aerials_4K`) and launch or queue HEVC / AV1 batches.
+- **Runs History (`#runs`)**: Inspect past campaigns, worker concurrency over time, and collapsible per-folder space savings.
+- **Stats & Dashboard (`#dashboard`)**: Filter daily savings timelines, outcome donuts, and source codec charts by drive or date range.
+- **Settings (`#config`)**: Run **Test this PC & Recommend** (~10s benchmark) and save default profiles & **Express Mode** to `reforge.json`.
 
 ## 🔧 Command-Line Flags
 
@@ -33,12 +53,22 @@ reforge.exe D:\Movies\ E:\Shows\
 |------|---------|-------------|
 | `--dry-run` | off | Preview what would be converted without writing any files |
 | `--bypass` | off | Re-convert files already recorded in the database |
-| `--force-hevc` | off | Re-compress files that are already H.265/HEVC (overrides an earlier "already HEVC" skip) |
+| `--force-hevc` | off | Re-compress files that are already H.265/HEVC |
+| `--force-av1` | off | Re-compress files that are already AV1 |
 | `--same-drive` | off | Write output to the same drive as the source (skips drive prompt) |
 | `--jobs <n>` | `0` (auto) | Number of parallel conversion jobs; `0` uses the benchmark recommendation |
-| `--encoder <name>` | `auto` | Force a specific encoder (see below) |
+| `--encoder <name>` | `auto` | Force a specific HEVC or AV1 encoder (see below) |
+| `--preset <name>` | *(config)* | `auto_vmaf`, `high_quality`, `balanced`, or `space_saver` |
+| `--auto-crf` | off | Shortcut for `--preset auto_vmaf` (per-file VMAF binary search) |
+| `--target-vmaf <n>` | `95.0` | Target VMAF score when using `auto_vmaf` |
+| `--min-vmaf <n>` | `92.0` | Minimum acceptable post-encode VMAF floor |
+| `--web` / `--no-web` | `true` | Enable or disable the embedded Web UI on port `8300` |
+| `--web-addr <addr>` | `0.0.0.0:8300` | Listen address for the embedded Web UI |
+| `--web-token <pin>` | `""` | Optional PIN / token required to unlock the Web UI |
+| `--activity-mode <m>` | `eco` | Adaptive PC-in-use mode: `eco` (low priority, 1 job), `pause`, or `off` |
+| `--idle-minutes <n>` | `3` | Minutes of keyboard/mouse inactivity before restoring 100% speed |
 | `--config <path>` | `reforge.json` | Path to config file |
-| `--non-interactive` | off | Skip GPU fallback prompts (useful for scripted runs) |
+| `--non-interactive` | off | Skip interactive prompts (useful for scripted runs) |
 | `--rebenchmark` | off | Force GPU benchmark even if a cached result exists |
 | `--db-path <path>` | `conversions.db` (next to exe) | Path to SQLite conversion database |
 
@@ -46,11 +76,13 @@ reforge.exe D:\Movies\ E:\Shows\
 
 | Value | Description |
 |-------|-------------|
-| `auto` | Auto-detect best GPU encoder (default) |
-| `hevc_nvenc` | NVIDIA GPU (H.265) |
-| `hevc_amf` | AMD GPU (H.265) |
-| `hevc_qsv` | Intel Quick Sync (H.265) |
-| `libx265` | CPU software encoder (slowest, most compatible) |
+| `auto` | Auto-detect fastest working HEVC GPU encoder, else `libx265` (default) |
+| `auto_av1` | Auto-detect fastest working AV1 GPU encoder, else `libsvtav1` |
+| `hevc_nvenc` / `av1_nvenc` | NVIDIA NVENC (H.265 / AV1 RTX 40+) |
+| `hevc_amf` / `av1_amf` | AMD AMF (H.265 / AV1 RX 7000+) |
+| `hevc_qsv` / `av1_qsv` | Intel Quick Sync (H.265 / AV1 Arc & Core Ultra) |
+| `libx265` | CPU 10-bit HEVC software encoder |
+| `libsvtav1` | CPU 10-bit reference AV1 encoder (supports `--film-grain 0..50`) |
 
 ## 💬 Interactive Prompts
 

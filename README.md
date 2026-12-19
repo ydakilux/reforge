@@ -21,6 +21,30 @@ A high-performance CLI batch video conversion tool for Windows and Linux that co
 - **📝 Optional Seq Logging** - Integration with Seq for centralized logging
 - **🖥️ Windows Optimized** - Auto-opens output folders after completion
 
+## 🌐 Remote Web UI & Telemetry Dashboard
+
+Reforge ships with an embedded, zero-dependency **HTTP + Server-Sent Events (SSE)** web dashboard (**Reforge Media-Ops** dark theme, bilingual **EN / FR**, desktop & smartphone responsive) bound by default to `0.0.0.0:8300`:
+
+- **Companion Mode (automatic during any CLI/TUI run)**: displays `http://<LAN-IP>:8300` in the terminal header; **Pause / Resume / Finish Current / Cancel Now** stay synchronized in real time between your browser, phone, and terminal TUI. After a batch finishes, the Web UI stays active until you press `Esc` on the TUI summary so you can queue follow-up folders remotely.
+- **Persistent Daemon Mode (`reforge serve`)**: keep Reforge running headless on a workstation or media server (`reforge.exe serve --addr 0.0.0.0:8300 --token 1234`) to browse drives, launch HEVC/AV1 batches, edit `reforge.json`, and inspect historical analytics from any device.
+
+### Live Control, Workers & Adaptive Concurrency (`#live`)
+Real-time SSE progress bars (`Auto-CRF`, `Encode`, `Verify`), 30-minute rolling **Active Workers vs Configured Cap** step chart, live **PC Activity Mode** control (`eco` / `pause` / `off`), highlighted waiting queue, and color-coded live log stream:
+
+![Reforge Web UI — Live Tab](assets/webui-live.png)
+
+### Runs History & Per-Folder Compression Yields (`#runs`)
+Sticky full-height run list (with `◀ / dropdown / ▶` & swipeable peek carousel on mobile), per-run concurrency step chart, automatic shared-root path deduplication, **Saved only** filter, and collapsible folder accordion cards showing `before → after` disk savings:
+
+![Reforge Web UI — Runs History Tab](assets/webui-runs.png)
+
+### Global SQLite Analytics (`#dashboard`) & Mobile Remote Control
+Interactive ECharts daily savings timeline (with `7d` / `30d` / `90d` / `1y` / `All` presets, date pickers, and zoom slider), codec/outcome breakdown donut, source format chart, plus a touch-first mobile layout for monitoring and controlling runs from your phone:
+
+| Global Analytics (`#dashboard`) | Mobile Remote Control (`390px`) |
+| :---: | :---: |
+| ![Reforge Web UI — Stats & Dashboard](assets/webui-dashboard.png) | <img src="assets/webui-mobile.png" alt="Reforge Web UI — Mobile View" width="270" /> |
+
 ## 🖥️ GPU Auto-Detection
 
 The tool automatically detects your GPU and picks the fastest available encoder:
