@@ -10,6 +10,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.12.1] - 2026-12-19
+
+### Changed
+- **Documentation & release archive README** — updated the project introduction in `README.md` and `Makefile` to highlight the **CLI**, interactive **Terminal TUI**, and embedded **Remote Web UI & Telemetry Server**.
+
+---
+
 ## [0.12.0] - 2026-12-19
 
 ### Added
