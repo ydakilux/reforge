@@ -10,6 +10,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.12.5] - 2026-12-23
+
+### Added
+- **Folder-grouped Web UI Queue with live file & folder removal** — reworked the Live tab Queue into collapsible folder cards showing per-folder counts, sizes, active badges, a **Remove folder** button, and per-file **✕** remove buttons for waiting items (currently encoding files remain protected). Extended `POST /api/queue/remove` (`fileNum` / `folder`), added `Hub.RemoveQueueFile` / `Hub.RemoveQueueFolder` (updating global progress counts & bytes live), and added thread-safe `Controller.SkipFiles` / `IsFileSkipped` checked by both `discovery.Produce` and `pipeline` workers.
+
+### Fixed
+- **False `~ low_quality` VMAF discards from ±1-frame seek boundary mismatches** — snapped `VerifyWindows` seek timestamps to whole seconds on videos >60s and added automatic `trim=start_frame=k` (±1 / ±2 frame) realignment retry in `quality.Verify` whenever a sought VMAF window scores `< 88.0`, eliminating false discards on MP4s with B-frame / edit-list `start_time` offsets or VFR gaps while preserving real low-quality protection.
+
+---
+
 ## [0.12.4] - 2026-12-23
 
 ### Fixed
