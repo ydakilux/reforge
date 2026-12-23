@@ -10,6 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.12.4] - 2026-12-23
+
+### Fixed
+- **Readable source codec names & target codec display** — added `ffmpeg.ReadableCodec` so raw MPEG-TS/Matroska byte tags such as `[27][0][0][0]` or `[0][0][0][0]` are recorded as readable codec names (`h264`, `hevc`, `av1`) instead of opaque byte codes, normalized legacy `[27][0][0][0]` / `[36][0][0][0]` / `[0][0][0][0]` rows in the Web UI (`fmtCodec`), and updated the Dashboard Recent Conversions `Source → Target` column to always show `→ AV1` / `→ HEVC` whenever an encode targeted a codec (including `low_quality` and `not_beneficial` rows).
+- **Post-encode VMAF frame alignment on MPEG-TS / HLS files** — added `quality.IsIndexlessContainer` / `VerifyWindowsForContainer` so post-encode VMAF verification on indexless `mpegts` / `mpeg` containers verifies an unseeked frame-0 window (`StartSec = 0`, omitting `-ss`) instead of fast-seeking into an indexless stream and falsely discarding good encodes with mismatched frames.
+
+---
+
 ## [0.12.3] - 2026-12-23
 
 ### Added
