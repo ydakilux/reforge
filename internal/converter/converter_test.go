@@ -448,6 +448,7 @@ func TestBuildConversionArgs_MPEGTSInput_MultipleAACStreams(t *testing.T) {
 func TestBuildConversionArgs_NonTSInput_StillCopiesAAC(t *testing.T) {
 	// Regression guard: the TS special-case must not affect normal containers.
 	vi := &types.VideoInfo{
+		ContainerFormat: "matroska,webm",
 		AudioStreams: []types.AudioStream{
 			{CodecName: "aac", Channels: 2},
 		},
@@ -455,6 +456,25 @@ func TestBuildConversionArgs_NonTSInput_StillCopiesAAC(t *testing.T) {
 	args := BuildConversionArgs("input.mkv", "out.mp4", ".mp4", "libx265", nil, nil, vi)
 
 	assertContainsSequence(t, args, "-c:a", "copy")
+	assertContainsSequence(t, args, "-err_detect", "explode")
+}
+
+func TestBuildConversionArgs_MPEGTSContainerWithMP4Extension(t *testing.T) {
+	// HLS/debrid downloads often have a .mp4 extension while FFprobe reports
+	// format_name=mpegts. Reforge must detect mpegts via ContainerFormat,
+	// re-encode ADTS AAC audio, and omit -err_detect explode.
+	vi := &types.VideoInfo{
+		ContainerFormat: "mpegts",
+		AudioStreams: []types.AudioStream{
+			{CodecName: "aac", Channels: 2},
+		},
+	}
+	args := BuildConversionArgs("stream.mp4", "out.mp4", ".mp4", "av1_nvenc", nil, nil, vi)
+
+	assertContainsSequence(t, args, "-map", "0:a:0")
+	assertContainsSequence(t, args, "-c:a", "aac")
+	assertNotContainsSequence(t, args, "-c:a", "copy")
+	assertNotContainsSequence(t, args, "-err_detect", "explode")
 }
 
 func TestUniqueFinalPath(t *testing.T) {

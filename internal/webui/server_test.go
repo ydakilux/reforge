@@ -100,6 +100,25 @@ func TestServer_StatusSSEControlAndAuth(t *testing.T) {
 		t.Fatalf("unauthenticated status = %d, want 401", resp.StatusCode)
 	}
 
+	// 1b. Favicon endpoints must be public (no auth) and return valid PNG bytes.
+	for _, path := range []string{"/favicon.png", "/favicon.ico"} {
+		favResp, err := client.Get(baseURL + path)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		body, _ := io.ReadAll(favResp.Body)
+		favResp.Body.Close()
+		if favResp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", path, favResp.StatusCode)
+		}
+		if ct := favResp.Header.Get("Content-Type"); ct != "image/png" {
+			t.Fatalf("GET %s Content-Type = %q, want image/png", path, ct)
+		}
+		if len(body) < 8 || string(body[:4]) != "\x89PNG" {
+			t.Fatalf("GET %s body does not start with PNG signature (len=%d)", path, len(body))
+		}
+	}
+
 	// 2. Login with wrong PIN fails; login with right PIN sets cookie.
 	badLogin, _ := client.Post(baseURL+"/api/auth/login", "application/json", strings.NewReader(`{"token":"9999"}`))
 	badLogin.Body.Close()

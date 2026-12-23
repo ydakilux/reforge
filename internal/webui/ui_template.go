@@ -6,6 +6,9 @@ const webUIHTML = `<!DOCTYPE html>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Reforge — Remote Control & Telemetry</title>
+<link rel="icon" type="image/png" sizes="64x64" href="./favicon.png">
+<link rel="shortcut icon" type="image/png" href="./favicon.png">
+<link rel="apple-touch-icon" href="./favicon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Commissioner:wght@400;600;700&family=Hubot+Sans:wght@600;700&family=Reddit+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -110,9 +113,16 @@ button:focus-visible, select:focus-visible, input:focus-visible {
   width: 32px;
   height: 32px;
   border-radius: var(--radius-md);
-  background: var(--accent);
-  color: #FFFFFF;
+  background: transparent;
+  overflow: hidden;
+  box-shadow: 0 2px 8px rgba(124, 58, 237, 0.28);
   flex-shrink: 0;
+}
+.brand-mark img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 .brand h1 {
   font-family: var(--font-display);
@@ -731,7 +741,7 @@ th {
 .b-hevc { background: var(--info-bg); border-color: rgba(34, 211, 238, 0.35); color: var(--info); }
 .b-ok { background: var(--ok-bg); border-color: rgba(34, 197, 94, 0.35); color: var(--ok); }
 .b-warn { background: var(--warn-bg); border-color: rgba(245, 158, 11, 0.35); color: var(--warn); }
-.b-err { background: var(--err-bg); border-color: rgba(239, 68, 68, 0.35); color: var(--err); }
+.b-err { background: var(--err-bg); border-color: rgba(239, 68, 68, 0.35); color: var(--err); white-space: normal; text-align: left; max-width: 340px; word-break: break-word; }
 tr.row-active { background: var(--accent-bg); }
 tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color: var(--accent-light); font-weight: 700; }
 
@@ -931,8 +941,8 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
   <div class="topbar-inner">
     <div class="topbar-row">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true">
-          <svg class="ico" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 10h18M3 14h18"/></svg>
+        <span class="brand-mark">
+          <img src="./favicon.png" alt="Reforge" width="32" height="32">
         </span>
         <h1>Reforge</h1>
         <span class="ver" id="hdrVersion">v—</span>
@@ -2928,7 +2938,7 @@ async function selectRun(id) {
         const desktopRows = g.files.map(f => {
           const name = (f.SourcePath || f.FileHash || '').split(/[\\/]/).pop();
           let stBadge = '<span class="badge b-ok">' + esc(t('kept_badge')) + '</span>';
-          if (f.Error) stBadge = '<span class="badge b-err">✗ ' + esc(f.Error) + '</span>';
+          if (f.Error) stBadge = '<span class="badge b-err" title="' + esc(f.Error) + '">✗ ' + esc(f.Error) + '</span>';
           else if (f.Note === 'not_beneficial' || f.Note === 'low_quality') stBadge = '<span class="badge b-warn">~ ' + esc(f.Note) + '</span>';
           else if (f.Note) stBadge = '<span class="badge">= ' + esc(f.Note) + '</span>';
           const codecs = esc((f.SourceCodec || '?') + (f.TargetCodec ? ' → ' + f.TargetCodec.toUpperCase() : ''));
@@ -2943,7 +2953,7 @@ async function selectRun(id) {
         const mobileItems = g.files.map(f => {
           const name = (f.SourcePath || f.FileHash || '').split(/[\\/]/).pop();
           let stBadge = '<span class="badge b-ok">' + esc(t('kept_badge')) + '</span>';
-          if (f.Error) stBadge = '<span class="badge b-err">✗ ' + esc(f.Error) + '</span>';
+          if (f.Error) stBadge = '<span class="badge b-err" title="' + esc(f.Error) + '">✗ ' + esc(f.Error) + '</span>';
           else if (f.Note === 'not_beneficial' || f.Note === 'low_quality') stBadge = '<span class="badge b-warn">~ ' + esc(f.Note) + '</span>';
           else if (f.Note) stBadge = '<span class="badge">= ' + esc(f.Note) + '</span>';
           const codecs = esc((f.SourceCodec || '?') + (f.TargetCodec ? ' → ' + f.TargetCodec.toUpperCase() : ''));
@@ -3109,7 +3119,7 @@ function renderDashboardData(d) {
     const tBadge = (x.TargetCodec || 'hevc') === 'av1'
       ? '<span class="badge b-av1">AV1</span>' : '<span class="badge b-hevc">HEVC</span>';
     let stBadge = '<span class="badge b-ok">' + esc(t('kept_badge')) + '</span>';
-    if (x.Error) stBadge = '<span class="badge b-err">✗ ' + esc(x.Error) + '</span>';
+    if (x.Error) stBadge = '<span class="badge b-err" title="' + esc(x.Error) + '">✗ ' + esc(x.Error) + '</span>';
     else if (x.Note === 'not_beneficial' || x.Note === 'low_quality') stBadge = '<span class="badge b-warn">~ ' + esc(x.Note) + '</span>';
     else if (x.Note) stBadge = '<span class="badge">= ' + esc(x.Note) + '</span>';
 

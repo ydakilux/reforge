@@ -1,12 +1,22 @@
 package dashboard
 
+import (
+	_ "embed"
+	"encoding/base64"
+)
+
+//go:embed favicon.png
+var dashboardFaviconPNG []byte
+
 func renderHTML(jsonData string) string {
+	faviconDataURI := "data:image/png;base64," + base64.StdEncoding.EncodeToString(dashboardFaviconPNG)
 	return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Reforge Dashboard</title>
+<link rel="icon" type="image/png" sizes="64x64" href="` + faviconDataURI + `">
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -116,9 +126,12 @@ td.path-cell{font-family:var(--font-mono);font-size:0.78rem}
 <body>
 <div class="dashboard" id="app">
 <div class="header">
-<div class="header-left">
+<div class="header-left" style="display:flex;align-items:center;gap:12px">
+<img src="` + faviconDataURI + `" alt="Reforge" width="36" height="36" style="border-radius:8px;display:block;flex-shrink:0">
+<div>
 <h1>Reforge Dashboard</h1>
 <div class="timestamp" id="timestamp"></div>
+</div>
 </div>
 <div class="header-right">
 <select class="drive-select" id="driveFilter" onchange="onDriveChange()">

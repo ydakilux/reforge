@@ -976,12 +976,17 @@ func (m runsBrowserModel) renderDetailFilesFull(w int) (string, int) {
 				prefix = "  ❯ "
 			}
 
-			size := fmt.Sprintf("%s → %s", formatBytes(f.OriginalSize), formatBytes(f.ConvertedSize))
-			if f.VMAFScore > 0 {
-				if f.QualityMetric == "ssim" {
-					size += fmt.Sprintf("  SSIM %.3f", f.VMAFScore)
-				} else {
-					size += fmt.Sprintf("  VMAF %.1f", f.VMAFScore)
+			var size string
+			if f.Error != "" {
+				size = fmt.Sprintf("%s  [%s]", formatBytes(f.OriginalSize), f.Error)
+			} else {
+				size = fmt.Sprintf("%s → %s", formatBytes(f.OriginalSize), formatBytes(f.ConvertedSize))
+				if f.VMAFScore > 0 {
+					if f.QualityMetric == "ssim" {
+						size += fmt.Sprintf("  SSIM %.3f", f.VMAFScore)
+					} else {
+						size += fmt.Sprintf("  VMAF %.1f", f.VMAFScore)
+					}
 				}
 			}
 			fixed := lipgloss.Width(prefix) + lipgloss.Width(status) + 4 + lipgloss.Width(size)

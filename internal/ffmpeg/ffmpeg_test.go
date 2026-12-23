@@ -305,3 +305,72 @@ func TestRun_HugeStderrLineDoesNotHang(t *testing.T) {
 		t.Errorf("stderr not bounded: %d bytes", len(stderr))
 	}
 }
+
+func TestSummarizeError(t *testing.T) {
+	tests := []struct {
+		name   string
+		rc     int
+		stderr string
+		want   string
+	}{
+		{
+			name:   "empty stderr falls back to rc",
+			rc:     3,
+			stderr: "",
+			want:   "rc_3",
+		},
+		{
+			name: "mpegts corrupt packet",
+			rc:   1,
+			stderr: `Input #0, mpegts, from 'video.mp4':
+  Duration: 01:07:17.16, start: 1.400000, bitrate: 7478 kb/s
+[in#0/mpegts @ 000001affacacd80] Packet corrupt (stream = 0, dts = 662697).
+[in#0/mpegts @ 000001affac24640] corrupt input packet in stream 0
+`,
+			want: "corrupt_stream: corrupt input packet in stream 0 (rc_1)",
+		},
+		{
+			name:   "nvenc session limit",
+			rc:     1,
+			stderr: "[av1_nvenc @ 0x55a] OpenEncodeSessionEx failed: out of memory (10)\nError while opening encoder\n",
+			want:   "gpu_error: OpenEncodeSessionEx failed: out of memory (10) (rc_1)",
+		},
+		{
+			name:   "disk full",
+			rc:     1,
+			stderr: "Output #0, mp4, to 'out.mp4':\nav_interleaved_write_frame(): No space left on device\nConversion failed!\n",
+			want:   "av_interleaved_write_frame(): No space left on device (rc_1)",
+		},
+		{
+			name:   "only info lines falls back to rc",
+			rc:     2,
+			stderr: "Input #0, mov,mp4:\n  Duration: 00:01:00\nConversion failed!\n",
+			want:   "rc_2",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := SummarizeError(tc.rc, tc.stderr)
+			if got != tc.want {
+				t.Errorf("SummarizeError(%d) = %q, want %q", tc.rc, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestIsFatalDecoderCorruptLine(t *testing.T) {
+	if isFatalDecoderCorruptLine("[in#0/mpegts @ 0x1] corrupt input packet in stream 0") {
+		t.Error("demuxer 'corrupt input packet' warning must not trigger instant kill watchdog")
+	}
+	for _, line := range []string{
+		"[h264 @ 0x1] invalid nal unit size (1234 > 56)",
+		"error splitting the input into nal units",
+		"error submitting packet to decoder: invalid data",
+		"failed to parse obu",
+	} {
+		if !isFatalDecoderCorruptLine(line) {
+			t.Errorf("expected fatal decoder corrupt match for %q", line)
+		}
+	}
+}

@@ -355,14 +355,17 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 	}
 
 	if rc != 0 {
-		c.Log.Errorf("FFmpeg failed with exit code %d for %s", rc, job.FilePath)
+		errSummary := ffmpeg.SummarizeError(rc, stderrOut)
+		c.Log.Errorf("%sFFmpeg failed with exit code %d for %s: %s", tui.FileOnlyPrefix, rc, job.FilePath, errSummary)
 		if stderrOut != "" {
-			c.Log.Errorf("FFmpeg stderr: %s", stderrOut)
+			for _, line := range strings.Split(strings.TrimRight(stderrOut, "\r\n"), "\n") {
+				c.Log.Errorf("%sFFmpeg stderr: %s", tui.FileOnlyPrefix, strings.TrimRight(line, "\r"))
+			}
 		}
-		c.UI.CompleteError(jobID, fmt.Sprintf("✗ FAILED  [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
+		c.UI.CompleteError(jobID, fmt.Sprintf("✗ FAILED  [%d/%d] %s — %s", job.FileNumber, job.TotalFiles, fileutil.TruncateString(fileName, 32), errSummary))
 		if err := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
 			OriginalSize:    job.OriginalSize,
-			Error:           fmt.Sprintf("rc_%d", rc),
+			Error:           errSummary,
 			SourceCodec:     job.CodecID,
 			TargetCodec:     targetCodec,
 			SourceContainer: strings.ToLower(filepath.Ext(job.FilePath)),
@@ -385,7 +388,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 	tempInfo, err := os.Stat(tempPath)
 	if err != nil {
 		c.Log.Errorf("Failed to stat temp file for %s: %v", job.FilePath, err)
-		c.UI.CompleteError(jobID, fmt.Sprintf("✗ ERROR   [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
+		c.UI.CompleteError(jobID, fmt.Sprintf("✗ ERROR   [%d/%d] %s — stat_temp_failed", job.FileNumber, job.TotalFiles, fileName))
 		if dbErr := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
 			OriginalSize:    job.OriginalSize,
 			Error:           "stat_temp_failed",
@@ -562,7 +565,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 
 		if err := moveErr; err != nil {
 			c.Log.Errorf("Failed to move file to final location for %s: %v", job.FilePath, err)
-			c.UI.CompleteError(jobID, fmt.Sprintf("✗ ERROR   [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
+			c.UI.CompleteError(jobID, fmt.Sprintf("✗ ERROR   [%d/%d] %s — move_failed", job.FileNumber, job.TotalFiles, fileName))
 			if dbErr := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
 				OriginalSize:    job.OriginalSize,
 				Error:           "move_failed",
@@ -659,7 +662,7 @@ func (c *Converter) removeTemp(path string) {
 // failJob records an error outcome for a job that could not even start or
 // finish for a non-FFmpeg reason (e.g. cannot create a directory).
 func (c *Converter) failJob(ctx context.Context, jobID uint64, job types.Job, fileName, code string) {
-	c.UI.CompleteError(jobID, fmt.Sprintf("✗ ERROR   [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
+	c.UI.CompleteError(jobID, fmt.Sprintf("✗ ERROR   [%d/%d] %s — %s", job.FileNumber, job.TotalFiles, fileName, code))
 	if err := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
 		OriginalSize:    job.OriginalSize,
 		Error:           code,
@@ -705,6 +708,19 @@ func uniqueFinalPath(dir, baseName, hash8, ext string) string {
 // bypasses the bitstream filter and lets ffmpeg conceal audio glitches.
 var mpegTSInputExts = map[string]bool{
 	".ts": true, ".m2ts": true, ".mts": true, ".m2t": true,
+}
+
+// isMPEGTSInput returns true when the source is an MPEG-TS container — either
+// by file extension (.ts/.m2ts/.mts/.m2t) or by FFprobe's detected container
+// format ("mpegts", common for HLS/debrid downloads saved with a .mp4 suffix).
+func isMPEGTSInput(videoInfo *types.VideoInfo, inputPath string) bool {
+	if mpegTSInputExts[strings.ToLower(filepath.Ext(inputPath))] {
+		return true
+	}
+	if videoInfo != nil && strings.Contains(strings.ToLower(videoInfo.ContainerFormat), "mpegts") {
+		return true
+	}
+	return false
 }
 
 // mp4CompatibleAudioCodecs is the set of audio codecs that can be stored in an
@@ -765,10 +781,13 @@ func BuildConversionArgsFull(inputPath, outputPath, outputExt, encoderName strin
 	if applyCroppingCodec {
 		args = append(args, "-apply_cropping", "codec")
 	}
-	args = append(args,
-		"-err_detect", "explode",
-		"-i", inputPath,
-	)
+	// MPEG-TS / concatenated HLS streams routinely contain benign PES/continuity
+	// discontinuities at segment boundaries that decode cleanly; -err_detect
+	// explode would fail unnecessarily on those containers.
+	if !isMPEGTSInput(videoInfo, inputPath) {
+		args = append(args, "-err_detect", "explode")
+	}
+	args = append(args, "-i", inputPath)
 
 	if len(deviceArgs) > 0 {
 		args = append(args, deviceArgs...)
@@ -806,7 +825,7 @@ func buildMP4Args(videoInfo *types.VideoInfo, inputPath string) []string {
 
 	args = append(args, "-map", "0:v:0") // primary video
 
-	forceAACReencode := mpegTSInputExts[strings.ToLower(filepath.Ext(inputPath))]
+	forceAACReencode := isMPEGTSInput(videoInfo, inputPath)
 
 	if videoInfo != nil && len(videoInfo.AudioStreams) > 0 {
 		if forceAACReencode {

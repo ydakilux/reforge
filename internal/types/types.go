@@ -224,6 +224,7 @@ type ColorInfo struct {
 // VideoInfo holds media information about a video file
 type VideoInfo struct {
 	Format          string
+	ContainerFormat string // FFprobe format.format_name (e.g. "mpegts", "mov,mp4,m4a,3gp,3g2,mj2")
 	Width           int
 	Height          int
 	CodecID         string

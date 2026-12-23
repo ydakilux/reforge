@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -157,11 +158,7 @@ func Run(ctx context.Context, ffmpegExe string, args []string, filePath string, 
 
 			if !killed {
 				lower := strings.ToLower(line)
-				if strings.Contains(lower, "invalid nal unit size") ||
-					strings.Contains(lower, "error splitting the input into nal units") ||
-					strings.Contains(lower, "error submitting packet to decoder") ||
-					strings.Contains(lower, "corrupt input packet") ||
-					strings.Contains(lower, "failed to parse obu") {
+				if isFatalDecoderCorruptLine(lower) {
 					corruptErrorCount++
 					if corruptErrorCount >= 2 {
 						if logger != nil {
@@ -275,6 +272,7 @@ func GetMediaInfo(filePath, ffprobeExe string) (*types.VideoInfo, error) {
 	cmd := exec.CommandContext(ctx, ffprobeExe,
 		"-v", "quiet",
 		"-print_format", "json",
+		"-show_format",
 		"-show_streams",
 		filePath,
 	)
@@ -284,6 +282,9 @@ func GetMediaInfo(filePath, ffprobeExe string) (*types.VideoInfo, error) {
 	}
 
 	var result struct {
+		Format struct {
+			FormatName string `json:"format_name"`
+		} `json:"format"`
 		Streams []struct {
 			CodecType      string `json:"codec_type"`
 			CodecName      string `json:"codec_name"`
@@ -303,7 +304,9 @@ func GetMediaInfo(filePath, ffprobeExe string) (*types.VideoInfo, error) {
 		return nil, err
 	}
 
-	info := &types.VideoInfo{}
+	info := &types.VideoInfo{
+		ContainerFormat: result.Format.FormatName,
+	}
 	videoFound := false
 
 	for _, s := range result.Streams {
@@ -381,4 +384,135 @@ func IsDolbyVision(codecID string, sideDataTypes []string) bool {
 		}
 	}
 	return false
+}
+
+var ffmpegBracketPrefixRe = regexp.MustCompile(`^\[[^\]]+@\s*[0-9a-fA-Fx]+\]\s*`)
+
+// isFatalDecoderCorruptLine matches genuine video decoder corruption errors
+// that indicate an unplayable/broken bitstream. Demuxer-only warnings such as
+// "[in#0/mpegts] corrupt input packet" at HLS segment boundaries are excluded
+// because FFmpeg recovers cleanly without dropping frames.
+func isFatalDecoderCorruptLine(lower string) bool {
+	return strings.Contains(lower, "invalid nal unit size") ||
+		strings.Contains(lower, "error splitting the input into nal units") ||
+		strings.Contains(lower, "error submitting packet to decoder") ||
+		strings.Contains(lower, "failed to parse obu")
+}
+
+func isCorruptStreamLine(lower string) bool {
+	return isFatalDecoderCorruptLine(lower) ||
+		strings.Contains(lower, "corrupt input packet")
+}
+
+func isGPUErrorLine(lower string) bool {
+	return strings.Contains(lower, "openencodesessionex failed") ||
+		strings.Contains(lower, "no capable devices found") ||
+		strings.Contains(lower, "initializeencoder failed") ||
+		strings.Contains(lower, "nvenc api version") ||
+		strings.Contains(lower, "nvenc sdk version") ||
+		strings.Contains(lower, "cannot load nvcuda") ||
+		strings.Contains(lower, "amf_dx11") ||
+		strings.Contains(lower, "failed to initialize encoder")
+}
+
+func isFFmpegInfoNoise(trimmed, lower string) bool {
+	if trimmed == "" {
+		return true
+	}
+	for _, prefix := range []string{
+		"input #", "output #", "duration:", "stream #", "program ",
+		"metadata:", "side data:", "cpb properties:", "stream mapping:",
+		"press [q]", "using auto hwaccel", "last message repeated",
+		"frame=", "size=", "video:", "audio:", "subtitle:", "global headers:",
+		"encoder         :", "service_name", "service_provider",
+		"conversion failed",
+	} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func cleanFFmpegLine(line string, maxRunes int) string {
+	s := strings.TrimSpace(line)
+	for {
+		next := ffmpegBracketPrefixRe.ReplaceAllString(s, "")
+		if next == s {
+			break
+		}
+		s = strings.TrimSpace(next)
+	}
+	s = strings.Join(strings.Fields(s), " ")
+	s = strings.TrimRight(s, ".:;")
+	if maxRunes > 0 {
+		runes := []rune(s)
+		if len(runes) > maxRunes {
+			s = strings.TrimSpace(string(runes[:maxRunes-1])) + "…"
+		}
+	}
+	return s
+}
+
+// SummarizeError extracts a concise, human-readable error summary from FFmpeg's
+// exit code and stderr output so failures shown in the TUI, Web UI, and SQLite
+// records explain why encoding failed rather than showing only "rc_1".
+// When stderr contains no actionable error line, it falls back to "rc_<N>".
+func SummarizeError(rc int, stderr string) string {
+	fallback := fmt.Sprintf("rc_%d", rc)
+	if strings.TrimSpace(stderr) == "" {
+		return fallback
+	}
+
+	lines := strings.Split(stderr, "\n")
+
+	// First pass (bottom-up): detect high-signal known failure categories.
+	var knownLine string
+	for i := len(lines) - 1; i >= 0; i-- {
+		raw := strings.TrimSpace(lines[i])
+		if raw == "" {
+			continue
+		}
+		lower := strings.ToLower(raw)
+		if isCorruptStreamLine(lower) || strings.Contains(lower, "packet corrupt") {
+			return fmt.Sprintf("corrupt_stream: %s (%s)", cleanFFmpegLine(raw, 80), fallback)
+		}
+		if isGPUErrorLine(lower) {
+			return fmt.Sprintf("gpu_error: %s (%s)", cleanFFmpegLine(raw, 80), fallback)
+		}
+		if knownLine == "" && (strings.Contains(lower, "no space left on device") ||
+			strings.Contains(lower, "permission denied") ||
+			strings.Contains(lower, "no such file or directory") ||
+			strings.Contains(lower, "aac_adtstoasc") ||
+			strings.Contains(lower, "could not write header") ||
+			strings.Contains(lower, "moov atom not found") ||
+			strings.Contains(lower, "invalid data found when processing input") ||
+			strings.Contains(lower, "error while opening encoder") ||
+			strings.Contains(lower, "error initializing output stream") ||
+			strings.Contains(lower, "error while decoding stream") ||
+			strings.Contains(lower, "unknown encoder") ||
+			strings.Contains(lower, "unrecognized option") ||
+			strings.Contains(lower, "cannot allocate memory") ||
+			strings.Contains(lower, "out of memory")) {
+			knownLine = cleanFFmpegLine(raw, 88)
+		}
+	}
+	if knownLine != "" {
+		return fmt.Sprintf("%s (%s)", knownLine, fallback)
+	}
+
+	// Second pass (bottom-up): pick the last non-informational stderr line.
+	for i := len(lines) - 1; i >= 0; i-- {
+		trimmed := strings.TrimSpace(lines[i])
+		lower := strings.ToLower(trimmed)
+		if isFFmpegInfoNoise(trimmed, lower) {
+			continue
+		}
+		cleaned := cleanFFmpegLine(trimmed, 88)
+		if cleaned != "" && !isFFmpegInfoNoise(cleaned, strings.ToLower(cleaned)) {
+			return fmt.Sprintf("%s (%s)", cleaned, fallback)
+		}
+	}
+
+	return fallback
 }
