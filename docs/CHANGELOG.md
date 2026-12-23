@@ -10,6 +10,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.12.3] - 2026-12-23
+
+### Added
+- **Actionable FFmpeg error summaries everywhere** — added `ffmpeg.SummarizeError` to extract concise failure reasons (e.g., `corrupt_stream`, `gpu_error`, disk-full/muxer errors) from FFmpeg stderr, surfaced them directly on TUI/Web UI `✗ FAILED` lines, stored them in SQLite (`conversions.error` / `run_files.error`) instead of bare `rc_1`, routed verbose multi-line FFmpeg stderr dumps to the log file only, displayed error details in the TUI Runs Browser, and added hover tooltips + clean wrapping to Web UI error badges.
+- **Reforge favicon & header branding** — embedded a 64×64 HiDPI Reforge icon served at `/favicon.png` and `/favicon.ico` (unauthenticated, uncompressed PNG), linked it in the Web UI `<head>`, replaced the placeholder header SVG with the real Reforge logo, and embedded the icon in the standalone HTML Dashboard tab and header.
+
+### Fixed
+- **False-positive corrupt-stream abort on MPEG-TS / concatenated HLS files** — removed the benign MPEG-TS demuxer warning (`corrupt input packet` at HLS segment boundaries) from the instant-kill watchdog while keeping fatal decoder error detection (`invalid nal unit size`, `error submitting packet to decoder`, `failed to parse obu`), added `-show_format` to `ffmpeg.GetMediaInfo` to detect `mpegts` containers even when saved with a `.mp4` extension, forced `-c:a aac` for probed `mpegts` inputs (preventing `aac_adtstoasc` crashes), and omitted `-err_detect explode` for MPEG-TS inputs.
+
+---
+
 ## [0.12.2] - 2026-12-23
 
 ### Added
