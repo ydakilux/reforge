@@ -10,6 +10,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.12.2] - 2026-12-23
+
+### Added
+- **GPU parallelism sweep in PC Advisor (`Test PC & Recommend`)** — `RunPCAdvisor` now runs a fast 1–4 simultaneous GPU stream sweep (`benchmark.RunFileParallelSweep`, requiring ≥5% combined throughput gain per added job and stopping early on regression/session limits), persists the result to `benchmark_cache.json`, and uses the measured parallelism in both Web UI and TUI recommendations instead of falling back to `1`.
+
+### Fixed
+- **`av1_nvenc` CQ scale calibration & Auto-VMAF search ceiling** — recalibrated `av1NvencCQTable` for NVIDIA's 0–63 AV1 `-cq` scale (`high_quality` 25–32, `balanced` 30–37, `space_saver` 35–43) so fixed-preset AV1 encodes no longer overshoot HEVC bitrate, and raised `AV1NvencEncoder.SearchBounds()` from `(18, 38)` to `(20, 48)` so Auto-VMAF can reach target VMAF 95 on clean footage.
+- **TUI Advisor language consistency & clarity** — standardized all Advisor progress messages, profile titles, subtitles, and summaries in the TUI to English, added explicit baselines (`(HEVC baseline)`, `vs HEVC`, `vs 1 job`, combined parallel FPS), widened the table layout, and added a `Press [Enter], [Esc], or [q] to return to the main menu.` prompt after saving a profile.
+
+---
+
 ## [0.12.1] - 2026-12-19
 
 ### Changed
