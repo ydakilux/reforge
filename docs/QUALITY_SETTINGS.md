@@ -61,9 +61,12 @@ Prioritizes file size reduction over quality.
 
 By default (`"verify_quality": true`), Reforge verifies every smaller output file before moving it into `REFORGED\`:
 
-- Uses **smart sampling** (`6 × 15s` windows skipping intro logos and end credits on long videos; full measurement on clips ≤ 90s) with `libvmaf` (`n_subsample=3`, automatic `vmaf_4k_v0.6.1` on >1920px width, and `ssim` fallback if `libvmaf` is absent).
+- Uses **smart sampling** (`6 × 15s` whole-second windows skipping intro logos and end credits on long videos; full measurement on clips ≤ 90s) with `libvmaf` (`n_subsample=3`, automatic `vmaf_4k_v0.6.1` on >1920px width, and `ssim` fallback if `libvmaf` is absent).
+- **Automatic frame-shift & container alignment**:
+  - For indexless containers (`mpegts` / `mpeg`, detected via FFprobe even when named `.mp4`), verifies an unseeked `0..15s` window from frame 0 so both streams stay frame-exact.
+  - On indexed containers (`mp4`, `mkv`, `mov`), if a sought window scores `< 88.0` on VMAF, automatically retries ±1 and ±2 frame shifts (`trim=start_frame`) to recover from B-frame / edit-list `start_time` or VFR boundary mismatches without ever masking genuine quality degradation.
 - Discards any conversion whose mean VMAF falls below `"min_vmaf"` (default `92.0`) with `note="low_quality"`, keeping your original untouched.
-- Persists `target_codec`, `effective_crf`, `vmaf_score`, `vmaf_min`, and `quality_metric` in SQLite (`conversions` and `run_files`), surfacing them in `reforge stats`, `reforge recent`, the interactive Runs Browser, and the HTML Dashboard.
+- Persists `target_codec`, `effective_crf`, `vmaf_score`, `vmaf_min`, and `quality_metric` in SQLite (`conversions` and `run_files`), surfacing them in `reforge stats`, `reforge recent`, the interactive Runs Browser, the Web UI, and the HTML Dashboard.
 
 ---
 
@@ -117,6 +120,22 @@ Uses `-crf` (Constant Rate Factor) with x265 encoding presets.
 **Encoding presets:** `slow` (high_quality), `medium` (balanced), `faster` (space_saver)
 
 CRF is the standard quality metric for x265. Most people are familiar with these values. This encoder is the slowest but most compatible option.
+
+---
+
+### av1_nvenc (NVIDIA RTX 40+ / 50+ GPU) Quality Values
+
+Uses `-cq` (Constant Quality) on AV1's **0–63** scale (~1.24× wider than HEVC NVENC's 0–51 scale), with 10-bit `p010le`, VBR, spatial/temporal AQ, and 32-frame lookahead.
+
+| Resolution | high_quality | balanced | space_saver |
+|-----------|-------------|----------|-------------|
+| SD (≤1024px) | CQ 25 | CQ 30 | CQ 35 |
+| 720p (≤1280px) | CQ 27 | CQ 32 | CQ 37 |
+| 1080p (≤1920px) | CQ 30 | CQ 35 | CQ 40 |
+| 4K (>1920px) | CQ 32 | CQ 37 | CQ 43 |
+
+**Encoding presets:** `p7` (high_quality), `p5` (balanced), `p4` (space_saver)  
+**Auto-VMAF search bounds:** CQ `[20 .. 48]`
 
 ---
 

@@ -41,11 +41,11 @@ reforge.exe serve --addr 0.0.0.0:8300 --token 1234 --open
 ```
 
 The 5-tab interface (**EN / FR**, hash-routed `#live`, `#launch`, `#runs`, `#dashboard`, `#config`) lets you:
-- **Live (`#live`)**: Pause / Resume / Finish Current / Cancel Now, switch **PC Activity Mode** (`eco`, `pause`, `off`), monitor per-worker progress & 30-min concurrency chart, and inspect the waiting queue.
+- **Live (`#live`)**: Pause / Resume / Finish Current / Cancel Now, switch **PC Activity Mode** (`eco`, `pause`, `off`), monitor per-worker progress & 30-min concurrency chart, inspect concise FFmpeg error reasons, and manage the collapsible **folder-grouped waiting queue** (remove individual waiting files or entire folders live).
 - **New Run (`#launch`)**: Browse drives & folders remotely (e.g. `D:\Media_Archive\Nature_Aerials_4K`) and launch or queue HEVC / AV1 batches.
-- **Runs History (`#runs`)**: Inspect past campaigns, worker concurrency over time, and collapsible per-folder space savings.
-- **Stats & Dashboard (`#dashboard`)**: Filter daily savings timelines, outcome donuts, and source codec charts by drive or date range.
-- **Settings (`#config`)**: Run **Test this PC & Recommend** (~10s benchmark) and save default profiles & **Express Mode** to `reforge.json`.
+- **Runs History (`#runs`)**: Inspect past campaigns, worker concurrency over time, error tooltips, and collapsible per-folder space savings.
+- **Stats & Dashboard (`#dashboard`)**: Filter daily savings timelines, outcome donuts, normalized `Source → Target` codecs, and source format charts by drive or date range.
+- **Settings (`#config`)**: Run **Test this PC & Recommend** (~20–30s: speed, VMAF, and 1–4 GPU parallelism sweep cached to `benchmark_cache.json`) and save default profiles & **Express Mode** to `reforge.json`.
 
 ## 🔧 Command-Line Flags
 
@@ -100,8 +100,9 @@ Set `quality_preset` in `reforge.json`:
 
 | Preset | Best for | Expected savings |
 |--------|----------|-----------------|
-| `high_quality` | Archival / max quality | Minimal or none |
-| `balanced` | General use (default) | 20–40% |
+| `auto_vmaf` | **Recommended.** Per-file VMAF 95 calibration + safety floor | 25–55% (guaranteed visual transparency) |
+| `high_quality` | Archival / max quality (fixed CRF/CQ) | Minimal or none |
+| `balanced` | General use (fixed CRF/CQ) | 20–40% |
 | `space_saver` | Already-compressed sources | 40–60% |
 
 ## 🎬 Common Examples

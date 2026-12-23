@@ -29,7 +29,7 @@ Reforge ships with an embedded, zero-dependency **HTTP + Server-Sent Events (SSE
 - **Persistent Daemon Mode (`reforge serve`)**: keep Reforge running headless on a workstation or media server (`reforge.exe serve --addr 0.0.0.0:8300 --token 1234`) to browse drives, launch HEVC/AV1 batches, edit `reforge.json`, and inspect historical analytics from any device.
 
 ### Live Control, Workers & Adaptive Concurrency (`#live`)
-Real-time SSE progress bars (`Auto-CRF`, `Encode`, `Verify`), 30-minute rolling **Active Workers vs Configured Cap** step chart, live **PC Activity Mode** control (`eco` / `pause` / `off`), highlighted waiting queue, and color-coded live log stream:
+Real-time SSE progress bars (`Auto-CRF`, `Encode`, `Verify`), 30-minute rolling **Active Workers vs Configured Cap** step chart, live **PC Activity Mode** control (`eco` / `pause` / `off`), collapsible **folder-grouped waiting queue** with live per-file and per-folder removal (`✕`), actionable FFmpeg error summaries, and color-coded live log stream:
 
 ![Reforge Web UI — Live Tab](assets/webui-live.png)
 
@@ -66,7 +66,7 @@ You don't need to configure anything. In interactive mode, the setup wizard lets
 | `hevc_amf` | HEVC | AMD GPU | `-qp_i`/`-qp_p` (10-bit) | Fast | Requires AMD drivers with AMF support |
 | `hevc_qsv` | HEVC | Intel GPU | `-global_quality` (10-bit) | Fast | Requires Intel GPU with Quick Sync |
 | `libx265` | HEVC | CPU | `-crf` (10-bit) | Slow | `Main10` + `aq-mode=3` dark-scene protection |
-| `av1_nvenc` | AV1 | NVIDIA RTX 40+ | `-cq` (10-bit) | Fastest | Ada Lovelace / Blackwell NVENC AV1 |
+| `av1_nvenc` | AV1 | NVIDIA RTX 40+ | `-cq` 0–63 (10-bit) | Fastest | Ada Lovelace / Blackwell NVENC AV1 (Auto-VMAF CQ 20–48) |
 | `av1_amf` | AV1 | AMD RX 7000+ | `-qp_i`/`-qp_p` (10-bit) | Fast | RDNA3+ AMF AV1 |
 | `av1_qsv` | AV1 | Intel Arc / Ultra | `-global_quality` (10-bit) | Fast | Intel Arc / Core Ultra QSV AV1 |
 | `libsvtav1` | AV1 | CPU | `-crf` (10-bit) | Medium | Reference cinema AV1 (`tune=0`, QM, optional Film Grain) |
@@ -188,11 +188,11 @@ By default (`"web": { "enabled": true, "listen_addr": "0.0.0.0:8300" }`), Reforg
 
 - **Companion Mode (automatic during any run)**: displays `http://<LAN-IP>:8300` in the TUI header; Pause / Resume / Finish Current / Cancel Now stay synchronized in real time between your browser and the terminal TUI. After a run finishes, the Web UI stays active until you press **`Esc`** (or `q`) on the TUI summary screen so you can queue or launch follow-up batches from your browser.
 - **5-tab Responsive "Reforge Media-Ops" Web Interface (segmented `EN / FR` i18n + Hash URLs `#live`, `#launch`, `#runs/<id>`, `#dashboard`, `#config`)**:
-  - **Live**: side-by-side Remote Control & PC Activity Mode cards (touch-friendly mobile layout), real-time SSE progress, in-place progress bars, incremental log, live waiting queue, and 30-minute rolling concurrency step chart.
+  - **Live**: side-by-side Remote Control & PC Activity Mode cards (touch-friendly mobile layout), real-time SSE progress, in-place progress bars, incremental log with concise FFmpeg error summaries, collapsible **folder-grouped waiting queue** with live per-file & per-folder removal (`POST /api/queue/remove`), and 30-minute rolling concurrency step chart.
   - **New Run**: remote drive & folder browser pre-filled from `reforge.json` defaults.
-  - **Runs History**: full-height sticky runs sidebar on desktop + `◀ / dropdown / ▶` & swipeable peek carousel on mobile, **Active Workers / Configured Max** step chart, shared-root detection, and collapsible folder accordion cards with per-folder space savings, **Saved only** filter, and responsive 2-line mobile file rows.
-  - **Stats & Dashboard**: ECharts daily timeline with date range pickers & zoom, breakdown donut, format chart, and recent conversions.
-  - **Settings**: edit and save `reforge.json` defaults + **Test this PC & Recommend** benchmark (`POST /api/advisor/run`).
+  - **Runs History**: full-height sticky runs sidebar on desktop + `◀ / dropdown / ▶` & swipeable peek carousel on mobile, **Active Workers / Configured Max** step chart, shared-root detection, and collapsible folder accordion cards with per-folder space savings, **Saved only** filter, error tooltips, and responsive 2-line mobile file rows.
+  - **Stats & Dashboard**: ECharts daily timeline with date range pickers & zoom, breakdown donut, format chart, and recent conversions (`Source → Target` normalized codecs).
+  - **Settings**: edit and save `reforge.json` defaults + **Test this PC & Recommend** benchmark (`POST /api/advisor/run` — 1080p speed, VMAF, and 1–4 stream GPU parallelism sweep cached to `benchmark_cache.json`).
 - **Persistent Daemon Mode (`reforge serve`)**:
   ```bash
   reforge.exe serve                           # Listen on 0.0.0.0:8300
@@ -540,6 +540,14 @@ Driver does not support the required nvenc API version.
 2. Or fall back to CPU encoding: `reforge.exe --encoder libx265 D:\Videos\`
 
 Reforge detects this error automatically and will offer the CPU fallback interactively.
+
+### Files marked `~ low_quality`
+**What it means:** Post-encode VMAF verification checks the converted file against the original and discards outputs below `min_vmaf` (default `92.0`) so you never silently lose visual quality; the original file stays untouched.
+
+Reforge automatically snaps seek windows to whole seconds, retries ±1/±2 frame alignment (`trim=start_frame`) when a window drops below VMAF `88.0` (fixing edit-list / VFR MP4 offsets), and verifies indexless `mpegts` / HLS files from frame 0 (`0..15s`) so frames stay aligned.
+
+### MPEG-TS / HLS downloads saved with a `.mp4` extension
+Reforge probes the real container format via FFprobe (`-show_format`) rather than trusting file extensions alone. Concatenated MPEG-TS / HLS files (even named `.mp4`) automatically re-encode ADTS AAC audio (`-c:a aac`), omit `-err_detect explode`, tolerate benign segment-boundary demuxer warnings, normalize raw codec tags (`[27][0][0][0]` → `H264`), and verify VMAF from frame 0.
 
 ### GPU benchmark is slow or stale
 **Problem:** First run takes extra time for benchmarking, or cached benchmark results are outdated.
