@@ -258,7 +258,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 					OriginalSize:           job.OriginalSize,
 					ConvertedSize:          job.OriginalSize,
 					Note:                   "not_beneficial",
-					SourceCodec:            job.CodecID,
+					SourceCodec:            ffmpeg.ReadableCodec(job.Format, job.CodecID),
 					TargetCodec:            targetCodec,
 					SourceContainer:        strings.ToLower(filepath.Ext(job.FilePath)),
 					SourcePath:             job.FilePath,
@@ -366,7 +366,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		if err := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
 			OriginalSize:    job.OriginalSize,
 			Error:           errSummary,
-			SourceCodec:     job.CodecID,
+			SourceCodec:     ffmpeg.ReadableCodec(job.Format, job.CodecID),
 			TargetCodec:     targetCodec,
 			SourceContainer: strings.ToLower(filepath.Ext(job.FilePath)),
 			SourcePath:      job.FilePath,
@@ -392,7 +392,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		if dbErr := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
 			OriginalSize:    job.OriginalSize,
 			Error:           "stat_temp_failed",
-			SourceCodec:     job.CodecID,
+			SourceCodec:     ffmpeg.ReadableCodec(job.Format, job.CodecID),
 			TargetCodec:     targetCodec,
 			SourceContainer: strings.ToLower(filepath.Ext(job.FilePath)),
 			SourcePath:      job.FilePath,
@@ -417,7 +417,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		if dbErr := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
 			OriginalSize:    job.OriginalSize,
 			Error:           "empty_output",
-			SourceCodec:     job.CodecID,
+			SourceCodec:     ffmpeg.ReadableCodec(job.Format, job.CodecID),
 			TargetCodec:     targetCodec,
 			SourceContainer: strings.ToLower(filepath.Ext(job.FilePath)),
 			SourcePath:      job.FilePath,
@@ -464,9 +464,14 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 			caps := c.capabilities(ffmpegExe)
 			if caps.PreferredMetric() != quality.MetricNone {
 				c.UI.SetJobStage(jobID, "Verifying quality…", true)
+				srcContainer := ""
+				if job.VideoInfo != nil {
+					srcContainer = job.VideoInfo.ContainerFormat
+				}
 				verRes, verErr := quality.Verify(ctx, quality.VerifyOptions{
 					FFmpegExe:       ffmpegExe,
 					SourcePath:      job.FilePath,
+					SourceContainer: srcContainer,
 					EncodedPath:     tempPath,
 					TotalDuration:   job.DurationSeconds,
 					Width:           job.Width,
@@ -504,7 +509,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 								OriginalSize:           job.OriginalSize,
 								ConvertedSize:          newSize,
 								Note:                   "low_quality",
-								SourceCodec:            job.CodecID,
+								SourceCodec:            ffmpeg.ReadableCodec(job.Format, job.CodecID),
 								TargetCodec:            targetCodec,
 								SourceContainer:        strings.ToLower(filepath.Ext(job.FilePath)),
 								SourcePath:             job.FilePath,
@@ -569,7 +574,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 			if dbErr := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
 				OriginalSize:    job.OriginalSize,
 				Error:           "move_failed",
-				SourceCodec:     job.CodecID,
+				SourceCodec:     ffmpeg.ReadableCodec(job.Format, job.CodecID),
 				TargetCodec:     targetCodec,
 				SourceContainer: strings.ToLower(filepath.Ext(job.FilePath)),
 				SourcePath:      job.FilePath,
@@ -597,7 +602,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 			OriginalSize:           job.OriginalSize,
 			ConvertedSize:          newSize,
 			Output:                 finalPath,
-			SourceCodec:            job.CodecID,
+			SourceCodec:            ffmpeg.ReadableCodec(job.Format, job.CodecID),
 			TargetCodec:            targetCodec,
 			SourceContainer:        strings.ToLower(filepath.Ext(job.FilePath)),
 			SourcePath:             job.FilePath,
@@ -632,7 +637,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 			OriginalSize:           job.OriginalSize,
 			ConvertedSize:          newSize,
 			Note:                   "not_beneficial",
-			SourceCodec:            job.CodecID,
+			SourceCodec:            ffmpeg.ReadableCodec(job.Format, job.CodecID),
 			TargetCodec:            targetCodec,
 			SourceContainer:        strings.ToLower(filepath.Ext(job.FilePath)),
 			SourcePath:             job.FilePath,
@@ -666,7 +671,7 @@ func (c *Converter) failJob(ctx context.Context, jobID uint64, job types.Job, fi
 	if err := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
 		OriginalSize:    job.OriginalSize,
 		Error:           code,
-		SourceCodec:     job.CodecID,
+		SourceCodec:     ffmpeg.ReadableCodec(job.Format, job.CodecID),
 		SourceContainer: strings.ToLower(filepath.Ext(job.FilePath)),
 		SourcePath:      job.FilePath,
 		Width:           job.Width,

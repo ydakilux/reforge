@@ -1828,6 +1828,15 @@ function applyI18n() {
   if (btnSN) btnSN.textContent = t('btn_stop_now');
 }
 
+function fmtCodec(raw) {
+  const s = String(raw || '').trim();
+  if (!s || s === '[0][0][0][0]' || s.toLowerCase() === '0x0000' || s.toLowerCase() === 'unknown') return '?';
+  if (s === '[27][0][0][0]') return 'H264';
+  if (s === '[36][0][0][0]') return 'HEVC';
+  if (s === '[2][0][0][0]' || s === '[1][0][0][0]') return 'MPEG2';
+  return s.toUpperCase();
+}
+
 function fmtBytes(b) {
   if (!b || b <= 0) return '0 B';
   const u = ['B','KB','MB','GB','TB'];
@@ -2941,7 +2950,7 @@ async function selectRun(id) {
           if (f.Error) stBadge = '<span class="badge b-err" title="' + esc(f.Error) + '">✗ ' + esc(f.Error) + '</span>';
           else if (f.Note === 'not_beneficial' || f.Note === 'low_quality') stBadge = '<span class="badge b-warn">~ ' + esc(f.Note) + '</span>';
           else if (f.Note) stBadge = '<span class="badge">= ' + esc(f.Note) + '</span>';
-          const codecs = esc((f.SourceCodec || '?') + (f.TargetCodec ? ' → ' + f.TargetCodec.toUpperCase() : ''));
+          const codecs = esc(fmtCodec(f.SourceCodec) + (f.TargetCodec ? ' → ' + f.TargetCodec.toUpperCase() : ''));
           const crf = f.EffectiveCRF > 0 ? 'q=' + f.EffectiveCRF : '—';
           const vmaf = f.VMAFScore > 0 ? f.VMAFScore.toFixed(1) : '—';
           const sizes = f.ConvertedSize > 0 && !f.Note && !f.Error
@@ -2956,7 +2965,7 @@ async function selectRun(id) {
           if (f.Error) stBadge = '<span class="badge b-err" title="' + esc(f.Error) + '">✗ ' + esc(f.Error) + '</span>';
           else if (f.Note === 'not_beneficial' || f.Note === 'low_quality') stBadge = '<span class="badge b-warn">~ ' + esc(f.Note) + '</span>';
           else if (f.Note) stBadge = '<span class="badge">= ' + esc(f.Note) + '</span>';
-          const codecs = esc((f.SourceCodec || '?') + (f.TargetCodec ? ' → ' + f.TargetCodec.toUpperCase() : ''));
+          const codecs = esc(fmtCodec(f.SourceCodec) + (f.TargetCodec ? ' → ' + f.TargetCodec.toUpperCase() : ''));
           const crf = f.EffectiveCRF > 0 ? ' · q=' + f.EffectiveCRF : '';
           const vmaf = f.VMAFScore > 0 ? ' · VMAF ' + f.VMAFScore.toFixed(1) : '';
           const sizes = f.ConvertedSize > 0 && !f.Note && !f.Error
@@ -3126,7 +3135,7 @@ function renderDashboardData(d) {
     return '<tr>' +
       '<td class="muted">' + esc((x.ConvertedAt || '').slice(0,16).replace('T',' ')) + '</td>' +
       '<td>' + esc(name) + '</td>' +
-      '<td>' + esc(x.SourceCodec || '?') + (isKept ? ' → ' + tBadge : '') + '</td>' +
+      '<td>' + esc(fmtCodec(x.SourceCodec)) + (x.TargetCodec ? ' → ' + tBadge : '') + '</td>' +
       '<td>' + stBadge + '</td>' +
       '<td>' + (x.EffectiveCRF > 0 ? 'q=' + x.EffectiveCRF : '—') + '</td>' +
       '<td>' + (x.VMAFScore > 0 ? x.VMAFScore.toFixed(1) : '—') + '</td>' +
@@ -3160,7 +3169,7 @@ function renderDashboardData(d) {
       tooltip: { trigger: 'axis', backgroundColor: '#131826', borderColor: '#28324e', textStyle: { color: '#e5e7eb' } },
       grid: { left: 110, right: 30, top: 15, bottom: 25 },
       xAxis: { type: 'value', axisLabel: { color: '#8b95b0' }, splitLine: { lineStyle: { color: '#1f293d' } } },
-      yAxis: { type: 'category', inverse: true, data: fmts.map(f => (f.SourceCodec || '?') + (f.SourceContainer ? ' (' + f.SourceContainer + ')' : '')), axisLabel: { color: '#e5e7eb', fontSize: 11 } },
+      yAxis: { type: 'category', inverse: true, data: fmts.map(f => fmtCodec(f.SourceCodec) + (f.SourceContainer ? ' (' + f.SourceContainer + ')' : '')), axisLabel: { color: '#e5e7eb', fontSize: 11 } },
       series: [{
         type: 'bar',
         data: fmts.map(f => f.Count || 0),

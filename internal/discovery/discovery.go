@@ -315,7 +315,7 @@ scan:
 					OriginalSize:    info.Size(),
 					ConvertedSize:   info.Size(),
 					Note:            "dolby_vision",
-					SourceCodec:     videoInfo.CodecID,
+					SourceCodec:     ffmpeg.ReadableCodec(videoInfo.Format, videoInfo.CodecID),
 					SourceContainer: strings.ToLower(filepath.Ext(filePath)),
 					SourcePath:      filePath,
 					Width:           videoInfo.Width,
@@ -334,10 +334,7 @@ scan:
 			// Never re-encode AV1 -> HEVC (regression), and skip AV1 -> AV1 unless ForceAV1 is set.
 			if ffmpeg.IsAV1(videoInfo.Format, videoInfo.CodecID) && !(targetAV1 && cfg.ForceAV1) {
 				cfg.Log.Infof("Skipping %s (already AV1)", filePath)
-				codecRec := videoInfo.CodecID
-				if codecRec == "" {
-					codecRec = videoInfo.Format
-				}
+				codecRec := ffmpeg.ReadableCodec(videoInfo.Format, videoInfo.CodecID)
 				if err := cfg.DB.UpdateRecord(context.Background(), driveRoot, fileHash, types.Record{
 					OriginalSize:    info.Size(),
 					ConvertedSize:   info.Size(),
@@ -364,7 +361,7 @@ scan:
 					OriginalSize:    info.Size(),
 					ConvertedSize:   info.Size(),
 					Note:            "already_hevc",
-					SourceCodec:     videoInfo.CodecID,
+					SourceCodec:     ffmpeg.ReadableCodec(videoInfo.Format, videoInfo.CodecID),
 					SourceContainer: strings.ToLower(filepath.Ext(filePath)),
 					SourcePath:      filePath,
 					Width:           videoInfo.Width,

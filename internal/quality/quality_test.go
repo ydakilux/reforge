@@ -160,3 +160,24 @@ func TestRealFFmpegVerifyAndAutoCRF(t *testing.T) {
 		t.Errorf("Verify result = %+v, want VMAF >= 85", verRes)
 	}
 }
+
+func TestVerifyWindowsForContainer(t *testing.T) {
+	// MPEG-TS (even with a .mp4 filename) must use a single unseeked StartSec=0
+	// window to avoid frame misalignment on indexless containers.
+	tsWins := VerifyWindowsForContainer(4037.0, "mpegts", "stream.mp4")
+	if len(tsWins) != 1 || tsWins[0].StartSec != 0 || tsWins[0].DurationSec != 15.0 {
+		t.Fatalf("mpegts windows = %+v, want single [0..15s] window", tsWins)
+	}
+
+	// Short MPEG-TS clip uses full duration (DurationSec=0).
+	shortTS := VerifyWindowsForContainer(10.0, "", "clip.ts")
+	if len(shortTS) != 1 || shortTS[0].StartSec != 0 || shortTS[0].DurationSec != 0 {
+		t.Fatalf("short .ts windows = %+v, want single full window", shortTS)
+	}
+
+	// Normal indexed MP4 keeps multi-window sampling.
+	mp4Wins := VerifyWindowsForContainer(4037.0, "mov,mp4,m4a,3gp,3g2,mj2", "movie.mp4")
+	if len(mp4Wins) < 3 {
+		t.Fatalf("indexed mp4 windows count = %d, want >= 3", len(mp4Wins))
+	}
+}

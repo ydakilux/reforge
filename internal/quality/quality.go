@@ -168,6 +168,7 @@ type ScoreResult struct {
 type VerifyOptions struct {
 	FFmpegExe       string
 	SourcePath      string
+	SourceContainer string // optional FFprobe format_name (e.g. "mpegts")
 	EncodedPath     string
 	TotalDuration   float64
 	Width           int
@@ -177,6 +178,35 @@ type VerifyOptions struct {
 	RegisterSuspend func(fn func(suspend bool)) (unregister func())
 	OnProgress      func(sampleIdx, totalSamples int)
 	OnPctProgress   func(pct int)
+}
+
+// IsIndexlessContainer reports whether the source container lacks a reliable
+// frame-accurate seek index (such as MPEG-TS or raw MPEG-PS). Fast input
+// seeking (-ss before -i) into these containers lands on arbitrary keyframes
+// and misaligns frames against an encoded MP4/MKV during VMAF comparison.
+func IsIndexlessContainer(containerFormat, sourcePath string) bool {
+	cf := strings.ToLower(strings.TrimSpace(containerFormat))
+	if strings.Contains(cf, "mpegts") || cf == "mpeg" {
+		return true
+	}
+	switch strings.ToLower(filepath.Ext(sourcePath)) {
+	case ".ts", ".m2ts", ".mts", ".m2t", ".mpg", ".mpeg":
+		return true
+	}
+	return false
+}
+
+// VerifyWindowsForContainer chooses sampling windows appropriate for the source
+// container. For indexless containers (MPEG-TS/MPEG-PS), a single unseeked
+// window from frame 0 is used so both streams stay frame-exact.
+func VerifyWindowsForContainer(totalDuration float64, containerFormat, sourcePath string) []Window {
+	if IsIndexlessContainer(containerFormat, sourcePath) {
+		if totalDuration <= 0 || totalDuration <= 15.0 {
+			return []Window{{StartSec: 0, DurationSec: 0}}
+		}
+		return []Window{{StartSec: 0, DurationSec: 15.0}}
+	}
+	return VerifyWindows(totalDuration)
 }
 
 var (
@@ -220,7 +250,7 @@ func Verify(ctx context.Context, opts VerifyOptions) (ScoreResult, error) {
 		}
 	}
 
-	windows := VerifyWindows(opts.TotalDuration)
+	windows := VerifyWindowsForContainer(opts.TotalDuration, opts.SourceContainer, opts.SourcePath)
 	use4KModel := metric == MetricVMAF && opts.Width > 1920
 	subsample := 3
 	if opts.Width > 1920 {
@@ -319,7 +349,10 @@ func measureWindow(
 		args = append(args, "-apply_cropping", "codec")
 	}
 	if w.DurationSec > 0 {
-		args = append(args, "-ss", fmt.Sprintf("%.3f", w.StartSec), "-t", fmt.Sprintf("%.3f", w.DurationSec))
+		if w.StartSec > 0 {
+			args = append(args, "-ss", fmt.Sprintf("%.3f", w.StartSec))
+		}
+		args = append(args, "-t", fmt.Sprintf("%.3f", w.DurationSec))
 	}
 	args = append(args, "-i", encodedPath)
 	args = append(args, "-hwaccel", "auto")
@@ -327,7 +360,10 @@ func measureWindow(
 		args = append(args, "-apply_cropping", "codec")
 	}
 	if w.DurationSec > 0 {
-		args = append(args, "-ss", fmt.Sprintf("%.3f", w.StartSec), "-t", fmt.Sprintf("%.3f", w.DurationSec))
+		if w.StartSec > 0 {
+			args = append(args, "-ss", fmt.Sprintf("%.3f", w.StartSec))
+		}
+		args = append(args, "-t", fmt.Sprintf("%.3f", w.DurationSec))
 	}
 	args = append(args, "-i", sourcePath)
 

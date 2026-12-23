@@ -386,6 +386,21 @@ func IsDolbyVision(codecID string, sideDataTypes []string) bool {
 	return false
 }
 
+// ReadableCodec returns a human-readable codec name for database storage and UI
+// display. Printable FourCC tags (e.g. "avc1", "hvc1", "vp09") are preserved;
+// empty tags or raw bracketed byte tags such as MPEG-TS "[27][0][0][0]" or
+// Matroska "[0][0][0][0]" fall back to FFprobe's codec_name (e.g. "h264").
+func ReadableCodec(format, codecID string) string {
+	tag := strings.TrimSpace(codecID)
+	if tag != "" && !strings.HasPrefix(tag, "[") && !strings.EqualFold(tag, "0x0000") && !strings.EqualFold(tag, "unknown") {
+		return tag
+	}
+	if f := strings.TrimSpace(format); f != "" {
+		return strings.ToLower(f)
+	}
+	return tag
+}
+
 var ffmpegBracketPrefixRe = regexp.MustCompile(`^\[[^\]]+@\s*[0-9a-fA-Fx]+\]\s*`)
 
 // isFatalDecoderCorruptLine matches genuine video decoder corruption errors

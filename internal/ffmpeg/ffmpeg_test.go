@@ -374,3 +374,23 @@ func TestIsFatalDecoderCorruptLine(t *testing.T) {
 		}
 	}
 }
+
+func TestReadableCodec(t *testing.T) {
+	tests := []struct {
+		format  string
+		codecID string
+		want    string
+	}{
+		{"h264", "[27][0][0][0]", "h264"},
+		{"hevc", "[0][0][0][0]", "hevc"},
+		{"h264", "0x0000", "h264"},
+		{"av1", "", "av1"},
+		{"h264", "avc1", "avc1"},
+		{"hevc", "hvc1", "hvc1"},
+	}
+	for _, tc := range tests {
+		if got := ReadableCodec(tc.format, tc.codecID); got != tc.want {
+			t.Errorf("ReadableCodec(%q, %q) = %q, want %q", tc.format, tc.codecID, got, tc.want)
+		}
+	}
+}
