@@ -213,6 +213,10 @@ scan:
 				break scan
 			}
 			globalFileNumber++
+			if pipe.Controller().IsFileSkipped(globalFileNumber) {
+				cfg.Log.Infof("Skipping %s (removed from queue)", filepath.Base(filePath))
+				continue
+			}
 			notifyStatus(globalFileNumber, "analyzing", "", 0)
 			cfg.Log.Debugf("[%d/%d] Analyzing: %s", globalFileNumber, totalFiles, filepath.Base(filePath))
 
@@ -397,6 +401,10 @@ scan:
 				TotalFolders:    totalFolders,
 				VideoInfo:       videoInfo,
 				GPUIndex:        cfg.GPUAssigner.Next(),
+			}
+			if pipe.Controller().IsFileSkipped(globalFileNumber) {
+				cfg.Log.Infof("Skipping %s (removed from queue)", filepath.Base(filePath))
+				continue
 			}
 			if err := pipe.Submit(job); err != nil {
 				cfg.Log.Infof("Stopping file scan: %v", err)

@@ -32,14 +32,16 @@ type Controller struct {
 
 	// suspendFns holds one suspend/resume function per active job.
 	// The function receives true to suspend and false to resume.
-	suspendFns map[uint64]func(suspend bool)
-	nextFnID   uint64
+	suspendFns   map[uint64]func(suspend bool)
+	nextFnID     uint64
+	skippedFiles map[int]bool // 1-based file numbers removed from the queue mid-run
 }
 
 // NewController returns a ready-to-use Controller.
 func NewController() *Controller {
 	c := &Controller{
-		suspendFns: make(map[uint64]func(suspend bool)),
+		suspendFns:   make(map[uint64]func(suspend bool)),
+		skippedFiles: make(map[int]bool),
 	}
 	c.cond = sync.NewCond(&c.mu)
 	return c
@@ -253,4 +255,30 @@ func (c *Controller) Mode() StopMode {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.mode
+}
+
+// SkipFiles marks one or more 1-based file numbers as removed from the active
+// queue so neither the discovery producer nor pipeline workers process them.
+func (c *Controller) SkipFiles(fileNums []int) {
+	c.mu.Lock()
+	if c.skippedFiles == nil {
+		c.skippedFiles = make(map[int]bool)
+	}
+	for _, n := range fileNums {
+		if n > 0 {
+			c.skippedFiles[n] = true
+		}
+	}
+	c.mu.Unlock()
+}
+
+// IsFileSkipped reports whether fileNum (1-based) was removed from the queue.
+func (c *Controller) IsFileSkipped(fileNum int) bool {
+	if fileNum <= 0 {
+		return false
+	}
+	c.mu.Lock()
+	skipped := c.skippedFiles[fileNum]
+	c.mu.Unlock()
+	return skipped
 }

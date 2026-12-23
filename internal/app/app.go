@@ -199,6 +199,21 @@ func (a *App) startCompanionWebServer() {
 			a.pipelineMu.RUnlock()
 			return executeWebControl(action, ctrl, pipe, a.ui)
 		},
+		OnRemoveQueueItems: func(fileNums []int) {
+			remoteActive.mu.Lock()
+			rCtrl := remoteActive.ctrl
+			remoteActive.mu.Unlock()
+			if rCtrl != nil {
+				rCtrl.SkipFiles(fileNums)
+				return
+			}
+			a.pipelineMu.RLock()
+			ctrl := a.pipelineCtrl
+			a.pipelineMu.RUnlock()
+			if ctrl != nil {
+				ctrl.SkipFiles(fileNums)
+			}
+		},
 		OnStartRun: func(req webui.StartRunRequest) error {
 			if err := cfgpkg.ValidateEncoder(req.Encoder); err != nil {
 				return err

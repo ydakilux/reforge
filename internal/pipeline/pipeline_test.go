@@ -295,3 +295,38 @@ func TestSubmitReturnsErrStoppedAfterStop(t *testing.T) {
 		})
 	}
 }
+
+func TestPipelineSkipsRemovedFiles(t *testing.T) {
+	ctx := context.Background()
+	p := NewPipeline(ctx, 1, 4)
+
+	// Pause first so all 3 jobs buffer before workers run, then mark #2 skipped.
+	p.Controller().Pause()
+
+	var processed []int
+	var mu sync.Mutex
+	p.Start(func(ctx context.Context, job types.Job) ConversionResult {
+		mu.Lock()
+		processed = append(processed, job.FileNumber)
+		mu.Unlock()
+		return ConversionResult{Job: job}
+	})
+
+	for n := 1; n <= 3; n++ {
+		if err := p.Submit(types.Job{FileNumber: n, FilePath: "f.mp4"}); err != nil {
+			t.Fatalf("Submit(%d): %v", n, err)
+		}
+	}
+	p.Controller().SkipFiles([]int{2})
+	p.Controller().Resume()
+
+	go func() {
+		for range p.Results() {
+		}
+	}()
+	p.Wait()
+
+	if len(processed) != 2 || processed[0] != 1 || processed[1] != 3 {
+		t.Fatalf("processed = %v, want [1 3]", processed)
+	}
+}

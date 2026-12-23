@@ -277,6 +277,14 @@ func RunServe(args []string) {
 			active.mu.Unlock()
 			return executeWebControl(action, ctrl, pipe, ui)
 		},
+		OnRemoveQueueItems: func(fileNums []int) {
+			active.mu.Lock()
+			ctrl := active.ctrl
+			active.mu.Unlock()
+			if ctrl != nil {
+				ctrl.SkipFiles(fileNums)
+			}
+		},
 		OnStartRun: func(req webui.StartRunRequest) error {
 			for _, p := range req.Paths {
 				if _, err := os.Stat(p); err != nil {

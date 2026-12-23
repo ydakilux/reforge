@@ -180,4 +180,29 @@ func TestVerifyWindowsForContainer(t *testing.T) {
 	if len(mp4Wins) < 3 {
 		t.Fatalf("indexed mp4 windows count = %d, want >= 3", len(mp4Wins))
 	}
+	for _, w := range mp4Wins {
+		if w.StartSec != float64(int64(w.StartSec)) {
+			t.Errorf("expected whole-second StartSec on long video, got %.3f", w.StartSec)
+		}
+	}
+}
+
+func TestBuildQualityFilter(t *testing.T) {
+	got0 := buildQualityFilter(MetricVMAF, 8, 3, false, 0, 0)
+	want0 := "[0:v]setpts=PTS-STARTPTS[d];[1:v]setpts=PTS-STARTPTS[r];[d][r]libvmaf=n_threads=8:n_subsample=3"
+	if got0 != want0 {
+		t.Errorf("unshifted filter = %q, want %q", got0, want0)
+	}
+
+	gotEnc := buildQualityFilter(MetricVMAF, 8, 3, true, 1, 0)
+	wantEnc := "[0:v]trim=start_frame=1,setpts=PTS-STARTPTS[d];[1:v]setpts=PTS-STARTPTS[r];[d][r]libvmaf=n_threads=8:n_subsample=3:model=version=vmaf_4k_v0.6.1"
+	if gotEnc != wantEnc {
+		t.Errorf("enc-shifted filter = %q, want %q", gotEnc, wantEnc)
+	}
+
+	gotSrc := buildQualityFilter(MetricSSIM, 4, 3, false, 0, 2)
+	wantSrc := "[0:v]setpts=PTS-STARTPTS[d];[1:v]trim=start_frame=2,setpts=PTS-STARTPTS[r];[d][r]ssim"
+	if gotSrc != wantSrc {
+		t.Errorf("src-shifted filter = %q, want %q", gotSrc, wantSrc)
+	}
 }

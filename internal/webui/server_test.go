@@ -243,3 +243,78 @@ func TestServer_StatusSSEControlAndAuth(t *testing.T) {
 		t.Fatalf("started paths = %v, want [%s]", gotPaths, vidDir)
 	}
 }
+
+func TestServer_RemoveQueueFileAndFolder(t *testing.T) {
+	hub := webui.NewHub("0.12.5", "serve")
+	hub.BeginRun(webui.RunMeta{Encoder: "av1_nvenc", CodecFamily: "av1"}, nil)
+	hub.OnConversionStats(4, 10000)
+	hub.SetFileQueue([]webui.QueueFileItem{
+		{FileNum: 1, Name: "a.mp4", Folder: "FolderA", SizeBytes: 1000, Status: "ready"},
+		{FileNum: 2, Name: "b.mp4", Folder: "FolderA", SizeBytes: 2000, Status: "ready"},
+		{FileNum: 3, Name: "c.mp4", Folder: "FolderB", SizeBytes: 3000, Status: "pending"},
+		{FileNum: 4, Name: "d.mp4", Folder: "FolderB", SizeBytes: 4000, Status: "pending"},
+	})
+	hub.OnJobStart(1, "a.mp4", 1, 4, 1080, 60)
+
+	var skipped []int
+	srv, err := webui.NewServer(webui.ServerConfig{
+		ListenAddr: "127.0.0.1:0",
+		Hub:        hub,
+		OnRemoveQueueItems: func(fileNums []int) {
+			skipped = append(skipped, fileNums...)
+		},
+		Logger: quietLogger(),
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	srv.Start()
+	defer srv.Shutdown(context.Background())
+
+	baseURL := "http://" + srv.Addr()
+	postRemove := func(body string) *http.Response {
+		t.Helper()
+		resp, err := http.Post(baseURL+"/api/queue/remove", "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatalf("POST /api/queue/remove: %v", err)
+		}
+		return resp
+	}
+
+	// Cannot remove an active file (#1).
+	rActive := postRemove(`{"fileNum":1}`)
+	rActive.Body.Close()
+	if rActive.StatusCode != http.StatusNotFound {
+		t.Fatalf("removing active file status = %d, want 404", rActive.StatusCode)
+	}
+
+	// Remove waiting file #2.
+	rFile := postRemove(`{"fileNum":2}`)
+	rFile.Body.Close()
+	if rFile.StatusCode != http.StatusOK {
+		t.Fatalf("removing waiting file status = %d, want 200", rFile.StatusCode)
+	}
+
+	// Remove entire waiting folder FolderB (#3 and #4).
+	rFolder := postRemove(`{"folder":"FolderB"}`)
+	rFolder.Body.Close()
+	if rFolder.StatusCode != http.StatusOK {
+		t.Fatalf("removing folder status = %d, want 200", rFolder.StatusCode)
+	}
+
+	if len(skipped) != 3 || skipped[0] != 2 || skipped[1] != 3 || skipped[2] != 4 {
+		t.Fatalf("OnRemoveQueueItems received %v, want [2 3 4]", skipped)
+	}
+
+	snap := hub.Snapshot()
+	if snap.QueueCount != 0 || snap.QueueBytes != 0 {
+		t.Fatalf("queue after removals: count=%d bytes=%d, want 0/0", snap.QueueCount, snap.QueueBytes)
+	}
+	if snap.TotalFiles != 1 || snap.TotalBytes != 1000 {
+		t.Fatalf("totals after removals: files=%d bytes=%d, want 1/1000", snap.TotalFiles, snap.TotalBytes)
+	}
+	// Active file #1 should still be present in queueFiles.
+	if len(snap.QueueFiles) != 1 || snap.QueueFiles[0].FileNum != 1 || snap.QueueFiles[0].Status != "active" {
+		t.Fatalf("unexpected remaining queueFiles: %+v", snap.QueueFiles)
+	}
+}

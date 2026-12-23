@@ -129,9 +129,10 @@ type ServerConfig struct {
 	StoreProvider    func() (database.Store, func(), error)
 	DrivesProvider   func() []DriveEntry
 	VideoExtensions  []string
-	OnControl        func(action string) error
-	OnStartRun       func(req StartRunRequest) error
-	OnActivityConfig func(mode string, idleMinutes int) (activity.Status, error)
+	OnControl          func(action string) error
+	OnStartRun         func(req StartRunRequest) error
+	OnRemoveQueueItems func(fileNums []int)
+	OnActivityConfig   func(mode string, idleMinutes int) (activity.Status, error)
 	OnGetConfig      func() (types.Config, error)
 	OnSaveConfig     func(dto ConfigDTO) (types.Config, bool, error)
 	OnRunAdvisor     func(ctx context.Context) (*AdvisorReport, error)
@@ -689,17 +690,55 @@ func (s *Server) handleQueueRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		ID uint64 `json:"id"`
+		ID      uint64  `json:"id"`
+		FileNum int     `json:"fileNum"`
+		Folder  *string `json:"folder"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil || body.ID == 0 {
-		writeJSONError(w, http.StatusBadRequest, "valid batch id required")
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON payload")
 		return
 	}
-	if s.cfg.Hub == nil || !s.cfg.Hub.RemoveQueuedBatch(body.ID) {
-		writeJSONError(w, http.StatusNotFound, "queued batch not found")
+	if s.cfg.Hub == nil {
+		writeJSONError(w, http.StatusNotFound, "queue unavailable")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+
+	if body.ID > 0 {
+		if !s.cfg.Hub.RemoveQueuedBatch(body.ID) {
+			writeJSONError(w, http.StatusNotFound, "queued batch not found")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "removed": 1})
+		return
+	}
+
+	if body.FileNum > 0 {
+		removed := s.cfg.Hub.RemoveQueueFile(body.FileNum)
+		if len(removed) == 0 {
+			writeJSONError(w, http.StatusNotFound, "file is not waiting in queue")
+			return
+		}
+		if s.cfg.OnRemoveQueueItems != nil {
+			s.cfg.OnRemoveQueueItems(removed)
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "removed": len(removed)})
+		return
+	}
+
+	if body.Folder != nil {
+		removed := s.cfg.Hub.RemoveQueueFolder(*body.Folder)
+		if len(removed) == 0 {
+			writeJSONError(w, http.StatusNotFound, "no waiting files in folder")
+			return
+		}
+		if s.cfg.OnRemoveQueueItems != nil {
+			s.cfg.OnRemoveQueueItems(removed)
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "removed": len(removed)})
+		return
+	}
+
+	writeJSONError(w, http.StatusBadRequest, "valid batch id, fileNum, or folder required")
 }
 
 func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {

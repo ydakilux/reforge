@@ -74,9 +74,17 @@ func (p *Pipeline) Start(handler func(ctx context.Context, job types.Job) Conver
 		go func() {
 			defer p.wg.Done()
 			for job := range p.jobs {
+				if p.ctrl.IsFileSkipped(job.FileNumber) {
+					continue
+				}
 				// Block here while paused or Eco-capped; return if StopNow/StopAfterCurrent was called.
 				if !p.ctrl.AcquireWorkerTurn() {
 					return
+				}
+				// Re-check after unblocking (user may have removed the file while paused/throttled).
+				if p.ctrl.IsFileSkipped(job.FileNumber) {
+					p.ctrl.ReleaseWorkerTurn()
+					continue
 				}
 				// StopAfterCurrent: skip queued jobs but let in-flight finish.
 				if p.ctx.Err() != nil {

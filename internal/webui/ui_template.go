@@ -1497,6 +1497,10 @@ const I18N = {
     status_ready: 'À convertir',
     status_analyzing: 'Analyse FFprobe…',
     status_pending: 'En attente',
+    btn_remove_folder: '✕ Retirer le dossier',
+    btn_remove_file: 'Retirer de la file',
+    queue_removed_file: 'Fichier retiré de la file',
+    queue_removed_folder: 'Dossier retiré de la file',
     conc_chart_active: 'Workers actifs',
     conc_chart_max: 'Plafond configuré',
     conc_no_samples: 'Aucun échantillon de parallélisme enregistré pour ce run.',
@@ -1664,6 +1668,10 @@ const I18N = {
     act_eco: 'PC in use · Eco throttled',
     act_active_off: 'PC in use · 100% (off)',
     act_idle: 'PC idle · 100% full speed',
+    btn_remove_folder: '✕ Remove folder',
+    btn_remove_file: 'Remove from queue',
+    queue_removed_file: 'File removed from queue',
+    queue_removed_folder: 'Folder removed from queue',
     live_ctrl_title: 'Remote Control & Active Session',
     global_progress: 'Global progress',
     act_card_title: 'PC Activity Mode',
@@ -2254,6 +2262,18 @@ function renderSnapshot(s) {
   }
 }
 
+const collapsedQueueFolders = new Set();
+
+function toggleQueueFolder(folderKey) {
+  if (collapsedQueueFolders.has(folderKey)) collapsedQueueFolders.delete(folderKey);
+  else collapsedQueueFolders.add(folderKey);
+  document.querySelectorAll('#queueFilesBox .rf-folder-card').forEach(card => {
+    if (card.getAttribute('data-qfolder') === folderKey) {
+      card.classList.toggle('collapsed', collapsedQueueFolders.has(folderKey));
+    }
+  });
+}
+
 function renderQueueFilesTable(qFiles, totalWaiting) {
   const qfBox = document.getElementById('queueFilesBox');
   if (!qFiles || qFiles.length === 0) {
@@ -2264,16 +2284,43 @@ function renderQueueFilesTable(qFiles, totalWaiting) {
     window._showingFullQueue = false;
     return;
   }
-  const sig = totalWaiting + '|' + qFiles.map(f => f.fileNum + ':' + f.status + ':' + (f.pct || 0) + ':' + (f.stage || '')).join(';');
+  const sig = currentLang + '|' + totalWaiting + '|' + qFiles.map(f => f.fileNum + ':' + f.status + ':' + (f.pct || 0) + ':' + (f.stage || '')).join(';');
   if (sig === lastQueueSig) return;
   lastQueueSig = sig;
 
-  qfBox.innerHTML = '<div class="table-wrap"><table><thead><tr>' +
-    '<th>#</th><th>' + esc(t('col_status')) + '</th><th>' + esc(t('col_folder')) + '</th><th>' + esc(t('col_file')) + '</th><th>' + esc(t('col_res')) + '</th><th>' + esc(t('col_size')) + '</th>' +
-    '</tr></thead><tbody>' +
-    qFiles.map(f => {
+  // Group queue files by folder while preserving exact processing order
+  const groups = [];
+  const groupMap = new Map();
+  qFiles.forEach(f => {
+    const key = f.folder || '';
+    let g = groupMap.get(key);
+    if (!g) {
+      g = { folder: key, label: key || '(Root)', files: [], totalBytes: 0, waitingCount: 0, activeCount: 0 };
+      groupMap.set(key, g);
+      groups.push(g);
+    }
+    g.files.push(f);
+    g.totalBytes += (f.sizeBytes || 0);
+    if (f.status === 'active') g.activeCount++;
+    else g.waitingCount++;
+  });
+
+  const folderSVG = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>';
+
+  const html = groups.map(g => {
+    const isCollapsed = collapsedQueueFolders.has(g.folder);
+    const folderArg = JSON.stringify(g.folder).replace(/"/g, '&quot;');
+    const activePill = g.activeCount > 0
+      ? '<span class="badge b-av1" style="margin-left:0.35rem;">' + esc(t('status_active')) + ' ×' + g.activeCount + '</span>'
+      : '';
+    const removeFolderBtn = g.waitingCount > 0
+      ? '<button type="button" class="btn btn-sm btn-danger" onclick="event.stopPropagation(); removeQueueFolder(' + folderArg + ')">' + esc(t('btn_remove_folder')) + '</button>'
+      : '';
+
+    const rows = g.files.map(f => {
       let badge = '<span class="badge">' + esc(t('status_pending')) + '</span>';
       let rowCls = '';
+      const canRemove = f.status !== 'active';
       if (f.status === 'active') {
         rowCls = ' class="row-active"';
         badge = '<span class="badge b-av1">' + esc(t('status_active')) + (f.pct > 0 ? ' · ' + f.pct + '%' : '') + '</span>';
@@ -2282,17 +2329,42 @@ function renderQueueFilesTable(qFiles, totalWaiting) {
       } else if (f.status === 'analyzing') {
         badge = '<span class="badge b-hevc">' + esc(t('status_analyzing')) + '</span>';
       }
+      const actionCell = canRemove
+        ? '<button type="button" class="btn btn-sm btn-danger" title="' + esc(t('btn_remove_file')) + '" onclick="removeQueueFile(' + f.fileNum + ')">✕</button>'
+        : '<span class="muted" title="' + esc(t('status_active')) + '">—</span>';
       return '<tr' + rowCls + '>' +
         '<td class="muted">' + f.fileNum + '</td>' +
         '<td>' + badge + '</td>' +
-        '<td class="muted">' + esc(f.folder || '') + '</td>' +
         '<td>' + esc(f.name) + (f.status === 'active' && f.stage ? ' <span class="muted">(' + esc(f.stage) + ')</span>' : '') + '</td>' +
         '<td>' + (f.heightP > 0 ? f.heightP + 'p' : '—') + '</td>' +
         '<td>' + fmtBytes(f.sizeBytes) + '</td>' +
+        '<td style="text-align:right; width:48px;">' + actionCell + '</td>' +
       '</tr>';
-    }).join('') +
-    (totalWaiting > qFiles.length ? '<tr><td colspan="6" class="muted">… +' + (totalWaiting - qFiles.length) + '</td></tr>' : '') +
-    '</tbody></table></div>';
+    }).join('');
+
+    return '<div class="rf-folder-card' + (isCollapsed ? ' collapsed' : '') + '" data-qfolder="' + esc(g.folder) + '">' +
+      '<div class="rf-folder-hdr" onclick="toggleQueueFolder(' + folderArg + ')">' +
+        '<div class="rf-folder-row1">' +
+          '<div class="rf-folder-title"><span class="run-folder-caret">▾</span>' + folderSVG +
+            '<span class="rf-folder-name">' + esc(g.label) + '</span>' +
+            '<span class="rf-folder-count">(' + g.files.length + ' · ' + fmtBytes(g.totalBytes) + ')</span>' +
+            activePill +
+          '</div>' +
+          '<div style="display:flex; align-items:center; gap:0.45rem;">' + removeFolderBtn + '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="rf-folder-body">' +
+        '<div class="table-wrap"><table><thead><tr>' +
+          '<th>#</th><th>' + esc(t('col_status')) + '</th><th>' + esc(t('col_file')) + '</th><th>' + esc(t('col_res')) + '</th><th>' + esc(t('col_size')) + '</th><th></th>' +
+        '</tr></thead><tbody>' + rows + '</tbody></table></div>' +
+      '</div>' +
+    '</div>';
+  }).join('');
+
+  const moreNote = totalWaiting > qFiles.length
+    ? '<div class="muted" style="margin-top:0.5rem;">… +' + (totalWaiting - qFiles.length) + '</div>'
+    : '';
+  qfBox.innerHTML = html + moreNote;
 }
 
 function renderConcurrencyChart(domId, existingChart, samples) {
@@ -2366,6 +2438,45 @@ async function removeQueuedBatch(id) {
       body: JSON.stringify({id})
     });
     if (!r.ok) showToast('Failed to remove batch');
+  } catch (e) {
+    showToast(e.message);
+  }
+}
+
+async function removeQueueFile(fileNum) {
+  try {
+    const r = await apiFetch('./api/queue/remove', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({fileNum})
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      showToast(d.error || 'Failed to remove file');
+      return;
+    }
+    showToast(t('queue_removed_file'));
+    if (window._showingFullQueue) loadFullQueue();
+  } catch (e) {
+    showToast(e.message);
+  }
+}
+
+async function removeQueueFolder(folder) {
+  try {
+    const r = await apiFetch('./api/queue/remove', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({folder})
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      showToast(d.error || 'Failed to remove folder');
+      return;
+    }
+    const n = d.removed || 1;
+    showToast(t('queue_removed_folder') + ' (' + n + ')');
+    if (window._showingFullQueue) loadFullQueue();
   } catch (e) {
     showToast(e.message);
   }

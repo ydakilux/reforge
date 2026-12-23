@@ -5,6 +5,7 @@ package quality
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -131,8 +132,11 @@ func buildWindows(totalDuration, clipLen float64, fracs []float64) []Window {
 	windows := make([]Window, 0, len(fracs))
 	for _, f := range fracs {
 		start := totalDuration * f
+		if totalDuration > 60 {
+			start = math.Floor(start)
+		}
 		if start+clipLen > maxEnd {
-			start = maxEnd - clipLen
+			start = math.Floor(maxEnd - clipLen)
 		}
 		if start < 0 {
 			start = 0
@@ -301,6 +305,30 @@ func Verify(ctx context.Context, opts VerifyOptions) (ScoreResult, error) {
 			return ScoreResult{}, err
 		}
 
+		// When a sought window scores suspiciously low on VMAF, test small ±1/±2
+		// frame shifts to recover from sub-frame seek-boundary mismatches (e.g.
+		// edit-list start_time offsets or VFR gaps where encoded and source land
+		// 1 frame apart). Shifting a genuinely low-quality encode only lowers
+		// VMAF further, so taking the maximum cannot mask true degradation.
+		if metric == MetricVMAF && w.StartSec > 0 && score < 88.0 {
+			origScore := score
+			for _, sh := range [][2]int{{1, 0}, {0, 1}, {2, 0}, {0, 2}} {
+				if ctx.Err() != nil {
+					break
+				}
+				alt, altErr := measureWindowShifted(ctx, opts.FFmpegExe, opts.EncodedPath, opts.SourcePath, w, winDur, metric, threads, subsample, use4KModel, sh[0], sh[1], opts.Logger, nil, opts.RegisterSuspend)
+				if altErr == nil && alt > score {
+					score = alt
+					if score >= 92.0 {
+						break
+					}
+				}
+			}
+			if score > origScore && opts.Logger != nil {
+				opts.Logger.Debugf("VMAF window %d/%d realigned: %.1f → %.1f", i+1, nWin, origScore, score)
+			}
+		}
+
 		sum += score
 		if count == 0 || score < minScore {
 			minScore = score
@@ -323,6 +351,25 @@ func Verify(ctx context.Context, opts VerifyOptions) (ScoreResult, error) {
 	}, nil
 }
 
+func buildQualityFilter(metric Metric, threads, subsample int, use4KModel bool, encShift, srcShift int) string {
+	encChain := "[0:v]setpts=PTS-STARTPTS[d]"
+	if encShift > 0 {
+		encChain = fmt.Sprintf("[0:v]trim=start_frame=%d,setpts=PTS-STARTPTS[d]", encShift)
+	}
+	srcChain := "[1:v]setpts=PTS-STARTPTS[r]"
+	if srcShift > 0 {
+		srcChain = fmt.Sprintf("[1:v]trim=start_frame=%d,setpts=PTS-STARTPTS[r]", srcShift)
+	}
+	if metric == MetricVMAF {
+		vmaf := fmt.Sprintf("[d][r]libvmaf=n_threads=%d:n_subsample=%d", threads, subsample)
+		if use4KModel {
+			vmaf += ":model=version=vmaf_4k_v0.6.1"
+		}
+		return encChain + ";" + srcChain + ";" + vmaf
+	}
+	return encChain + ";" + srcChain + ";[d][r]ssim"
+}
+
 func measureWindow(
 	ctx context.Context,
 	ffmpegExe, encodedPath, sourcePath string,
@@ -332,6 +379,24 @@ func measureWindow(
 	threads int,
 	subsample int,
 	use4KModel bool,
+	logger *logrus.Logger,
+	onProgress func(int),
+	registerSuspend func(fn func(bool)) func(),
+) (float64, error) {
+	return measureWindowShifted(ctx, ffmpegExe, encodedPath, sourcePath, w, expectedDur, metric, threads, subsample, use4KModel, 0, 0, logger, onProgress, registerSuspend)
+}
+
+func measureWindowShifted(
+	ctx context.Context,
+	ffmpegExe, encodedPath, sourcePath string,
+	w Window,
+	expectedDur float64,
+	metric Metric,
+	threads int,
+	subsample int,
+	use4KModel bool,
+	encShift int,
+	srcShift int,
 	logger *logrus.Logger,
 	onProgress func(int),
 	registerSuspend func(fn func(bool)) func(),
@@ -367,15 +432,7 @@ func measureWindow(
 	}
 	args = append(args, "-i", sourcePath)
 
-	var filter string
-	if metric == MetricVMAF {
-		filter = fmt.Sprintf("[0:v]setpts=PTS-STARTPTS[d];[1:v]setpts=PTS-STARTPTS[r];[d][r]libvmaf=n_threads=%d:n_subsample=%d", threads, subsample)
-		if use4KModel {
-			filter += ":model=version=vmaf_4k_v0.6.1"
-		}
-	} else {
-		filter = "[0:v]setpts=PTS-STARTPTS[d];[1:v]setpts=PTS-STARTPTS[r];[d][r]ssim"
-	}
+	filter := buildQualityFilter(metric, threads, subsample, use4KModel, encShift, srcShift)
 
 	args = append(args, "-lavfi", filter, "-f", "null", "-")
 

@@ -374,9 +374,9 @@ func (h *Hub) UpdateFileStatus(fileNum int, status, detail string, heightP int) 
 	h.mu.Lock()
 	if fileNum >= 1 && fileNum <= len(h.fileQueue) {
 		it := &h.fileQueue[fileNum-1]
-		// Do not overwrite "active" if a worker already picked up the job before
-		// the producer's status callback completed.
-		if it.Status != "active" && it.Status != "kept" && it.Status != "discard" {
+		// Do not overwrite "active", completed, or user-removed items if the
+		// producer's status callback completes after a state change.
+		if it.Status != "active" && it.Status != "kept" && it.Status != "discard" && it.Status != "removed" {
 			it.Status = status
 			if detail != "" {
 				it.Detail = detail
@@ -406,6 +406,75 @@ func (h *Hub) AllWaitingFiles() []QueueFileItem {
 
 func isWaitingFileStatus(st string) bool {
 	return st == "pending" || st == "analyzing" || st == "ready"
+}
+
+// RemoveQueueFile removes a single waiting file (1-based fileNum) from the
+// active run's queue. Active (currently encoding) or already-finished files
+// are never removed. Returns the removed file number slice (len 0 or 1).
+func (h *Hub) RemoveQueueFile(fileNum int) []int {
+	h.mu.Lock()
+	var removed []int
+	var removedName string
+	var removedBytes int64
+	if fileNum >= 1 && fileNum <= len(h.fileQueue) {
+		it := &h.fileQueue[fileNum-1]
+		if isWaitingFileStatus(it.Status) {
+			it.Status = "removed"
+			removed = []int{it.FileNum}
+			removedName = it.Name
+			removedBytes = it.SizeBytes
+			h.totalFiles--
+			if h.totalFiles < h.doneFiles {
+				h.totalFiles = h.doneFiles
+			}
+			h.totalBytes -= removedBytes
+			if h.totalBytes < h.doneBytes {
+				h.totalBytes = h.doneBytes
+			}
+			h.appendLogLocked(fmt.Sprintf("🗑 Removed from queue: %s", removedName), "info")
+		}
+	}
+	h.mu.Unlock()
+	if len(removed) > 0 {
+		h.notifySubscribers()
+	}
+	return removed
+}
+
+// RemoveQueueFolder removes every waiting file belonging to folder from the
+// active run's queue, leaving any currently encoding files untouched.
+func (h *Hub) RemoveQueueFolder(folder string) []int {
+	h.mu.Lock()
+	var removed []int
+	var removedBytes int64
+	for i := range h.fileQueue {
+		it := &h.fileQueue[i]
+		if it.Folder == folder && isWaitingFileStatus(it.Status) {
+			it.Status = "removed"
+			removed = append(removed, it.FileNum)
+			removedBytes += it.SizeBytes
+		}
+	}
+	if len(removed) > 0 {
+		h.totalFiles -= len(removed)
+		if h.totalFiles < h.doneFiles {
+			h.totalFiles = h.doneFiles
+		}
+		h.totalBytes -= removedBytes
+		if h.totalBytes < h.doneBytes {
+			h.totalBytes = h.doneBytes
+		}
+		label := folder
+		if label == "" {
+			label = "(Root)"
+		}
+		h.appendLogLocked(fmt.Sprintf("🗑 Removed folder from queue: %s (%d file(s))", label, len(removed)), "info")
+	}
+	h.mu.Unlock()
+	if len(removed) > 0 {
+		h.notifySubscribers()
+	}
+	return removed
 }
 
 // EnqueueBatch appends a new conversion batch to the pending run queue.
