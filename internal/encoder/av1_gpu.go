@@ -6,10 +6,12 @@ import (
 )
 
 var (
+	// av1_nvenc uses a 0-63 -cq scale (vs 0-51 for hevc_nvenc, ~1.24x wider),
+	// so CQ values are scaled accordingly to match HEVC perceptual quality.
 	av1NvencCQTable = qualityTable{
-		{22, 24, 26, 28}, // high_quality
-		{26, 28, 30, 32}, // balanced
-		{30, 32, 35, 38}, // space_saver
+		{25, 27, 30, 32}, // high_quality
+		{30, 32, 35, 37}, // balanced
+		{35, 37, 40, 43}, // space_saver
 	}
 	av1AmfQPTable = qualityTable{
 		{18, 20, 22, 25}, // high_quality
@@ -47,8 +49,9 @@ func (e *AV1NvencEncoder) DefaultQuality(preset string, width int) int {
 	return qualityValue(preset, width, av1NvencCQTable)
 }
 
-// SearchBounds returns the Auto-CRF search interval [minCQ, maxCQ] for NVENC AV1.
-func (e *AV1NvencEncoder) SearchBounds() (int, int) { return 18, 38 }
+// SearchBounds returns the Auto-CRF search interval [minCQ, maxCQ] for NVENC AV1
+// (0-63 CQ scale, wider than hevc_nvenc's 0-51 range).
+func (e *AV1NvencEncoder) SearchBounds() (int, int) { return 20, 48 }
 
 // QualityArgs returns 10-bit NVENC AV1 high-quality arguments.
 func (e *AV1NvencEncoder) QualityArgs(preset string, width int) []string {

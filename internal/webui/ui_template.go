@@ -1281,11 +1281,11 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
       <div class="card-header">
         <div>
           <div class="card-title" data-i18n="adv_title">🧪 Diagnostic matériel & Recommandations pour ce PC</div>
-          <div class="muted" data-i18n="adv_sub">Compare rapidement vos encodeurs (vitesse, taille de fichier et score VMAF réel sur 4 s en 1080p).</div>
+          <div class="muted" data-i18n="adv_sub">Compare rapidement vos encodeurs (vitesse, parallélisme GPU 1–4, taille de fichier et score VMAF réel en 1080p).</div>
         </div>
         <button class="btn btn-primary" id="btnRunAdvisor" onclick="runPCAdvisor()" data-i18n="adv_btn">🧪 Tester ce PC & Recommander</button>
       </div>
-      <div id="advisorResultBox" class="muted" data-i18n="adv_hint">Cliquez sur « Tester ce PC & Recommander » pour mesurer les performances réelles de cette machine (~10 secondes).</div>
+      <div id="advisorResultBox" class="muted" data-i18n="adv_hint">Cliquez sur « Tester ce PC & Recommander » pour mesurer les performances réelles et le parallélisme GPU de cette machine (~20–30 secondes).</div>
     </div>
 
     <div class="card" id="cfgRestartBanner" style="display:none; border-color:var(--warn);">
@@ -1571,9 +1571,9 @@ const I18N = {
     col_orig_final: 'Original → Final',
     col_saved: 'Gain',
     adv_title: '🧪 Diagnostic matériel & Recommandations pour ce PC',
-    adv_sub: 'Compare rapidement vos encodeurs (vitesse, taille de fichier et score VMAF réel sur 4 s en 1080p).',
+    adv_sub: 'Compare rapidement vos encodeurs (vitesse, parallélisme GPU 1–4, taille de fichier et score VMAF réel en 1080p).',
     adv_btn: '🧪 Tester ce PC & Recommander',
-    adv_hint: 'Cliquez sur « Tester ce PC & Recommander » pour mesurer les performances réelles de cette machine (~10 secondes).',
+    adv_hint: 'Cliquez sur « Tester ce PC & Recommander » pour mesurer les performances réelles et le parallélisme GPU de cette machine (~20–30 secondes).',
     cfg_restart_warn: '⚠ Configuration enregistrée dans reforge.json. Les changements d\'adresse/port ou de code PIN prendront effet au prochain redémarrage de Reforge.',
     cfg_sec1_title: '1. Profil d\'encodage & Qualité par défaut',
     cfg_sec1_sub: 'Ces réglages pré-remplissent « Nouveau Run » et s\'appliquent automatiquement au lancement local (Mode Express).',
@@ -1730,9 +1730,9 @@ const I18N = {
     col_orig_final: 'Original → Final',
     col_saved: 'Saved',
     adv_title: '🧪 Hardware Diagnostic & Recommendations for this PC',
-    adv_sub: 'Quickly benchmarks your encoders (speed, file size, and real VMAF score on a 4s 1080p clip).',
+    adv_sub: 'Quickly benchmarks your encoders (speed, 1–4 GPU parallelism sweep, file size, and real VMAF score on 1080p).',
     adv_btn: '🧪 Test this PC & Recommend',
-    adv_hint: 'Click "Test this PC & Recommend" to measure real performance on this machine (~10 seconds).',
+    adv_hint: 'Click "Test this PC & Recommend" to measure real performance and GPU parallelism on this machine (~20–30 seconds).',
     cfg_restart_warn: '⚠ Saved to reforge.json. Listen address/port or PIN changes take effect on next Reforge restart.',
     cfg_sec1_title: '1. Default Encoding & Quality Profile',
     cfg_sec1_sub: 'Pre-fills "New Run" and applies automatically in local Express Mode.',
@@ -2560,8 +2560,8 @@ async function runPCAdvisor() {
   const btn = document.getElementById('btnRunAdvisor');
   const box = document.getElementById('advisorResultBox');
   btn.disabled = true;
-  btn.textContent = '⏳ Test en cours (~10s)…';
-  box.innerHTML = '<div class="muted">Génération du clip 1080p, encodage GPU/CPU et mesure VMAF en cours…</div>';
+  btn.textContent = '⏳ Test en cours (~20–30s)…';
+  box.innerHTML = '<div class="muted">Génération du clip 1080p, encodage GPU/CPU, mesure VMAF et test de parallélisme GPU (1–4 jobs) en cours…</div>';
   try {
     const r = await apiFetch('./api/advisor/run', { method: 'POST' });
     const d = await r.json();
@@ -2575,12 +2575,17 @@ async function runPCAdvisor() {
         return '<tr><td>' + esc(res.label) + '</td><td colspan="4" style="color:var(--err);">' + esc(res.error) + '</td></tr>';
       }
       const diff = res.sizeVsHevcPct ? (res.sizeVsHevcPct < 0 ? res.sizeVsHevcPct.toFixed(0) + '% vs HEVC' : '+' + res.sizeVsHevcPct.toFixed(0) + '% vs HEVC') : 'Référence';
+      let parCell = res.parallelJobs === 1 ? '1 job' : res.parallelJobs + ' jobs';
+      if (res.parallelJobs > 1 && res.parallelFps > 0) {
+        const gain = res.parallelGainPct >= 1 ? ', +' + res.parallelGainPct.toFixed(0) + '% vs 1 job' : '';
+        parCell += ' <span class="muted">(' + res.parallelFps.toFixed(0) + ' fps total' + gain + ')</span>';
+      }
       return '<tr>' +
         '<td><strong>' + esc(res.encoder) + '</strong> <span class="badge ' + (res.kind === 'GPU' ? 'b-hevc' : 'b-av1') + '">' + esc(res.kind) + '</span></td>' +
         '<td>' + res.fps.toFixed(1) + ' fps (' + res.speedX.toFixed(1) + '×)</td>' +
         '<td>' + fmtBytes(res.outputBytes) + ' <span class="muted">(' + diff + ')</span></td>' +
         '<td>' + (res.vmaf > 0 ? res.vmaf.toFixed(1) : '—') + '</td>' +
-        '<td>' + res.parallelJobs + ' job(s)</td>' +
+        '<td>' + parCell + '</td>' +
       '</tr>';
     }).join('');
 

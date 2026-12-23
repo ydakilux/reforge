@@ -23,11 +23,15 @@ const (
 	advisorDurationSecs = 4
 	advisorFPS          = 30
 	advisorFrames       = advisorDurationSecs * advisorFPS
+	advisorSweepLoop    = 1 // -stream_loop 1 -> 2x clip = 8s (240 frames) for stable parallel timing
+	advisorSweepFrames  = advisorFrames * (advisorSweepLoop + 1)
+	advisorMaxParallel  = 4
 )
 
-// RunPCAdvisor runs a fast (~10s) real-world 1080p encode + VMAF comparison across
-// the host PC's best available HEVC and AV1 encoders and returns tailored config
-// recommendations.
+// RunPCAdvisor runs a fast (~20-30s) real-world 1080p encode, VMAF comparison,
+// and GPU parallel throughput sweep across the host PC's best available HEVC
+// and AV1 encoders, persisting GPU parallel results to benchmark_cache.json
+// and returning tailored config recommendations.
 func RunPCAdvisor(
 	ctx context.Context,
 	ffmpegExe string,
@@ -62,7 +66,7 @@ func RunPCAdvisor(
 	defer os.RemoveAll(tmpDir)
 
 	if onProgress != nil {
-		onProgress("Génération du clip de référence 1080p (4s)...")
+		onProgress("Generating 1080p reference clip (4s)...")
 	}
 	refPath := filepath.Join(tmpDir, "ref.mp4")
 	if err := generateAdvisorReference(ctx, ffmpegExe, refPath); err != nil {
@@ -77,6 +81,14 @@ func RunPCAdvisor(
 	reg := encoder.NewRegistry()
 	encoder.RegisterAll(reg, 0)
 	cache, _ := benchmark.LoadCache(cfgPath)
+	if cache == nil {
+		cache = &benchmark.BenchmarkCache{
+			Results:         make(map[string]benchmark.BenchmarkResult),
+			ParallelResults: make(map[string]benchmark.ParallelBenchmarkResult),
+			Version:         "1",
+		}
+	}
+	cacheDirty := false
 
 	candidates := []string{bestHEVC}
 	if bestAV1 != "" && bestAV1 != bestHEVC {
@@ -95,7 +107,7 @@ func RunPCAdvisor(
 			continue
 		}
 		if onProgress != nil {
-			onProgress(fmt.Sprintf("Test de l'encodeur %s...", encName))
+			onProgress(fmt.Sprintf("Benchmarking encoder %s...", encName))
 		}
 		kind := "GPU"
 		if encoder.IsCPU(enc) {
@@ -148,7 +160,7 @@ func RunPCAdvisor(
 
 		if qCaps.HasVMAF {
 			if onProgress != nil {
-				onProgress(fmt.Sprintf("Mesure VMAF pour %s...", encName))
+				onProgress(fmt.Sprintf("Measuring VMAF for %s...", encName))
 			}
 			vRes, vErr := quality.Verify(ctx, quality.VerifyOptions{
 				FFmpegExe:     ffmpegExe,
@@ -162,7 +174,40 @@ func RunPCAdvisor(
 				res.VMAF = vRes.Mean
 			}
 		}
+
+		if !encoder.IsCPU(enc) {
+			if onProgress != nil {
+				onProgress(fmt.Sprintf("Testing GPU parallelism (1-%d jobs) for %s...", advisorMaxParallel, encName))
+			}
+			sweepRes, sweepErr := benchmark.RunFileParallelSweep(ctx, benchmark.FileParallelSweepOptions{
+				FFmpegPath:      ffmpegExe,
+				InputPath:       refPath,
+				FramesPerStream: advisorSweepFrames,
+				StreamLoop:      advisorSweepLoop,
+				Encoder:         enc.Name(),
+				MaxParallel:     advisorMaxParallel,
+				QualityArgs:     enc.QualityArgs("balanced", 1920),
+				Logger:          logger,
+			})
+			if sweepErr == nil && sweepRes != nil && sweepRes.BestParallelism > 0 {
+				res.ParallelJobs = clampParallelJobs(sweepRes.BestParallelism)
+				res.ParallelFPS = sweepRes.BestFPS
+				if base, ok := sweepRes.Runs[1]; ok && base.FPS > 0 && sweepRes.BestFPS > base.FPS {
+					res.ParallelGainPct = ((sweepRes.BestFPS - base.FPS) / base.FPS) * 100.0
+				}
+				cache.ParallelResults[sweepRes.CacheKey] = *sweepRes
+				cacheDirty = true
+			} else if sweepErr != nil && logger != nil {
+				logger.Warnf("Advisor parallel sweep failed for %s: %v", encName, sweepErr)
+			}
+		}
 		results = append(results, res)
+	}
+
+	if cacheDirty && cfgPath != "" {
+		if err := benchmark.SaveCache(cfgPath, cache); err != nil && logger != nil {
+			logger.Warnf("Failed to save advisor benchmark cache: %v", err)
+		}
 	}
 
 	if hevcBytes > 0 {
@@ -198,21 +243,21 @@ func BuildAdvisorRecommendations(
 		byName[r.Encoder] = r
 	}
 
-	hevcPar := recommendedParallelForEncoder(cache, bestHEVC, 1)
 	hevcRes := byName[bestHEVC]
-	fastSummary := fmt.Sprintf("%s · %d job(s) parallèle(s)", bestHEVC, hevcPar)
-	if hevcRes.FPS > 0 {
-		fastSummary = fmt.Sprintf("%.0f fps (%.1f× temps réel) · %d job(s) parallèle(s)", hevcRes.FPS, hevcRes.SpeedX, hevcPar)
-		if hevcRes.VMAF > 0 {
-			fastSummary += fmt.Sprintf(" · VMAF %.1f", hevcRes.VMAF)
-		}
+	hevcPar := hevcRes.ParallelJobs
+	if hevcPar <= 0 {
+		hevcPar = recommendedParallelForEncoder(cache, bestHEVC, 1)
+	}
+	fastSummary := formatAdvisorThroughput(bestHEVC, hevcRes, hevcPar)
+	if hevcRes.VMAF > 0 {
+		fastSummary += fmt.Sprintf(" · VMAF %.1f", hevcRes.VMAF)
 	}
 
 	recs := []webui.AdvisorRecommendation{
 		{
 			ID:            "fast_gpu",
-			Title:         "⚡ Rapide (Meilleur compromis vitesse / taille)",
-			Subtitle:      fmt.Sprintf("%s + Auto-VMAF (cible 95 / min 92)", bestHEVC),
+			Title:         "⚡ Fast (Best speed / size balance)",
+			Subtitle:      fmt.Sprintf("%s + Auto-VMAF (target 95 / min 92)", bestHEVC),
 			Encoder:       bestHEVC,
 			QualityPreset: "auto_vmaf",
 			TargetVMAF:    95.0,
@@ -224,13 +269,17 @@ func BuildAdvisorRecommendations(
 	}
 
 	if bestAV1 != "" && bestAV1 != bestHEVC {
-		av1Par := recommendedParallelForEncoder(cache, bestAV1, 1)
 		av1Res := byName[bestAV1]
-		av1Summary := fmt.Sprintf("%s · %d job(s) parallèle(s)", bestAV1, av1Par)
+		av1Par := av1Res.ParallelJobs
+		if av1Par <= 0 {
+			av1Par = recommendedParallelForEncoder(cache, bestAV1, 1)
+		}
+		av1Summary := formatAdvisorThroughput(bestAV1, av1Res, av1Par)
 		if av1Res.FPS > 0 {
-			av1Summary = fmt.Sprintf("%.0f fps (%.1f×)", av1Res.FPS, av1Res.SpeedX)
 			if av1Res.SizeVsHevcPct < -1 {
-				av1Summary += fmt.Sprintf(" · %.0f%% plus léger que HEVC", -av1Res.SizeVsHevcPct)
+				av1Summary += fmt.Sprintf(" · %.0f%% smaller than HEVC", -av1Res.SizeVsHevcPct)
+			} else if av1Res.SizeVsHevcPct > 1 {
+				av1Summary += fmt.Sprintf(" · +%.0f%% larger than HEVC at fixed CQ", av1Res.SizeVsHevcPct)
 			}
 			if av1Res.VMAF > 0 {
 				av1Summary += fmt.Sprintf(" · VMAF %.1f", av1Res.VMAF)
@@ -238,8 +287,8 @@ func BuildAdvisorRecommendations(
 		}
 		recs = append(recs, webui.AdvisorRecommendation{
 			ID:            "archive_av1",
-			Title:         "🏆 Archive AV1 (Gain de place maximal)",
-			Subtitle:      fmt.Sprintf("%s + Auto-VMAF (cible 95 / min 92)", bestAV1),
+			Title:         "🏆 Archive AV1 (Maximum space savings)",
+			Subtitle:      fmt.Sprintf("%s + Auto-VMAF (target 95 / min 92)", bestAV1),
 			Encoder:       bestAV1,
 			QualityPreset: "auto_vmaf",
 			TargetVMAF:    95.0,
@@ -250,6 +299,26 @@ func BuildAdvisorRecommendations(
 		})
 	}
 	return recs
+}
+
+func parallelJobsLabel(n int) string {
+	if n == 1 {
+		return "1 parallel job"
+	}
+	return fmt.Sprintf("%d parallel jobs", n)
+}
+
+func formatAdvisorThroughput(encName string, res webui.AdvisorEncoderResult, par int) string {
+	if res.FPS <= 0 {
+		return fmt.Sprintf("%s · %s", encName, parallelJobsLabel(par))
+	}
+	if par > 1 && res.ParallelFPS > 0 {
+		if res.ParallelGainPct >= 1 {
+			return fmt.Sprintf("%.0f fps total across %s (+%.0f%% vs 1 job)", res.ParallelFPS, parallelJobsLabel(par), res.ParallelGainPct)
+		}
+		return fmt.Sprintf("%.0f fps total across %s", res.ParallelFPS, parallelJobsLabel(par))
+	}
+	return fmt.Sprintf("%.0f fps (%.1fx realtime) · %s", res.FPS, res.SpeedX, parallelJobsLabel(par))
 }
 
 func generateAdvisorReference(ctx context.Context, ffmpegExe, outPath string) error {

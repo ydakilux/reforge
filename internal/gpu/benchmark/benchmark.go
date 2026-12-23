@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"time"
 
@@ -17,14 +18,15 @@ import (
 )
 
 const (
-	benchmarkDuration = 20
-	benchmarkWidth    = 1920
-	benchmarkHeight   = 1080
-	benchmarkRate     = 30
-	totalFrames       = benchmarkDuration * benchmarkRate
-	runTimeout        = 90 * time.Second
-	cacheMaxAge       = 30 * 24 * time.Hour
-	runsPerEncoder    = 3
+	benchmarkDuration    = 20
+	benchmarkWidth       = 1920
+	benchmarkHeight      = 1080
+	benchmarkRate        = 30
+	totalFrames          = benchmarkDuration * benchmarkRate
+	runTimeout           = 90 * time.Second
+	cacheMaxAge          = 30 * 24 * time.Hour
+	runsPerEncoder       = 3
+	minParallelGainRatio = 1.05
 )
 
 // cpuEncoders lists encoders that should be skipped during GPU benchmarks.
@@ -279,6 +281,157 @@ func RunParallelSweep(ffmpegPath, encoder string, maxParallel int, qualityArgs [
 	logger.Infof("└──────────────┴──────────────┴───────────────────────┘")
 	logger.Infof("► Best setting: %d parallel job(s) @ %.1f FPS", result.BestParallelism, result.BestFPS)
 
+	return result, nil
+}
+
+// FileParallelSweepOptions configures RunFileParallelSweep for fast real-clip
+// GPU parallelism measurement (used by the PC Hardware Advisor).
+type FileParallelSweepOptions struct {
+	FFmpegPath      string
+	InputPath       string
+	FramesPerStream int // total frames encoded per stream (including StreamLoop repeats)
+	StreamLoop      int // ffmpeg -stream_loop value (0 = single pass, 1 = 2x clip)
+	Encoder         string
+	MaxParallel     int
+	QualityArgs     []string
+	Logger          *logrus.Logger
+}
+
+// SelectBestParallelism picks the highest parallelism level whose combined FPS
+// improves upon the previous best by at least minGainRatio (e.g. 1.05 for +5%).
+// Levels are evaluated in ascending order 1..maxN so extra sessions are only
+// recommended when they deliver a meaningful throughput increase.
+func SelectBestParallelism(runs map[int]BenchmarkResult, maxN int, minGainRatio float64) (int, float64) {
+	if minGainRatio < 1.0 {
+		minGainRatio = 1.0
+	}
+	bestN := 0
+	bestFPS := 0.0
+	for n := 1; n <= maxN; n++ {
+		r, ok := runs[n]
+		if !ok || r.FPS <= 0 {
+			continue
+		}
+		if bestN == 0 || r.FPS >= bestFPS*minGainRatio {
+			bestN = n
+			bestFPS = r.FPS
+		}
+	}
+	return bestN, bestFPS
+}
+
+func runFileParallelStreams(ctx context.Context, opts FileParallelSweepOptions, n int) (*BenchmarkResult, error) {
+	type streamResult struct {
+		err error
+	}
+
+	results := make([]streamResult, n)
+	var wg sync.WaitGroup
+	wg.Add(n)
+
+	timeout := 45 * time.Second * time.Duration(n)
+	start := time.Now()
+	for i := 0; i < n; i++ {
+		i := i
+		go func() {
+			defer wg.Done()
+			cmdCtx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+
+			args := []string{"-hide_banner", "-y", "-nostats"}
+			if opts.StreamLoop > 0 {
+				args = append(args, "-stream_loop", strconv.Itoa(opts.StreamLoop))
+			}
+			args = append(args, "-i", opts.InputPath, "-c:v", opts.Encoder)
+			args = append(args, opts.QualityArgs...)
+			args = append(args, "-an", "-sn", "-f", "null", "-")
+
+			cmd := exec.CommandContext(cmdCtx, opts.FFmpegPath, args...)
+			_, err := cmd.CombinedOutput()
+			results[i] = streamResult{err: err}
+		}()
+	}
+	wg.Wait()
+
+	wallMs := time.Since(start).Milliseconds()
+	if wallMs <= 0 {
+		wallMs = 1
+	}
+
+	for i, r := range results {
+		if r.err != nil {
+			return nil, fmt.Errorf("parallel stream %d/%d failed: %w", i+1, n, r.err)
+		}
+	}
+
+	combinedFrames := float64(n * opts.FramesPerStream)
+	fps := combinedFrames / (float64(wallMs) / 1000.0)
+	speedX := fps / float64(benchmarkRate)
+
+	return &BenchmarkResult{
+		Encoder:     opts.Encoder,
+		FPS:         fps,
+		SpeedX:      speedX,
+		WallClockMs: wallMs,
+		Timestamp:   time.Now(),
+	}, nil
+}
+
+// RunFileParallelSweep tests 1..MaxParallel simultaneous GPU encodes of an
+// existing input clip and returns the best parallelism level (requiring at
+// least a 5% throughput gain to justify each additional concurrent session).
+func RunFileParallelSweep(ctx context.Context, opts FileParallelSweepOptions) (*ParallelBenchmarkResult, error) {
+	if opts.FFmpegPath == "" {
+		return nil, fmt.Errorf("ffmpeg not found — check ffmpeg_path in config or add ffmpeg to PATH")
+	}
+	if opts.InputPath == "" {
+		return nil, fmt.Errorf("input clip path is required")
+	}
+	if opts.FramesPerStream <= 0 {
+		return nil, fmt.Errorf("frames per stream must be positive")
+	}
+	maxParallel := opts.MaxParallel
+	if maxParallel < 1 {
+		maxParallel = 1
+	}
+
+	result := &ParallelBenchmarkResult{
+		Encoder:   opts.Encoder,
+		Runs:      make(map[int]BenchmarkResult),
+		Timestamp: time.Now(),
+		CacheKey:  ParallelCacheKey(opts.Encoder),
+	}
+
+	var prevFPS float64
+	for n := 1; n <= maxParallel; n++ {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		r, err := runFileParallelStreams(ctx, opts, n)
+		if err != nil {
+			if n == 1 {
+				return nil, err
+			}
+			if opts.Logger != nil {
+				opts.Logger.Debugf("Quick parallel sweep for %s stopped at n=%d: %v", opts.Encoder, n, err)
+			}
+			break
+		}
+		result.Runs[n] = *r
+		if opts.Logger != nil {
+			opts.Logger.Debugf("Quick parallel sweep %s n=%d: %.1f fps (%dms)", opts.Encoder, n, r.FPS, r.WallClockMs)
+		}
+		// Stop early if throughput clearly regressed (>5% slower than previous level).
+		if n > 1 && prevFPS > 0 && r.FPS < prevFPS*0.95 {
+			break
+		}
+		prevFPS = r.FPS
+	}
+
+	result.BestParallelism, result.BestFPS = SelectBestParallelism(result.Runs, maxParallel, minParallelGainRatio)
+	if result.BestParallelism == 0 {
+		result.BestParallelism = 1
+	}
 	return result, nil
 }
 

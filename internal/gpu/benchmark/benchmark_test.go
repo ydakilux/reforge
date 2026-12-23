@@ -578,3 +578,77 @@ func TestLoadCacheInvalidJSON(t *testing.T) {
 		t.Error("LoadCache should return error for invalid JSON in benchmark cache file")
 	}
 }
+
+func TestSelectBestParallelism(t *testing.T) {
+	tests := []struct {
+		name    string
+		runs    map[int]BenchmarkResult
+		maxN    int
+		wantN   int
+		wantFPS float64
+	}{
+		{
+			name: "diminishing returns stops at 3",
+			runs: map[int]BenchmarkResult{
+				1: {FPS: 233.3},
+				2: {FPS: 300.9}, // +29% over 1 -> pick 2
+				3: {FPS: 320.1}, // +6.4% over 2 -> pick 3
+				4: {FPS: 328.6}, // +2.7% over 3 (<5%) -> stay 3
+			},
+			maxN:    4,
+			wantN:   3,
+			wantFPS: 320.1,
+		},
+		{
+			name: "no meaningful scaling stays at 1",
+			runs: map[int]BenchmarkResult{
+				1: {FPS: 200.0},
+				2: {FPS: 205.0}, // +2.5% (<5%)
+				3: {FPS: 190.0},
+			},
+			maxN:    3,
+			wantN:   1,
+			wantFPS: 200.0,
+		},
+		{
+			name: "linear scaling picks max",
+			runs: map[int]BenchmarkResult{
+				1: {FPS: 150.0},
+				2: {FPS: 280.0},
+				3: {FPS: 340.0},
+				4: {FPS: 380.0},
+			},
+			maxN:    4,
+			wantN:   4,
+			wantFPS: 380.0,
+		},
+		{
+			name:    "empty runs returns zero",
+			runs:    map[int]BenchmarkResult{},
+			maxN:    4,
+			wantN:   0,
+			wantFPS: 0,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			gotN, gotFPS := SelectBestParallelism(tc.runs, tc.maxN, minParallelGainRatio)
+			if gotN != tc.wantN || gotFPS != tc.wantFPS {
+				t.Errorf("SelectBestParallelism() = (%d, %.1f), want (%d, %.1f)", gotN, gotFPS, tc.wantN, tc.wantFPS)
+			}
+		})
+	}
+}
+
+func TestRunFileParallelSweepValidation(t *testing.T) {
+	if _, err := RunFileParallelSweep(t.Context(), FileParallelSweepOptions{}); err == nil {
+		t.Error("expected error when FFmpegPath is empty")
+	}
+	if _, err := RunFileParallelSweep(t.Context(), FileParallelSweepOptions{FFmpegPath: "ffmpeg"}); err == nil {
+		t.Error("expected error when InputPath is empty")
+	}
+	if _, err := RunFileParallelSweep(t.Context(), FileParallelSweepOptions{FFmpegPath: "ffmpeg", InputPath: "clip.mp4"}); err == nil {
+		t.Error("expected error when FramesPerStream <= 0")
+	}
+}

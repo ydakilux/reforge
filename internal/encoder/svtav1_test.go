@@ -96,6 +96,20 @@ func TestAV1GPUEncodersMetadataAndFallback(t *testing.T) {
 	if got := nv.DeviceArgs(1); !reflect.DeepEqual(got, []string{"-gpu", "1"}) {
 		t.Errorf("av1_nvenc DeviceArgs(1) = %v, want [-gpu 1]", got)
 	}
+
+	if got := nv.DefaultQuality("high_quality", 1920); got != 30 {
+		t.Errorf("av1_nvenc high_quality 1080p CQ = %d, want 30", got)
+	}
+	if got := nv.DefaultQuality("balanced", 1920); got != 35 {
+		t.Errorf("av1_nvenc balanced 1080p CQ = %d, want 35", got)
+	}
+	if got := nv.DefaultQuality("space_saver", 1920); got != 40 {
+		t.Errorf("av1_nvenc space_saver 1080p CQ = %d, want 40", got)
+	}
+	lo, hi := nv.SearchBounds()
+	if lo != 20 || hi != 48 {
+		t.Errorf("av1_nvenc SearchBounds() = (%d, %d), want (20, 48)", lo, hi)
+	}
 }
 
 func TestSvtAV1IsAvailableRealFFmpeg(t *testing.T) {

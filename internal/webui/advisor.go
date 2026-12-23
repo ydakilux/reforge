@@ -3,17 +3,19 @@ package webui
 // AdvisorEncoderResult holds the measured speed, output size, and VMAF score of
 // one candidate encoder tested on the host PC.
 type AdvisorEncoderResult struct {
-	Encoder       string  `json:"encoder"`
-	Label         string  `json:"label"`
-	Kind          string  `json:"kind"` // "GPU" or "CPU"
-	FPS           float64 `json:"fps"`
-	SpeedX        float64 `json:"speedX"`
-	OutputBytes   int64   `json:"outputBytes"`
-	SizeVsRefPct  float64 `json:"sizeVsRefPct"`
-	SizeVsHevcPct float64 `json:"sizeVsHevcPct"`
-	VMAF          float64 `json:"vmaf"`
-	ParallelJobs  int     `json:"parallelJobs"`
-	Error         string  `json:"error,omitempty"`
+	Encoder         string  `json:"encoder"`
+	Label           string  `json:"label"`
+	Kind            string  `json:"kind"` // "GPU" or "CPU"
+	FPS             float64 `json:"fps"`
+	SpeedX          float64 `json:"speedX"`
+	OutputBytes     int64   `json:"outputBytes"`
+	SizeVsRefPct    float64 `json:"sizeVsRefPct"`
+	SizeVsHevcPct   float64 `json:"sizeVsHevcPct"`
+	VMAF            float64 `json:"vmaf"`
+	ParallelJobs    int     `json:"parallelJobs"`
+	ParallelFPS     float64 `json:"parallelFps,omitempty"`
+	ParallelGainPct float64 `json:"parallelGainPct,omitempty"`
+	Error           string  `json:"error,omitempty"`
 }
 
 // AdvisorRecommendation represents a concrete 1-click config profile tailored

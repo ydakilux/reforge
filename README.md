@@ -206,7 +206,7 @@ Running `reforge.exe` with no arguments opens an interactive launcher menu inste
 
 - **Start conversion** — fall through to the normal conversion flow (Express Mode asks only for folder and output drive when defaults are saved)
 - **Web remote server** — start `reforge serve`
-- **Test PC & Recommend** — benchmark this PC's encoders (~10s) and apply the recommended Fast GPU or Archive AV1 profile to `reforge.json`
+- **Test PC & Recommend** — benchmark this PC's encoders (~20–30s: 1080p speed, VMAF, and 1–4 stream GPU parallelism sweep cached to `benchmark_cache.json`) and apply the recommended Fast GPU or Archive AV1 profile to `reforge.json`
 - **Recent runs** — open the two-pane runs browser (Tab to switch pane, PgUp/PgDn to scroll, Esc to return)
 - **Stats / Errors / Recent / Not beneficial / Formats / Space saved / Dashboard** — same output as the subcommands below, rendered into a scrollable viewport
 - **Quit**

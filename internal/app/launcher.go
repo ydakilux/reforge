@@ -289,6 +289,7 @@ func (m launcherModel) updateView(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 						m.advisorStatus = fmt.Sprintf("✓ Saved \"%s\" to %s", rec.Title, cfgPath)
 					}
 					m.vp.SetContent(renderAdvisorText(m.advisorReport, m.advisorStatus))
+					m.vp.GotoBottom()
 				}
 				return m, nil
 			}
@@ -321,7 +322,7 @@ func (m launcherModel) activate() (tea.Model, tea.Cmd) {
 		m.viewTitle = choice.label
 		m.advisorReport = nil
 		m.advisorStatus = ""
-		m.vp.SetContent("Testing this PC's encoders (4s 1080p encode + VMAF check)...\n\nPlease wait (~10 seconds)...")
+		m.vp.SetContent("Testing this PC's encoders (4s 1080p encode, VMAF check, and 1–4 GPU parallel sweep)...\n\nPlease wait (~20–30 seconds)...")
 		m.vp.GotoTop()
 		m.state = launcherStateView
 		return m, runAdvisorCmd()
@@ -478,8 +479,8 @@ func renderAdvisorText(rep *webui.AdvisorReport, statusMsg string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "CPU logical threads: %d   |   VMAF supported: %v   |   Test duration: %.1fs\n\n",
 		rep.CPUCores, rep.HasVMAF, float64(rep.DurationMs)/1000.0)
-	fmt.Fprintf(&b, "%-14s %-6s %-18s %-18s %-7s %s\n", "Encoder", "Type", "Speed", "4s 1080p Size", "VMAF", "Parallel")
-	b.WriteString(strings.Repeat("─", 74) + "\n")
+	fmt.Fprintf(&b, "%-14s %-6s %-18s %-26s %-7s %s\n", "Encoder", "Type", "1-Job Speed", "4s 1080p Size", "VMAF", "Parallel Throughput")
+	b.WriteString(strings.Repeat("─", 108) + "\n")
 	for _, r := range rep.Results {
 		if r.Error != "" {
 			fmt.Fprintf(&b, "%-14s %-6s ERROR: %s\n", r.Encoder, r.Kind, r.Error)
@@ -487,21 +488,35 @@ func renderAdvisorText(rep *webui.AdvisorReport, statusMsg string) string {
 		}
 		speed := fmt.Sprintf("%.1f fps (%.1fx)", r.FPS, r.SpeedX)
 		size := fmt.Sprintf("%.2f MB", float64(r.OutputBytes)/(1024*1024))
-		if r.SizeVsHevcPct < -0.5 || r.SizeVsHevcPct > 0.5 {
-			size += fmt.Sprintf(" (%+.0f%%)", r.SizeVsHevcPct)
+		if r.Encoder == rep.BestHEVC {
+			size += " (HEVC baseline)"
+		} else if r.SizeVsHevcPct < -0.5 || r.SizeVsHevcPct > 0.5 {
+			size += fmt.Sprintf(" (%+.0f%% vs HEVC)", r.SizeVsHevcPct)
 		}
 		vmaf := "—"
 		if r.VMAF > 0 {
 			vmaf = fmt.Sprintf("%.1f", r.VMAF)
 		}
-		fmt.Fprintf(&b, "%-14s %-6s %-18s %-18s %-7s %d job(s)\n", r.Encoder, r.Kind, speed, size, vmaf, r.ParallelJobs)
+		par := "1 job"
+		if r.ParallelJobs > 1 {
+			par = fmt.Sprintf("%d jobs", r.ParallelJobs)
+			if r.ParallelFPS > 0 {
+				if r.ParallelGainPct >= 1 {
+					par = fmt.Sprintf("%d jobs (%.0f fps total, +%.0f%% vs 1 job)", r.ParallelJobs, r.ParallelFPS, r.ParallelGainPct)
+				} else {
+					par = fmt.Sprintf("%d jobs (%.0f fps total)", r.ParallelJobs, r.ParallelFPS)
+				}
+			}
+		}
+		fmt.Fprintf(&b, "%-14s %-6s %-18s %-26s %-7s %s\n", r.Encoder, r.Kind, speed, size, vmaf, par)
 	}
 	b.WriteString("\nRecommended profiles (press [1] or [2] to save to reforge.json):\n\n")
 	for i, rec := range rep.Recommendations {
 		fmt.Fprintf(&b, "  [%d] %s\n      %s\n      %s\n\n", i+1, rec.Title, rec.Subtitle, rec.Summary)
 	}
 	if statusMsg != "" {
-		b.WriteString(statusMsg + "\n")
+		b.WriteString(statusMsg + "\n\n")
+		b.WriteString("Press [Enter], [Esc], or [q] to return to the main menu.\n")
 	}
 	return b.String()
 }
