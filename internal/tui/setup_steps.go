@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -10,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/ydakilux/reforge/internal/fileutil"
+	"github.com/ydakilux/reforge/internal/i18n"
 )
 
 func (m setupModel) updateStepStartup(msg tea.KeyMsg) (setupModel, tea.Cmd) {
@@ -50,13 +50,13 @@ func (m setupModel) availablePresetOptions() []presetOption {
 		opts = append(opts, presetOption{
 			id:    "auto_vmaf",
 			label: "Auto-VMAF 95",
-			desc:  "Automatically finds the smallest file keeping identical cinema quality (recommended)",
+			desc:  i18n.T("Automatically finds the smallest file keeping identical cinema quality (recommended)"),
 		})
 	}
 	opts = append(opts,
-		presetOption{id: "high_quality", label: "High Quality", desc: "Fixed low CRF/CQ prioritizing visual transparency"},
-		presetOption{id: "balanced", label: "Balanced", desc: "Good balance between quality and size reduction"},
-		presetOption{id: "space_saver", label: "Space Saver", desc: "Aggressive compression for maximum disk space"},
+		presetOption{id: "high_quality", label: i18n.T("High Quality"), desc: i18n.T("Fixed low CRF/CQ prioritizing visual transparency")},
+		presetOption{id: "balanced", label: i18n.T("Balanced"), desc: i18n.T("Good balance between quality and size reduction")},
+		presetOption{id: "space_saver", label: i18n.T("Space Saver"), desc: i18n.T("Aggressive compression for maximum disk space")},
 	)
 	return opts
 }
@@ -389,18 +389,18 @@ func (m *setupModel) computeSpaceRisks(outputDrive string) []driveSpaceRisk {
 func (m setupModel) viewStepDriveSpaceWarn(w int) string {
 	var b strings.Builder
 	b.WriteString(m.renderAnsweredAbove())
-	b.WriteString(setupStyleWarn.Render("⚠  Destination may run out of space") + "\n\n")
+	b.WriteString(setupStyleWarn.Render(i18n.T("⚠  Destination may run out of space")) + "\n\n")
 
 	if m.answers.OutputDrive == "" {
-		b.WriteString(setupStyleHint.Render("  You chose to keep the source drive(s) as output.") + "\n")
+		b.WriteString(setupStyleHint.Render(i18n.T("  You chose to keep the source drive(s) as output.")) + "\n")
 	} else {
-		b.WriteString(setupStyleHint.Render(fmt.Sprintf("  Output drive: %s", m.answers.OutputDrive)) + "\n")
+		b.WriteString(setupStyleHint.Render(i18n.T("  Output drive: %s", m.answers.OutputDrive)) + "\n")
 	}
-	b.WriteString(setupStyleHint.Render("  Worst-case estimate assumes converted files are the same size as the source.") + "\n")
-	b.WriteString(setupStyleHint.Render("  Compressed output (HEVC/AV1) is usually smaller, but this is not guaranteed.") + "\n\n")
+	b.WriteString(setupStyleHint.Render(i18n.T("  Worst-case estimate assumes converted files are the same size as the source.")) + "\n")
+	b.WriteString(setupStyleHint.Render(i18n.T("  Compressed output (HEVC/AV1) is usually smaller, but this is not guaranteed.")) + "\n\n")
 
 	for _, r := range m.spaceRisks {
-		short := fmt.Sprintf("  %s  free %s   need up to %s   shortfall %s",
+		short := i18n.T("  %s  free %s   need up to %s   shortfall %s",
 			r.root,
 			fileutil.FormatBytes(r.freeBytes),
 			fileutil.FormatBytes(r.needBytes),
@@ -410,8 +410,8 @@ func (m setupModel) viewStepDriveSpaceWarn(w int) string {
 	}
 
 	b.WriteString("\n")
-	b.WriteString(setupStyleHint.Render("  Proceed anyway?") + "\n")
-	b.WriteString(setupStyleHint.Render("  [y] Yes — proceed   [n / Backspace] Back to drive selection   [Esc] cancel") + "\n")
+	b.WriteString(setupStyleHint.Render(i18n.T("  Proceed anyway?")) + "\n")
+	b.WriteString(setupStyleHint.Render(i18n.T("  [y] Yes — proceed   [n / Backspace] Back to drive selection   [Esc] cancel")) + "\n")
 	return b.String()
 }
 

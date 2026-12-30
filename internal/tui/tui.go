@@ -34,6 +34,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"golang.org/x/term"
 
+	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/progress"
 )
 
@@ -762,9 +763,9 @@ func (m model) renderInner() string {
 	var logLabel string
 	if m.userScrolled && m.vpReady {
 		pct := m.vp.ScrollPercent()
-		logLabel = fmt.Sprintf("Log  %d%%", int(pct*100))
+		logLabel = i18n.T("Log  %d%%", int(pct*100))
 	} else {
-		logLabel = "Log"
+		logLabel = i18n.T("Log")
 	}
 	sep := m.renderSectionSep(logLabel, w)
 	b.WriteString(sep + "\n")
@@ -801,24 +802,24 @@ func (m model) renderControlBar(w int) string {
 	switch {
 	case m.summaryReady:
 		if m.webURL != "" {
-			status = styleLogOK.Render("✓ Done — Web UI still active (add batches in browser) · [Esc/q] Exit")
+			status = styleLogOK.Render(i18n.T("✓ Done — Web UI still active (add batches in browser) · [Esc/q] Exit"))
 		} else {
-			status = styleLogOK.Render("✓ Conversion complete — [Esc/Enter/q] Exit  ↑↓/PgUp/PgDn scroll")
+			status = styleLogOK.Render(i18n.T("✓ Conversion complete — [Esc/Enter/q] Exit  ↑↓/PgUp/PgDn scroll"))
 		}
 	case m.confirmQuit:
-		status = styleLogErr.Render("⚠  Cancel all conversions now?  [y] yes, cancel   [any other key] keep going")
+		status = styleLogErr.Render(i18n.T("⚠  Cancel all conversions now?  [y] yes, cancel   [any other key] keep going"))
 	case m.stopKind == StopKindNow:
-		status = styleLogErr.Render("⛔ Cancelling — waiting for FFmpeg to stop…")
+		status = styleLogErr.Render(i18n.T("⛔ Cancelling — waiting for FFmpeg to stop…"))
 	case m.stopKind == StopKindAfterCurrent:
-		status = styleLogDiscard.Render("⏹  Finishing current files, then stopping…  [q] cancel now")
+		status = styleLogDiscard.Render(i18n.T("⏹  Finishing current files, then stopping…  [q] cancel now"))
 	case m.paused:
-		status = styleTimer.Render("⏸  Paused — [p] resume  [e] " + actHint + "  [s] finish current  [q] cancel")
+		status = styleTimer.Render(i18n.T("⏸  Paused — [p] resume  [e] %s  [s] finish current  [q] cancel", actHint))
 	case m.autoPaused:
-		status = styleLogDiscard.Render(fmt.Sprintf("⏸  Auto-paused (PC in use, resumes after %dm idle) — [p] resume  [e] %s  [q] cancel", mins, actHint))
+		status = styleLogDiscard.Render(i18n.T("⏸  Auto-paused (PC in use, resumes after %dm idle) — [p] resume  [e] %s  [q] cancel", mins, actHint))
 	case m.userScrolled:
-		status = styleMuted.Render("[p] pause  [e] " + actHint + "  [s] finish  [q] cancel  ↑↓ scroll  [G] follow")
+		status = styleMuted.Render(i18n.T("[p] pause  [e] %s  [s] finish  [q] cancel  ↑↓ scroll  [G] follow", actHint))
 	default:
-		status = styleMuted.Render("[p] pause  [e] " + actHint + "  [s] finish current  [q] cancel now  ↑↓ scroll")
+		status = styleMuted.Render(i18n.T("[p] pause  [e] %s  [s] finish current  [q] cancel now  ↑↓ scroll", actHint))
 	}
 	// Pad/truncate to width
 	sw := lipgloss.Width(status)
@@ -858,7 +859,7 @@ func (m model) renderJob(js *jobState, w int) string {
 	// Build the right-hand side first so we can measure its true rendered
 	// width and give the bar exactly the remaining columns.
 	pctStr := stylePct.Render(fmt.Sprintf("%d%%", js.pct))
-	elapsedStr := styleElapsed.Render("elapsed " + fmtDuration(m.jobElapsed(js)))
+	elapsedStr := styleElapsed.Render(i18n.T("elapsed %s", fmtDuration(m.jobElapsed(js))))
 	etaStr := styleETA.Render("ETA " + m.jobETA(js))
 	right := pctStr + "  " + elapsedStr + "  " + etaStr
 	const sep = "  " // gap between bar and right side
@@ -1330,7 +1331,7 @@ func (u *UI) StartJob(label string, fileNum, totalFiles, heightP int, totalSecon
 	id := u.nextID.Add(1)
 	u.notify(func(o Observer) { o.OnJobStart(id, label, fileNum, totalFiles, heightP, totalSeconds) })
 	if u.plain {
-		fmt.Fprintf(u.plainW, "[%d/%d] Converting: %s (%dp)\n", fileNum, totalFiles, label, heightP)
+		fmt.Fprint(u.plainW, i18n.T("[%d/%d] Converting: %s (%dp)\n", fileNum, totalFiles, label, heightP))
 		return id
 	}
 	u.prog.Send(msgJobStart{

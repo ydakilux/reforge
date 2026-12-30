@@ -6,6 +6,7 @@ import (
 
 	"github.com/ydakilux/reforge/internal/activity"
 	cfgpkg "github.com/ydakilux/reforge/internal/config"
+	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/types"
 	"github.com/ydakilux/reforge/internal/webui"
 )
@@ -93,4 +94,18 @@ func (s *liveConfigStore) save(dto webui.ConfigDTO) (types.Config, bool, error) 
 	}
 	restartReq := next.Web.ListenAddr != prevAddr || next.Web.Enabled != prevEnabled || next.Web.AuthToken != prevToken
 	return next, restartReq, nil
+}
+
+// setLanguage saves the display language and applies it at once.
+func (s *liveConfigStore) setLanguage(lang string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.cfg
+	next.Language = lang
+	if err := cfgpkg.SaveConfig(s.path, next); err != nil {
+		return err
+	}
+	s.cfg = next
+	i18n.Set(lang)
+	return nil
 }

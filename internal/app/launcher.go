@@ -30,6 +30,7 @@ import (
 	cfgpkg "github.com/ydakilux/reforge/internal/config"
 	"github.com/ydakilux/reforge/internal/dashboard"
 	"github.com/ydakilux/reforge/internal/database"
+	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/quality"
 	"github.com/ydakilux/reforge/internal/webui"
 )
@@ -80,7 +81,7 @@ func RunLauncher() LauncherResult {
 		p := tea.NewProgram(m, tea.WithAltScreen())
 		final, err := p.Run()
 		if err != nil {
-			fmt.Println("launcher error:", err)
+			fmt.Println(i18n.T("launcher error:"), err)
 			return LauncherQuit
 		}
 		fm, ok := final.(launcherModel)
@@ -126,6 +127,7 @@ const (
 	actionFormats
 	actionSpaceSaved
 	actionDashboard
+	actionLanguage
 	actionQuit
 )
 
@@ -136,17 +138,18 @@ type launcherChoice struct {
 }
 
 var launcherChoices = []launcherChoice{
-	{"Start conversion", "Pick folders and convert videos to HEVC or AV1", actionStartConversion},
-	{"Web remote server", "Start HTTP/SSE server for remote control & launching", actionWebServer},
-	{"Test PC & Recommend", "Benchmark encoders and save best profile to reforge.json", actionAdvisor},
-	{"Stats", "Aggregate conversion statistics", actionStats},
-	{"Recent runs", "Browse previous conversion runs", actionRecent},
-	{"Errors", "List failed conversions", actionErrors},
-	{"Not beneficial", "Conversions where the output was larger", actionNotBeneficial},
-	{"Formats", "Source-format breakdown", actionFormats},
-	{"Space saved", "Total space saved (all time)", actionSpaceSaved},
-	{"Dashboard", "Generate HTML dashboard and open in browser", actionDashboard},
-	{"Quit", "Exit reforge", actionQuit},
+	{i18n.N("Start conversion"), i18n.N("Pick folders and convert videos to HEVC or AV1"), actionStartConversion},
+	{i18n.N("Web remote server"), i18n.N("Start HTTP/SSE server for remote control & launching"), actionWebServer},
+	{i18n.N("Test PC & Recommend"), i18n.N("Benchmark encoders and save best profile to reforge.json"), actionAdvisor},
+	{i18n.N("Stats"), i18n.N("Aggregate conversion statistics"), actionStats},
+	{i18n.N("Recent runs"), i18n.N("Browse previous conversion runs"), actionRecent},
+	{i18n.N("Errors"), i18n.N("List failed conversions"), actionErrors},
+	{i18n.N("Not beneficial"), i18n.N("Conversions where the output was larger"), actionNotBeneficial},
+	{i18n.N("Formats"), i18n.N("Source-format breakdown"), actionFormats},
+	{i18n.N("Space saved"), i18n.N("Total space saved (all time)"), actionSpaceSaved},
+	{i18n.N("Dashboard"), i18n.N("Generate HTML dashboard and open in browser"), actionDashboard},
+	{i18n.N("Language"), "English / Français", actionLanguage},
+	{i18n.N("Quit"), i18n.N("Exit reforge"), actionQuit},
 }
 
 type launcherModel struct {
@@ -203,7 +206,7 @@ func (m launcherModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case msgAdvisorDone:
 		if msg.err != nil {
 			m.advisorReport = nil
-			m.vp.SetContent(fmt.Sprintf("Benchmark failed:\n\n  %v\n", msg.err))
+			m.vp.SetContent(i18n.T("Benchmark failed:\n\n  %v\n", msg.err))
 		} else {
 			m.advisorReport = msg.report
 			m.advisorStatus = ""
@@ -284,9 +287,9 @@ func (m launcherModel) updateView(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				if exePath, err := os.Executable(); err == nil {
 					cfgPath := filepath.Join(filepath.Dir(exePath), "reforge.json")
 					if _, serr := applyAdvisorRecommendationToDisk(cfgPath, rec); serr != nil {
-						m.advisorStatus = fmt.Sprintf("Error saving config: %v", serr)
+						m.advisorStatus = i18n.T("Error saving config: %v", serr)
 					} else {
-						m.advisorStatus = fmt.Sprintf("✓ Saved \"%s\" to %s", rec.Title, cfgPath)
+						m.advisorStatus = i18n.T("✓ Saved \"%s\" to %s", rec.Title, cfgPath)
 					}
 					m.vp.SetContent(renderAdvisorText(m.advisorReport, m.advisorStatus))
 					m.vp.GotoBottom()
@@ -318,16 +321,23 @@ func (m launcherModel) activate() (tea.Model, tea.Cmd) {
 		// Hand off to the runs browser via RunLauncher's outer loop.
 		m.result = launcherOpenRunsBrowser
 		return m, tea.Quit
+	case actionLanguage:
+		if err := toggleSavedLanguage(); err != nil {
+			m.viewTitle = i18n.T(choice.label)
+			m.vp.SetContent(i18n.T("Error saving config: %v", err))
+			m.state = launcherStateView
+		}
+		return m, nil
 	case actionAdvisor:
-		m.viewTitle = choice.label
+		m.viewTitle = i18n.T(choice.label)
 		m.advisorReport = nil
 		m.advisorStatus = ""
-		m.vp.SetContent("Testing this PC's encoders (4s 1080p encode, VMAF check, and 1–4 GPU parallel sweep)...\n\nPlease wait (~20–30 seconds)...")
+		m.vp.SetContent(i18n.T("Testing this PC's encoders (4s 1080p encode, VMAF check, and 1–4 GPU parallel sweep)...\n\nPlease wait (~20–30 seconds)..."))
 		m.vp.GotoTop()
 		m.state = launcherStateView
 		return m, runAdvisorCmd()
 	default:
-		m.viewTitle = choice.label
+		m.viewTitle = i18n.T(choice.label)
 		m.vp.SetContent(m.runAction(choice.action))
 		m.vp.GotoTop()
 		m.state = launcherStateView
@@ -338,11 +348,11 @@ func (m launcherModel) activate() (tea.Model, tea.Cmd) {
 // runAction executes a read-only action and returns its captured output.
 func (m launcherModel) runAction(a launcherAction) string {
 	if m.store == nil {
-		msg := "Database unavailable.\n\nThe database file could not be opened:\n  " + defaultDBPath()
+		msg := i18n.T("Database unavailable.\n\nThe database file could not be opened:\n  %s", defaultDBPath())
 		if m.storeErr != "" {
-			msg += "\n\nReason:\n  " + m.storeErr
+			msg += i18n.T("\n\nReason:\n  %s", m.storeErr)
 		} else {
-			msg += "\n\nNo conversions have been recorded yet."
+			msg += i18n.T("\n\nNo conversions have been recorded yet.")
 		}
 		return msg
 	}
@@ -368,15 +378,15 @@ func (m launcherModel) runAction(a launcherAction) string {
 			err = derr
 			break
 		}
-		fmt.Fprintf(&buf, "Dashboard generated: %s\n\n", outPath)
+		fmt.Fprint(&buf, i18n.T("Dashboard generated: %s\n\n", outPath))
 		if oerr := openURL(outPath); oerr != nil {
-			fmt.Fprintf(&buf, "Could not open browser: %v\n", oerr)
+			fmt.Fprint(&buf, i18n.T("Could not open browser: %v\n", oerr))
 		} else {
-			fmt.Fprintln(&buf, "Opened in your default browser.")
+			fmt.Fprintln(&buf, i18n.T("Opened in your default browser."))
 		}
 	}
 	if err != nil {
-		fmt.Fprintf(&buf, "Error: %v\n", err)
+		fmt.Fprint(&buf, i18n.T("Error: %v\n", err))
 	}
 	return buf.String()
 }
@@ -419,7 +429,7 @@ func (m launcherModel) View() string {
 	var b strings.Builder
 	b.WriteString(launcherStyleTitle.Render("Reforge") +
 		launcherStyleHint.Render(" v"+AppVersion) +
-		launcherStyleTitle.Render("  —  Main Menu") + "\n\n")
+		launcherStyleTitle.Render(i18n.T("  —  Main Menu")) + "\n\n")
 
 	switch m.state {
 	case launcherStateMenu:
@@ -433,7 +443,7 @@ func (m launcherModel) View() string {
 
 func (m launcherModel) viewMenu() string {
 	var b strings.Builder
-	b.WriteString(launcherStyleHint.Render("  [↑/k] [↓/j] navigate   [Enter] select   [1-9] shortcut   [q/Esc] quit") + "\n\n")
+	b.WriteString(launcherStyleHint.Render(i18n.T("  [↑/k] [↓/j] navigate   [Enter] select   [1-9] shortcut   [q/Esc] quit")) + "\n\n")
 	for i, c := range launcherChoices {
 		cursor := "  "
 		labelStyle := launcherStyleItem
@@ -442,9 +452,9 @@ func (m launcherModel) viewMenu() string {
 			labelStyle = launcherStyleItemSel
 		}
 		num := fmt.Sprintf("%d. ", i+1)
-		line := cursor + launcherStyleHint.Render(num) + labelStyle.Render(c.label)
+		line := cursor + launcherStyleHint.Render(num) + labelStyle.Render(i18n.T(c.label))
 		if c.hint != "" {
-			line += launcherStyleItemHint.Render("  — " + c.hint)
+			line += launcherStyleItemHint.Render("  — " + i18n.T(c.hint))
 		}
 		b.WriteString(line + "\n")
 	}
@@ -454,7 +464,7 @@ func (m launcherModel) viewMenu() string {
 func (m launcherModel) viewReport() string {
 	var b strings.Builder
 	b.WriteString(launcherStyleHeader.Render("  "+m.viewTitle) + "\n")
-	b.WriteString(launcherStyleHint.Render("  [↑/↓ / PgUp/PgDn] scroll   [Esc/q/Enter] back to menu   [Ctrl+C] quit") + "\n\n")
+	b.WriteString(launcherStyleHint.Render(i18n.T("  [↑/↓ / PgUp/PgDn] scroll   [Esc/q/Enter] back to menu   [Ctrl+C] quit")) + "\n\n")
 	if m.viewReady {
 		b.WriteString(m.vp.View())
 	}
@@ -477,21 +487,22 @@ func (m launcherModel) viewportSize() (int, int) {
 
 func renderAdvisorText(rep *webui.AdvisorReport, statusMsg string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "CPU logical threads: %d   |   VMAF supported: %v   |   Test duration: %.1fs\n\n",
-		rep.CPUCores, rep.HasVMAF, float64(rep.DurationMs)/1000.0)
-	fmt.Fprintf(&b, "%-14s %-6s %-18s %-26s %-7s %s\n", "Encoder", "Type", "1-Job Speed", "4s 1080p Size", "VMAF", "Parallel Throughput")
+	fmt.Fprint(&b, i18n.T("CPU logical threads: %d   |   VMAF supported: %v   |   Test duration: %.1fs\n\n",
+		rep.CPUCores, rep.HasVMAF, float64(rep.DurationMs)/1000.0))
+	fmt.Fprintf(&b, "%-14s %-6s %-18s %-26s %-7s %s\n",
+		i18n.T("Encoder"), i18n.T("Type"), i18n.T("1-Job Speed"), i18n.T("4s 1080p Size"), "VMAF", i18n.T("Parallel Throughput"))
 	b.WriteString(strings.Repeat("─", 108) + "\n")
 	for _, r := range rep.Results {
 		if r.Error != "" {
-			fmt.Fprintf(&b, "%-14s %-6s ERROR: %s\n", r.Encoder, r.Kind, r.Error)
+			fmt.Fprint(&b, i18n.T("%-14s %-6s ERROR: %s\n", r.Encoder, r.Kind, r.Error))
 			continue
 		}
 		speed := fmt.Sprintf("%.1f fps (%.1fx)", r.FPS, r.SpeedX)
 		size := fmt.Sprintf("%.2f MB", float64(r.OutputBytes)/(1024*1024))
 		if r.Encoder == rep.BestHEVC {
-			size += " (HEVC baseline)"
+			size += i18n.T(" (HEVC baseline)")
 		} else if r.SizeVsHevcPct < -0.5 || r.SizeVsHevcPct > 0.5 {
-			size += fmt.Sprintf(" (%+.0f%% vs HEVC)", r.SizeVsHevcPct)
+			size += i18n.T(" (%+.0f%% vs HEVC)", r.SizeVsHevcPct)
 		}
 		vmaf := "—"
 		if r.VMAF > 0 {
@@ -499,24 +510,24 @@ func renderAdvisorText(rep *webui.AdvisorReport, statusMsg string) string {
 		}
 		par := "1 job"
 		if r.ParallelJobs > 1 {
-			par = fmt.Sprintf("%d jobs", r.ParallelJobs)
+			par = i18n.T("%d jobs", r.ParallelJobs)
 			if r.ParallelFPS > 0 {
 				if r.ParallelGainPct >= 1 {
-					par = fmt.Sprintf("%d jobs (%.0f fps total, +%.0f%% vs 1 job)", r.ParallelJobs, r.ParallelFPS, r.ParallelGainPct)
+					par = i18n.T("%d jobs (%.0f fps total, +%.0f%% vs 1 job)", r.ParallelJobs, r.ParallelFPS, r.ParallelGainPct)
 				} else {
-					par = fmt.Sprintf("%d jobs (%.0f fps total)", r.ParallelJobs, r.ParallelFPS)
+					par = i18n.T("%d jobs (%.0f fps total)", r.ParallelJobs, r.ParallelFPS)
 				}
 			}
 		}
 		fmt.Fprintf(&b, "%-14s %-6s %-18s %-26s %-7s %s\n", r.Encoder, r.Kind, speed, size, vmaf, par)
 	}
-	b.WriteString("\nRecommended profiles (press [1] or [2] to save to reforge.json):\n\n")
+	b.WriteString(i18n.T("\nRecommended profiles (press [1] or [2] to save to reforge.json):\n\n"))
 	for i, rec := range rep.Recommendations {
 		fmt.Fprintf(&b, "  [%d] %s\n      %s\n      %s\n\n", i+1, rec.Title, rec.Subtitle, rec.Summary)
 	}
 	if statusMsg != "" {
 		b.WriteString(statusMsg + "\n\n")
-		b.WriteString("Press [Enter], [Esc], or [q] to return to the main menu.\n")
+		b.WriteString(i18n.T("Press [Enter], [Esc], or [q] to return to the main menu.\n"))
 	}
 	return b.String()
 }

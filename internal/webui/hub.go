@@ -11,6 +11,7 @@ import (
 	"github.com/ydakilux/reforge/internal/activity"
 	"github.com/ydakilux/reforge/internal/database"
 	"github.com/ydakilux/reforge/internal/fileutil"
+	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/progress"
 	"github.com/ydakilux/reforge/internal/tui"
 	"github.com/ydakilux/reforge/internal/types"
@@ -121,6 +122,7 @@ type LogEntry struct {
 // Snapshot is the complete real-time state payload sent over GET /api/status and SSE.
 type Snapshot struct {
 	Version       string                       `json:"version"`
+	Language      string                       `json:"language"`
 	Mode          string                       `json:"mode"` // "companion" or "serve"
 	State         RunState                     `json:"state"`
 	CanControl    bool                         `json:"canControl"`
@@ -313,11 +315,11 @@ func (h *Hub) SetActivityStatus(st activity.Status) {
 		if prevEff != "" && prevEff != st.Effective {
 			switch st.Effective {
 			case "eco_throttled":
-				h.appendLogLocked("🌙 Activité PC détectée — passage en mode Eco discret (priorité basse, 1 job)", "info")
+				h.appendLogLocked(i18n.T("🌙 PC in use — switching to quiet Eco mode (low priority, 1 job)"), "info")
 			case "auto_paused":
-				h.appendLogLocked(fmt.Sprintf("⏸ Activité PC détectée — mise en pause auto (reprise après %dm d'inactivité)", st.IdleMinutes), "info")
+				h.appendLogLocked(i18n.T("⏸ PC in use — paused automatically (resumes after %dm idle)", st.IdleMinutes), "info")
 			case "full":
-				h.appendLogLocked("⚡ PC inactif — reprise de l'encodage à 100% pleine puissance", "info")
+				h.appendLogLocked(i18n.T("⚡ PC idle — encoding again at full power"), "info")
 			}
 		}
 		h.recordConcurrencyLocked(false)
@@ -432,7 +434,7 @@ func (h *Hub) RemoveQueueFile(fileNum int) []int {
 			if h.totalBytes < h.doneBytes {
 				h.totalBytes = h.doneBytes
 			}
-			h.appendLogLocked(fmt.Sprintf("🗑 Removed from queue: %s", removedName), "info")
+			h.appendLogLocked(i18n.T("🗑 Removed from queue: %s", removedName), "info")
 		}
 	}
 	h.mu.Unlock()
@@ -467,9 +469,9 @@ func (h *Hub) RemoveQueueFolder(folder string) []int {
 		}
 		label := folder
 		if label == "" {
-			label = "(Root)"
+			label = i18n.T("(Root)")
 		}
-		h.appendLogLocked(fmt.Sprintf("🗑 Removed folder from queue: %s (%d file(s))", label, len(removed)), "info")
+		h.appendLogLocked(i18n.T("🗑 Removed folder from queue: %s (%d file(s))", label, len(removed)), "info")
 	}
 	h.mu.Unlock()
 	if len(removed) > 0 {
@@ -488,7 +490,7 @@ func (h *Hub) EnqueueBatch(req StartRunRequest) QueuedBatch {
 		Request: req,
 	}
 	h.queuedBatches = append(h.queuedBatches, b)
-	h.appendLogLocked(fmt.Sprintf("⏳ Batch #%d queued (%d folder/file path(s), encoder=%s)", b.ID, len(req.Paths), req.Encoder), "info")
+	h.appendLogLocked(i18n.T("⏳ Batch #%d queued (%d folder/file path(s), encoder=%s)", b.ID, len(req.Paths), req.Encoder), "info")
 	h.mu.Unlock()
 	h.notifySubscribers()
 	return b
@@ -950,6 +952,7 @@ func (h *Hub) Snapshot() Snapshot {
 	elapsedRounded := elapsed.Round(time.Second)
 	return Snapshot{
 		Version:       version,
+		Language:      i18n.Current(),
 		Mode:          mode,
 		State:         state,
 		CanControl:    canControl,

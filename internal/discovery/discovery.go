@@ -19,6 +19,7 @@ import (
 	"github.com/ydakilux/reforge/internal/encoder"
 	"github.com/ydakilux/reforge/internal/ffmpeg"
 	"github.com/ydakilux/reforge/internal/fileutil"
+	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/pipeline"
 	"github.com/ydakilux/reforge/internal/types"
 )
@@ -64,13 +65,13 @@ func DiscoverFiles(paths []string, extensions []string, log *logrus.Logger) ([]s
 	for _, p := range paths {
 		absPath, err := filepath.Abs(p)
 		if err != nil {
-			log.Warnf("Failed to get absolute path for %s: %v", p, err)
+			log.Warn(i18n.T("Failed to get absolute path for %s: %v", p, err))
 			continue
 		}
 
 		info, err := os.Stat(absPath)
 		if err != nil {
-			log.Warnf("Failed to stat %s: %v", absPath, err)
+			log.Warn(i18n.T("Failed to stat %s: %v", absPath, err))
 			continue
 		}
 
@@ -79,7 +80,7 @@ func DiscoverFiles(paths []string, extensions []string, log *logrus.Logger) ([]s
 				if err != nil {
 					// Unreadable entry (permissions, vanished file...): keep walking
 					// but make the gap visible instead of silently skipping it.
-					log.Warnf("Skipping %s during discovery: %v", path, err)
+					log.Warn(i18n.T("Skipping %s during discovery: %v", path, err))
 					return nil
 				}
 				if info.IsDir() {
@@ -94,7 +95,7 @@ func DiscoverFiles(paths []string, extensions []string, log *logrus.Logger) ([]s
 				return nil
 			})
 			if walkErr != nil {
-				log.Warnf("Discovery of %s ended early: %v", absPath, walkErr)
+				log.Warn(i18n.T("Discovery of %s ended early: %v", absPath, walkErr))
 			}
 		} else {
 			if extMap[strings.ToLower(filepath.Ext(absPath))] {
@@ -188,11 +189,11 @@ func Produce(files []string, fileToBaseDir map[string]string, pipe *pipeline.Pip
 
 	for job := range jobs {
 		if pipe.Controller().IsFileSkipped(job.FileNumber) {
-			cfg.Log.Infof("Skipping %s (removed from queue)", filepath.Base(job.FilePath))
+			cfg.Log.Info(i18n.T("Skipping %s (removed from queue)", filepath.Base(job.FilePath)))
 			continue
 		}
 		if err := pipe.Submit(job); err != nil {
-			cfg.Log.Infof("Stopping file scan: %v", err)
+			cfg.Log.Info(i18n.T("Stopping file scan: %v", err))
 			break
 		}
 	}
@@ -230,19 +231,19 @@ scan:
 		folder := group.Name
 		filesInFolder := group.Files
 
-		cfg.Log.Infof("\nProcessing folder %d/%d: %s (%d files)", folderNumber, totalFolders, folder, len(filesInFolder))
+		cfg.Log.Info(i18n.T("\nProcessing folder %d/%d: %s (%d files)", folderNumber, totalFolders, folder, len(filesInFolder)))
 
 		for _, filePath := range filesInFolder {
 			// Stop scanning as soon as the user asked to stop: otherwise every
 			// remaining file would still be hashed/probed (and written to the
 			// DB) before the pipeline could drain.
 			if !ctrl.WaitWhilePaused() || ctx.Err() != nil {
-				cfg.Log.Info("Stop requested — ending file scan")
+				cfg.Log.Info(i18n.T("Stop requested — ending file scan"))
 				break scan
 			}
 			globalFileNumber++
 			if ctrl.IsFileSkipped(globalFileNumber) {
-				cfg.Log.Infof("Skipping %s (removed from queue)", filepath.Base(filePath))
+				cfg.Log.Info(i18n.T("Skipping %s (removed from queue)", filepath.Base(filePath)))
 				continue
 			}
 			notifyStatus(globalFileNumber, "analyzing", "", 0)
@@ -252,7 +253,7 @@ scan:
 
 			info, err := os.Stat(filePath)
 			if err != nil {
-				cfg.Log.Warnf("Failed to stat %s: %v", filePath, err)
+				cfg.Log.Warn(i18n.T("Failed to stat %s: %v", filePath, err))
 				cfg.Stats.IncrFilesErrored()
 				notifyStatus(globalFileNumber, "error", "stat_failed", 0)
 				notifySkipped(0)
@@ -264,7 +265,7 @@ scan:
 
 			fileHash, err := fileutil.GetFileHash(filePath, cfg.Config.UsePartialHash)
 			if err != nil {
-				cfg.Log.Warnf("Failed to hash %s: %v", filePath, err)
+				cfg.Log.Warn(i18n.T("Failed to hash %s: %v", filePath, err))
 				cfg.Stats.IncrFilesErrored()
 				notifyStatus(globalFileNumber, "error", "hash_failed", 0)
 				notifySkipped(info.Size())
@@ -275,7 +276,7 @@ scan:
 			// is redundant and would share a temp file name.
 			dupKey := driveRoot + "|" + fileHash
 			if seenHashes[dupKey] {
-				cfg.Log.Infof("Skipping %s (duplicate content of a file already handled in this run)", filePath)
+				cfg.Log.Info(i18n.T("Skipping %s (duplicate content of a file already handled in this run)", filePath))
 				cfg.Stats.IncrFilesSkipped()
 				notifyStatus(globalFileNumber, "skipped", "duplicate", 0)
 				notifySkipped(info.Size())
@@ -287,7 +288,7 @@ scan:
 			if !bypass {
 				rec, err := cfg.DB.GetRecord(context.Background(), driveRoot, fileHash)
 				if err != nil {
-					cfg.Log.Warnf("Failed to check DB for %s: %v", filePath, err)
+					cfg.Log.Warn(i18n.T("Failed to check DB for %s: %v", filePath, err))
 				}
 				// An "already_hevc" note only means "skipped because HEVC"; it must not
 				// block a run where the user explicitly forces HEVC re-encoding (or HEVC→AV1).
@@ -305,7 +306,7 @@ scan:
 
 			videoInfo, err := ffmpeg.GetMediaInfo(filePath, ffprobeExe)
 			if err != nil {
-				cfg.Log.Errorf("Failed to get video info for %s: %v", filePath, err)
+				cfg.Log.Error(i18n.T("Failed to get video info for %s: %v", filePath, err))
 				if cfg.DB != nil {
 					if dbErr := cfg.DB.UpdateRecord(context.Background(), driveRoot, fileHash, types.Record{
 						OriginalSize: info.Size(),
@@ -314,7 +315,7 @@ scan:
 						ConvertedAt:  time.Now().UTC().Format(time.RFC3339),
 						RunID:        cfg.RunID,
 					}); dbErr != nil {
-						cfg.Log.Errorf("Failed to update error record for %s: %v", filePath, dbErr)
+						cfg.Log.Error(i18n.T("Failed to update error record for %s: %v", filePath, dbErr))
 					}
 				}
 				cfg.Stats.IncrFilesErrored()
@@ -323,7 +324,7 @@ scan:
 				continue
 			}
 			if videoInfo == nil {
-				cfg.Log.Errorf("No video track found in %s", filePath)
+				cfg.Log.Error(i18n.T("No video track found in %s", filePath))
 				if cfg.DB != nil {
 					if dbErr := cfg.DB.UpdateRecord(context.Background(), driveRoot, fileHash, types.Record{
 						OriginalSize: info.Size(),
@@ -332,7 +333,7 @@ scan:
 						ConvertedAt:  time.Now().UTC().Format(time.RFC3339),
 						RunID:        cfg.RunID,
 					}); dbErr != nil {
-						cfg.Log.Errorf("Failed to update error record for %s: %v", filePath, dbErr)
+						cfg.Log.Error(i18n.T("Failed to update error record for %s: %v", filePath, dbErr))
 					}
 				}
 				cfg.Stats.IncrFilesErrored()
@@ -342,7 +343,7 @@ scan:
 			}
 
 			if videoInfo.HasDolbyVision {
-				cfg.Log.Infof("Skipping %s (Dolby Vision — skipping to preserve dynamic RPU metadata)", filePath)
+				cfg.Log.Info(i18n.T("Skipping %s (Dolby Vision — skipping to preserve dynamic RPU metadata)", filePath))
 				if err := cfg.DB.UpdateRecord(context.Background(), driveRoot, fileHash, types.Record{
 					OriginalSize:    info.Size(),
 					ConvertedSize:   info.Size(),
@@ -355,7 +356,7 @@ scan:
 					ConvertedAt:     time.Now().UTC().Format(time.RFC3339),
 					RunID:           cfg.RunID,
 				}); err != nil {
-					cfg.Log.Warnf("Failed to update dolby_vision record for %s: %v", filePath, err)
+					cfg.Log.Warn(i18n.T("Failed to update dolby_vision record for %s: %v", filePath, err))
 				}
 				cfg.Stats.IncrFilesSkipped()
 				notifyStatus(globalFileNumber, "skipped", "dolby_vision", videoInfo.Height)
@@ -365,7 +366,7 @@ scan:
 
 			// Never re-encode AV1 -> HEVC (regression), and skip AV1 -> AV1 unless ForceAV1 is set.
 			if ffmpeg.IsAV1(videoInfo.Format, videoInfo.CodecID) && !(targetAV1 && cfg.ForceAV1) {
-				cfg.Log.Infof("Skipping %s (already AV1)", filePath)
+				cfg.Log.Info(i18n.T("Skipping %s (already AV1)", filePath))
 				codecRec := ffmpeg.ReadableCodec(videoInfo.Format, videoInfo.CodecID)
 				if err := cfg.DB.UpdateRecord(context.Background(), driveRoot, fileHash, types.Record{
 					OriginalSize:    info.Size(),
@@ -379,7 +380,7 @@ scan:
 					ConvertedAt:     time.Now().UTC().Format(time.RFC3339),
 					RunID:           cfg.RunID,
 				}); err != nil {
-					cfg.Log.Warnf("Failed to update already_av1 record for %s: %v", filePath, err)
+					cfg.Log.Warn(i18n.T("Failed to update already_av1 record for %s: %v", filePath, err))
 				}
 				cfg.Stats.IncrFilesSkipped()
 				notifyStatus(globalFileNumber, "skipped", "already_av1", videoInfo.Height)
@@ -388,7 +389,7 @@ scan:
 			}
 
 			if ffmpeg.IsHEVC(videoInfo.Format, videoInfo.CodecID) && !forceHevc {
-				cfg.Log.Infof("Skipping %s (already HEVC)", filePath)
+				cfg.Log.Info(i18n.T("Skipping %s (already HEVC)", filePath))
 				if err := cfg.DB.UpdateRecord(context.Background(), driveRoot, fileHash, types.Record{
 					OriginalSize:    info.Size(),
 					ConvertedSize:   info.Size(),
@@ -401,7 +402,7 @@ scan:
 					ConvertedAt:     time.Now().UTC().Format(time.RFC3339),
 					RunID:           cfg.RunID,
 				}); err != nil {
-					cfg.Log.Warnf("Failed to update already_hevc record for %s: %v", filePath, err)
+					cfg.Log.Warn(i18n.T("Failed to update already_hevc record for %s: %v", filePath, err))
 				}
 				cfg.Stats.IncrFilesSkipped()
 				notifyStatus(globalFileNumber, "skipped", "already_hevc", videoInfo.Height)
@@ -450,7 +451,7 @@ func alreadyConverted(rec *types.Record, driveRoot, fileHash string, cfg Produce
 	// so look for it in the history too.
 	tried, err := cfg.DB.WasTriedWithCodec(context.Background(), driveRoot, fileHash, string(encoder.CodecAV1))
 	if err != nil {
-		cfg.Log.Warnf("Failed to check the history of %s: %v", rec.SourcePath, err)
+		cfg.Log.Warn(i18n.T("Failed to check the history of %s: %v", rec.SourcePath, err))
 	}
 	return tried
 }

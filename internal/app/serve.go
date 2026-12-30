@@ -24,6 +24,7 @@ import (
 	"github.com/ydakilux/reforge/internal/fallback"
 	"github.com/ydakilux/reforge/internal/gpu/benchmark"
 	"github.com/ydakilux/reforge/internal/gpu/detect"
+	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/logging"
 	"github.com/ydakilux/reforge/internal/pipeline"
 	"github.com/ydakilux/reforge/internal/quality"
@@ -127,7 +128,7 @@ func buildQueueItemsAndTotalBytes(files []string) ([]webui.QueueFileItem, int64)
 
 func executeWebControl(action string, ctrl *pipeline.Controller, pipe *pipeline.Pipeline, ui *tui.UI) error {
 	if ctrl == nil {
-		return fmt.Errorf("no active conversion pipeline")
+		return i18n.Errorf("no active conversion pipeline")
 	}
 	switch action {
 	case "pause":
@@ -170,7 +171,7 @@ func executeWebControl(action string, ctrl *pipeline.Controller, pipe *pipeline.
 			ui.SendControlState(false, tui.StopKindNow)
 		}
 	default:
-		return fmt.Errorf("unsupported action %q", action)
+		return i18n.Errorf("unsupported action %q", action)
 	}
 	return nil
 }
@@ -214,6 +215,7 @@ func RunServe(args []string) {
 	addrFlag := fs.String("addr", "", "Listen address (overrides config web.listen_addr, default 127.0.0.1:8300, this machine only; 0.0.0.0:8300 opens it to the network with a PIN)")
 	tokenFlag := fs.String("token", "", "PIN or Bearer token required to access the Web UI (created and saved automatically when the address is open to the network)")
 	dbPathFlag := fs.String("db-path", "", "Path to SQLite database (default: conversions.db next to executable)")
+	langFlag := fs.String("lang", "", "Display language: en or fr (default: the language setting, else the system language)")
 	openFlag := fs.Bool("open", false, "Open the Web UI in the default browser on startup")
 	activityFlag := fs.String("activity-mode", "", "Behaviour when the PC is in use: eco, pause, or off (default: config / eco)")
 	idleFlag := fs.Int("idle-minutes", 0, "Minutes of inactivity before restoring full speed (default: config / 3)")
@@ -221,7 +223,7 @@ func RunServe(args []string) {
 
 	exePath, err := os.Executable()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error resolving executable path: %v\n", err)
+		fmt.Fprint(os.Stderr, i18n.T("Error resolving executable path: %v\n", err))
 		os.Exit(1)
 	}
 	execDir := filepath.Dir(exePath)
@@ -232,7 +234,11 @@ func RunServe(args []string) {
 	}
 	cfg, err := cfgpkg.LoadConfig(cfgPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error loading config %s: %v\n", cfgPath, err)
+		fmt.Fprint(os.Stderr, i18n.T("Error loading config %s: %v\n", cfgPath, err))
+		os.Exit(1)
+	}
+	if err := setLanguage(*langFlag, cfg.Language); err != nil {
+		fmt.Fprint(os.Stderr, i18n.T("Error: %v\n", err))
 		os.Exit(1)
 	}
 	cfg.NonInteractive = true
@@ -255,7 +261,7 @@ func RunServe(args []string) {
 	cfgpkg.ApplyActivityDefaults(&cfg)
 
 	if err := ensureWebToken(&cfg, cfgPath); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: could not %v; this PIN is valid until the server stops\n", err)
+		fmt.Fprint(os.Stderr, i18n.T("Warning: %v; this PIN is valid until the server stops\n", err))
 	}
 
 	logger, logCleanup := logging.SetupLogging(cfg.Seq.ServerURL, cfg.Seq.APIKey, cfg.LogLevel, execDir, cfg.Seq.Enabled, os.Stdout)
@@ -267,14 +273,14 @@ func RunServe(args []string) {
 	}
 	store, err := database.NewSQLiteStore(dbPath, logger)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error opening database %s: %v\n", dbPath, err)
+		fmt.Fprint(os.Stderr, i18n.T("Error opening database %s: %v\n", dbPath, err))
 		os.Exit(1)
 	}
 	defer store.Close()
 
 	ffmpegExe := cfgpkg.ResolveExecutable(cfg.FFmpegPath, cfgpkg.ExeName("ffmpeg"), execDir)
 	if ffmpegExe == "" {
-		fmt.Fprintln(os.Stderr, "ERROR: ffmpeg was not found on PATH or in config.")
+		fmt.Fprintln(os.Stderr, i18n.T("ERROR: ffmpeg was not found on PATH or in config."))
 		os.Exit(1)
 	}
 
@@ -312,6 +318,7 @@ func RunServe(args []string) {
 		OnActivityConfig: bridge.configure,
 		OnGetConfig:      cfgStore.get,
 		OnSaveConfig:     cfgStore.save,
+		OnSetLanguage:    cfgStore.setLanguage,
 		OnRunAdvisor: func(callCtx context.Context) (*webui.AdvisorReport, error) {
 			return RunPCAdvisor(callCtx, ffmpegExe, cfgPath, bestHEVC, bestAV1, qCaps, logger, nil)
 		},
@@ -335,7 +342,7 @@ func RunServe(args []string) {
 		OnStartRun: func(req webui.StartRunRequest) (*webui.QueuedBatch, error) {
 			for _, p := range req.Paths {
 				if _, err := os.Stat(p); err != nil {
-					return nil, fmt.Errorf("input path not accessible (%s): %w", p, err)
+					return nil, i18n.Errorf("input path not accessible (%s): %w", p, err)
 				}
 			}
 			if req.Encoder != "" {
@@ -362,21 +369,21 @@ func RunServe(args []string) {
 		Logger: logger,
 	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Failed to start Web server on %s: %v\n", cfg.Web.ListenAddr, err)
+		fmt.Fprint(os.Stderr, i18n.T("Failed to start Web server on %s: %v\n", cfg.Web.ListenAddr, err))
 		os.Exit(1)
 	}
 	srv.Start()
 
 	fmt.Println()
-	fmt.Printf("Reforge v%s — Web Remote Server active\n", AppVersion)
+	fmt.Print(i18n.T("Reforge v%s — Web Remote Server active\n", AppVersion))
 	fmt.Println("────────────────────────────────────────────────────────")
 	for _, u := range srv.DisplayURLs() {
 		fmt.Printf("  ➜  %s\n", u)
 	}
 	if cfg.Web.AuthToken != "" {
-		fmt.Printf("  🔒 PIN: %s\n", cfg.Web.AuthToken)
+		fmt.Print(i18n.T("  🔒 PIN: %s\n", cfg.Web.AuthToken))
 	}
-	fmt.Println("  Press Ctrl+C to stop the server.")
+	fmt.Println(i18n.T("  Press Ctrl+C to stop the server."))
 	fmt.Println()
 
 	if *openFlag {
@@ -488,7 +495,7 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 	store, closeStore, err := b.storeProvider()
 	if err != nil || store == nil {
 		if hub != nil {
-			hub.OnLog(fmt.Sprintf("✗ ERROR: could not open database: %v", err))
+			hub.OnLog(i18n.T("✗ ERROR: could not open database: %v", err))
 			hub.FinishRun(true)
 		}
 		return
@@ -499,7 +506,7 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 
 	cfg, err := b.config()
 	if err != nil {
-		hub.OnLog(fmt.Sprintf("✗ ERROR: could not read settings: %v", err))
+		hub.OnLog(i18n.T("✗ ERROR: could not read settings: %v", err))
 		hub.FinishRun(true)
 		return
 	}
@@ -609,10 +616,10 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 		}
 	}
 
-	runLog.Infof("Starting remote conversion on %d path(s) with %s (%s)...", len(req.Paths), cfg.VideoEncoder, cfg.QualityPreset)
+	runLog.Info(i18n.T("Starting remote conversion on %d path(s) with %s (%s)...", len(req.Paths), cfg.VideoEncoder, cfg.QualityPreset))
 	files, fileToBaseDir := discovery.DiscoverFiles(req.Paths, cfg.FileExtensions, runLog)
 	if len(files) == 0 {
-		runLog.Info("No matching video files found in selected path(s).")
+		runLog.Info(i18n.T("No matching video files found in selected path(s)."))
 		if hub != nil {
 			hub.FinishRun(false)
 		}
@@ -706,7 +713,7 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 
 	cancelled := ctrl.Mode() == pipeline.StopModeNow || b.ctx.Err() != nil
 	if cancelled {
-		runLog.Warn("Remote conversion cancelled.")
+		runLog.Warn(i18n.T("Remote conversion cancelled."))
 		if hub != nil {
 			hub.FinishRun(true)
 		}

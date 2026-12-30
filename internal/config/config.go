@@ -219,6 +219,22 @@ func defaultFFmpegPath() string {
 	return "" // rely on PATH: ffmpeg
 }
 
+// SavedLanguage returns the language setting of the config file at path, or ""
+// when there is none. Unlike LoadConfig, it never creates or changes the file.
+func SavedLanguage(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var cfg struct {
+		Language string `json:"language"`
+	}
+	if json.Unmarshal(data, &cfg) != nil {
+		return ""
+	}
+	return cfg.Language
+}
+
 // SaveConfig serialises cfg to path atomically (write to .tmp then rename).
 func SaveConfig(path string, cfg types.Config) error {
 	return writeConfig(path, cfg)

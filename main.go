@@ -9,6 +9,7 @@ import (
 
 	"github.com/ydakilux/reforge/internal/app"
 	"github.com/ydakilux/reforge/internal/ffmpeg"
+	"github.com/ydakilux/reforge/internal/i18n"
 )
 
 var (
@@ -25,6 +26,7 @@ func main() {
 	// Propagate the build-time version to the app package so TUI components
 	// can render it without needing it threaded through every call site.
 	app.AppVersion = version
+	app.InitLanguage()
 
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
@@ -93,6 +95,7 @@ func main() {
 		activityFlag   = flag.String("activity-mode", "", "Behaviour when the PC is in use: eco (low priority, 1 job), pause (suspend), off (always 100%). Default: config / eco")
 		idleFlag       = flag.Int("idle-minutes", 0, "Minutes of keyboard/mouse inactivity before restoring full speed (default: config / 3)")
 	)
+	langFlag := flag.String("lang", "", "Display language: en or fr (default: the language setting, else the system language)")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "Reforge v%s — batch HEVC & AV1 video converter\n\n", version)
 		fmt.Fprintf(os.Stderr, "Usage: %s [subcommand] [flags] [directory]\n\n", os.Args[0])
@@ -154,15 +157,16 @@ func main() {
 		WebToken:          *webTokenFlag,
 		ActivityMode:      *activityFlag,
 		IdleMinutes:       *idleFlag,
+		Language:          *langFlag,
 		Paths:             flag.Args(),
 	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		fmt.Fprint(os.Stderr, i18n.T("Error: %v\n", err))
 		app.ExitWithPause(1, !*nonInteractive)
 	}
 
 	if err := a.Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		fmt.Fprint(os.Stderr, i18n.T("Error: %v\n", err))
 		app.ExitWithPause(1, !*nonInteractive)
 	}
 }

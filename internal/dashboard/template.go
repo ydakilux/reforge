@@ -3,20 +3,37 @@ package dashboard
 import (
 	_ "embed"
 	"encoding/base64"
+	"regexp"
+	"strings"
+
+	"github.com/ydakilux/reforge/internal/i18n"
 )
 
 //go:embed favicon.png
 var dashboardFaviconPNG []byte
 
+// templateText matches the English texts to translate in the page, in double
+// braces. A translation must not hold quotes: some of these texts are JavaScript strings.
+var templateText = regexp.MustCompile(`\{\{[^}]+\}\}`)
+
 func renderHTML(jsonData string) string {
-	faviconDataURI := "data:image/png;base64," + base64.StdEncoding.EncodeToString(dashboardFaviconPNG)
-	return `<!DOCTYPE html>
-<html lang="en">
+	page := templateText.ReplaceAllStringFunc(pageTemplate, func(m string) string {
+		return i18n.T(m[2 : len(m)-2])
+	})
+	return strings.NewReplacer(
+		"__LANG__", i18n.Current(),
+		"__FAVICON__", "data:image/png;base64,"+base64.StdEncoding.EncodeToString(dashboardFaviconPNG),
+		"__DATA__", jsonData,
+	).Replace(page)
+}
+
+const pageTemplate = `<!DOCTYPE html>
+<html lang="__LANG__">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Reforge Dashboard</title>
-<link rel="icon" type="image/png" sizes="64x64" href="` + faviconDataURI + `">
+<title>{{Reforge Dashboard}}</title>
+<link rel="icon" type="image/png" sizes="64x64" href="__FAVICON__">
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{
@@ -127,38 +144,38 @@ td.path-cell{font-family:var(--font-mono);font-size:0.78rem}
 <div class="dashboard" id="app">
 <div class="header">
 <div class="header-left" style="display:flex;align-items:center;gap:12px">
-<img src="` + faviconDataURI + `" alt="Reforge" width="36" height="36" style="border-radius:8px;display:block;flex-shrink:0">
+<img src="__FAVICON__" alt="Reforge" width="36" height="36" style="border-radius:8px;display:block;flex-shrink:0">
 <div>
-<h1>Reforge Dashboard</h1>
+<h1>{{Reforge Dashboard}}</h1>
 <div class="timestamp" id="timestamp"></div>
 </div>
 </div>
 <div class="header-right">
 <select class="drive-select" id="driveFilter" onchange="onDriveChange()">
-<option value="">All Drives</option>
+<option value="">{{All Drives}}</option>
 </select>
 </div>
 </div>
 <div class="kpi-row" id="kpiRow"></div>
 <div class="two-col">
 <div class="panel">
-<div class="panel-title">Space Savings</div>
+<div class="panel-title">{{Space Savings}}</div>
 <div class="chart-container" id="donutChart"></div>
 </div>
 <div class="panel">
-<div class="panel-title">Savings Summary</div>
+<div class="panel-title">{{Savings Summary}}</div>
 <div class="savings-stack" id="savingsStack"></div>
 </div>
 </div>
 <div class="panel full-chart">
 <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
-<div class="panel-title" style="margin-bottom:0">Space Saved Over Time</div>
+<div class="panel-title" style="margin-bottom:0">{{Space Saved Over Time}}</div>
 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:0.8rem">
-<button onclick="setTlRange(7)" style="background:#1c1f2e;color:#e2e8f0;border:1px solid #2a2d3e;border-radius:6px;padding:3px 8px;cursor:pointer">7d</button>
-<button onclick="setTlRange(30)" style="background:#1c1f2e;color:#e2e8f0;border:1px solid #2a2d3e;border-radius:6px;padding:3px 8px;cursor:pointer">30d</button>
-<button onclick="setTlRange(90)" style="background:#1c1f2e;color:#e2e8f0;border:1px solid #2a2d3e;border-radius:6px;padding:3px 8px;cursor:pointer">90d</button>
-<button onclick="setTlRange(365)" style="background:#1c1f2e;color:#e2e8f0;border:1px solid #2a2d3e;border-radius:6px;padding:3px 8px;cursor:pointer">1y</button>
-<button onclick="setTlRange(0)" style="background:#1c1f2e;color:#e2e8f0;border:1px solid #2a2d3e;border-radius:6px;padding:3px 8px;cursor:pointer">All</button>
+<button onclick="setTlRange(7)" style="background:#1c1f2e;color:#e2e8f0;border:1px solid #2a2d3e;border-radius:6px;padding:3px 8px;cursor:pointer">{{7d}}</button>
+<button onclick="setTlRange(30)" style="background:#1c1f2e;color:#e2e8f0;border:1px solid #2a2d3e;border-radius:6px;padding:3px 8px;cursor:pointer">{{30d}}</button>
+<button onclick="setTlRange(90)" style="background:#1c1f2e;color:#e2e8f0;border:1px solid #2a2d3e;border-radius:6px;padding:3px 8px;cursor:pointer">{{90d}}</button>
+<button onclick="setTlRange(365)" style="background:#1c1f2e;color:#e2e8f0;border:1px solid #2a2d3e;border-radius:6px;padding:3px 8px;cursor:pointer">{{1y}}</button>
+<button onclick="setTlRange(0)" style="background:#1c1f2e;color:#e2e8f0;border:1px solid #2a2d3e;border-radius:6px;padding:3px 8px;cursor:pointer">{{All}}</button>
 <input type="date" id="tlStart" onchange="renderTimeline()" style="background:#1c1f2e;color:#e2e8f0;border:1px solid #2a2d3e;border-radius:6px;padding:2px 6px;color-scheme:dark">
 <span style="color:var(--text-muted)">→</span>
 <input type="date" id="tlEnd" onchange="renderTimeline()" style="background:#1c1f2e;color:#e2e8f0;border:1px solid #2a2d3e;border-radius:6px;padding:2px 6px;color-scheme:dark">
@@ -167,26 +184,26 @@ td.path-cell{font-family:var(--font-mono);font-size:0.78rem}
 <div class="chart-container" id="timelineChart" style="height:340px"></div>
 </div>
 <div class="panel full-chart">
-<div class="panel-title">Format Breakdown</div>
+<div class="panel-title">{{Format Breakdown}}</div>
 <div class="chart-container" id="formatChart"></div>
 </div>
 <div class="section" id="recentSection">
 <div class="section-header" onclick="toggleSection('recentBody')">
-<h2>Recent Conversions <span id="recentCount" style="color:var(--text-muted);font-weight:400"></span></h2>
+<h2>{{Recent Conversions}} <span id="recentCount" style="color:var(--text-muted);font-weight:400"></span></h2>
 <span class="toggle">&#9660;</span>
 </div>
 <div class="section-body" id="recentBody"></div>
 </div>
 <div class="section" id="errorSection" style="display:none">
 <div class="section-header error-tint" onclick="toggleSection('errorBody')">
-<h2>&#9888; Errors <span id="errorCount" style="color:var(--text-muted);font-weight:400"></span></h2>
+<h2>&#9888; {{Errors}} <span id="errorCount" style="color:var(--text-muted);font-weight:400"></span></h2>
 <span class="toggle">&#9660;</span>
 </div>
 <div class="section-body" id="errorBody"></div>
 </div>
 <div class="section" id="nbSection" style="display:none">
 <div class="section-header warning-tint" onclick="toggleSection('nbBody')">
-<h2>&#9888; Not Beneficial <span id="nbCount" style="color:var(--text-muted);font-weight:400"></span></h2>
+<h2>&#9888; {{Not Beneficial}} <span id="nbCount" style="color:var(--text-muted);font-weight:400"></span></h2>
 <span class="toggle">&#9660;</span>
 </div>
 <div class="section-body" id="nbBody"></div>
@@ -194,7 +211,7 @@ td.path-cell{font-family:var(--font-mono);font-size:0.78rem}
 </div>
 <script src="https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js"></script>
 <script>
-const DATA = ` + jsonData + `;
+const DATA = __DATA__;
 
 function formatBytes(b){
 if(b==null||isNaN(b))return"0 B";
@@ -209,6 +226,10 @@ if(!p)return"";
 n=n||60;
 if(p.length<=n)return p;
 return"..."+p.slice(-n);
+}
+
+function esc(s){
+return String(s||"").replace(/[&<>"']/g,function(c){return"&#"+c.charCodeAt(0)+";";});
 }
 
 function pct(a,b){return b>0?((a/b)*100).toFixed(1):0;}
@@ -282,13 +303,13 @@ return{total:total,success:successCount,errors:errCount,nb:nbCount,skipped:skipC
 function renderKPI(){
 var k=computeKPI();
 var cards=[
-{value:k.total,label:"Total Files",cls:"cyan"},
-{value:k.success,label:"Successful",cls:"green"},
-{value:k.errors,label:"Errors",cls:"red"},
-{value:k.nb,label:"Discarded",cls:"orange"},
-{value:k.skipped,label:"Skipped (HEVC/AV1/DV)",cls:"blue"},
-{value:k.savedPct+"%",label:"Space Saved",cls:"purple"},
-{value:k.avgVmaf,label:"Avg VMAF",cls:"green"}
+{value:k.total,label:"{{Total Files}}",cls:"cyan"},
+{value:k.success,label:"{{Successful}}",cls:"green"},
+{value:k.errors,label:"{{Errors}}",cls:"red"},
+{value:k.nb,label:"{{Discarded}}",cls:"orange"},
+{value:k.skipped,label:"{{Skipped (HEVC/AV1/DV)}}",cls:"blue"},
+{value:k.savedPct+"%",label:"{{Space Saved}}",cls:"purple"},
+{value:k.avgVmaf,label:"{{Avg VMAF}}",cls:"green"}
 ];
 var html="";
 cards.forEach(function(c){
@@ -302,13 +323,13 @@ var w=DATA.spaceSavedWeek||{};
 var m=DATA.spaceSavedMonth||{};
 var t=DATA.spaceSaved||{};
 var items=[
-{label:"This Week",value:formatBytes(w.BytesSaved||0),count:w.FileCount||0},
-{label:"This Month",value:formatBytes(m.BytesSaved||0),count:m.FileCount||0},
-{label:"All Time",value:formatBytes(t.BytesSaved||0),count:t.FileCount||0}
+{label:"{{This Week}}",value:formatBytes(w.BytesSaved||0),count:w.FileCount||0},
+{label:"{{This Month}}",value:formatBytes(m.BytesSaved||0),count:m.FileCount||0},
+{label:"{{All Time}}",value:formatBytes(t.BytesSaved||0),count:t.FileCount||0}
 ];
 var html="";
 items.forEach(function(it){
-html+='<div class="savings-box"><div><div class="label">'+it.label+'</div><div style="font-size:0.75rem;color:var(--text-muted);margin-top:2px">'+it.count+' files</div></div><div class="value">'+it.value+'</div></div>';
+html+='<div class="savings-box"><div><div class="label">'+it.label+'</div><div style="font-size:0.75rem;color:var(--text-muted);margin-top:2px">'+it.count+' {{files}}</div></div><div class="value">'+it.value+'</div></div>';
 });
 document.getElementById("savingsStack").innerHTML=html;
 }
@@ -334,11 +355,11 @@ tooltip:{trigger:"item",formatter:function(p){return p.name+": "+formatBytes(p.v
 series:[{
 type:"pie",radius:["55%","80%"],center:["50%","50%"],
 itemStyle:{borderRadius:6,borderColor:"#0f1119",borderWidth:3},
-label:{show:true,position:"center",formatter:function(){return saved>0?formatBytes(saved)+"\nSaved":"No Savings";},fontSize:16,fontWeight:"bold",color:"#e2e8f0",lineHeight:22},
+label:{show:true,position:"center",formatter:function(){return saved>0?formatBytes(saved)+"\n{{Saved}}":"{{No Savings}}";},fontSize:16,fontWeight:"bold",color:"#e2e8f0",lineHeight:22},
 emphasis:{label:{fontSize:18}},
 data:[
-{value:conv,name:"Remaining",itemStyle:{color:"#334155"}},
-{value:saved>0?saved:0,name:"Saved",itemStyle:{color:new echarts.graphic.LinearGradient(0,0,1,1,[{offset:0,color:"#22d3ee"},{offset:1,color:"#a855f7"}])}}
+{value:conv,name:"{{Remaining}}",itemStyle:{color:"#334155"}},
+{value:saved>0?saved:0,name:"{{Saved}}",itemStyle:{color:new echarts.graphic.LinearGradient(0,0,1,1,[{offset:0,color:"#22d3ee"},{offset:1,color:"#a855f7"}])}}
 ]
 }]
 });
@@ -415,13 +436,13 @@ label:{show:true,position:"right",color:"#94a3b8",fontSize:11}
 }
 
 function getStatus(r){
-if(r.Error)return{text:"Error",cls:"status-error"};
-if(r.Note==="not_beneficial")return{text:"Not Beneficial",cls:"status-warning"};
-if(r.Note==="low_quality")return{text:"Low VMAF",cls:"status-warning"};
-if(r.Note==="already_hevc")return{text:"Already HEVC",cls:"status-info"};
-if(r.Note==="already_av1")return{text:"Already AV1",cls:"status-info"};
+if(r.Error)return{text:"{{Error}}",cls:"status-error"};
+if(r.Note==="not_beneficial")return{text:"{{Not Beneficial}}",cls:"status-warning"};
+if(r.Note==="low_quality")return{text:"{{Low VMAF}}",cls:"status-warning"};
+if(r.Note==="already_hevc")return{text:"{{Already HEVC}}",cls:"status-info"};
+if(r.Note==="already_av1")return{text:"{{Already AV1}}",cls:"status-info"};
 if(r.Note==="dolby_vision")return{text:"Dolby Vision",cls:"status-info"};
-return{text:"Success",cls:"status-success"};
+return{text:"{{Success}}",cls:"status-success"};
 }
 
 function sortData(arr,key,tableId){
@@ -448,19 +469,19 @@ return'<span class="sort-arrow">'+(sortStates[tableId].asc?"&#9650;":"&#9660;")+
 function renderRecent(){
 var recs=getFilteredRecent();
 document.getElementById("recentCount").textContent="("+recs.length+")";
-if(!recs.length){document.getElementById("recentBody").innerHTML='<div class="no-data">No recent conversions</div>';return;}
+if(!recs.length){document.getElementById("recentBody").innerHTML='<div class="no-data">{{No recent conversions}}</div>';return;}
 var limit=showAllRecent?recs.length:Math.min(50,recs.length);
 var html='<table><thead><tr>';
-html+='<th onclick="sortRecentBy(\'SourcePath\')">Source Path '+arrow("recent","SourcePath")+'</th>';
-html+='<th onclick="sortRecentBy(\'OriginalSize\')">Original '+arrow("recent","OriginalSize")+'</th>';
-html+='<th onclick="sortRecentBy(\'ConvertedSize\')">Converted '+arrow("recent","ConvertedSize")+'</th>';
-html+='<th onclick="sortRecentBy(\'_savings\')">Savings % '+arrow("recent","_savings")+'</th>';
-html+='<th onclick="sortRecentBy(\'SourceCodec\')">Source '+arrow("recent","SourceCodec")+'</th>';
-html+='<th onclick="sortRecentBy(\'TargetCodec\')">Target '+arrow("recent","TargetCodec")+'</th>';
+html+='<th onclick="sortRecentBy(\'SourcePath\')">{{Source Path}} '+arrow("recent","SourcePath")+'</th>';
+html+='<th onclick="sortRecentBy(\'OriginalSize\')">{{Original}} '+arrow("recent","OriginalSize")+'</th>';
+html+='<th onclick="sortRecentBy(\'ConvertedSize\')">{{Converted}} '+arrow("recent","ConvertedSize")+'</th>';
+html+='<th onclick="sortRecentBy(\'_savings\')">{{Savings %}} '+arrow("recent","_savings")+'</th>';
+html+='<th onclick="sortRecentBy(\'SourceCodec\')">{{Source}} '+arrow("recent","SourceCodec")+'</th>';
+html+='<th onclick="sortRecentBy(\'TargetCodec\')">{{Target}} '+arrow("recent","TargetCodec")+'</th>';
 html+='<th onclick="sortRecentBy(\'EffectiveCRF\')">CRF '+arrow("recent","EffectiveCRF")+'</th>';
 html+='<th onclick="sortRecentBy(\'VMAFScore\')">VMAF '+arrow("recent","VMAFScore")+'</th>';
-html+='<th onclick="sortRecentBy(\'_status\')">Status '+arrow("recent","_status")+'</th>';
-html+='<th onclick="sortRecentBy(\'ConvertedAt\')">Date '+arrow("recent","ConvertedAt")+'</th>';
+html+='<th onclick="sortRecentBy(\'_status\')">{{Status}} '+arrow("recent","_status")+'</th>';
+html+='<th onclick="sortRecentBy(\'ConvertedAt\')">{{Date}} '+arrow("recent","ConvertedAt")+'</th>';
 html+='</tr></thead><tbody>';
 for(var i=0;i<limit;i++){
 var r=recs[i];
@@ -469,7 +490,7 @@ var savings=r.OriginalSize>0?((1-(r.ConvertedSize||0)/r.OriginalSize)*100).toFix
 var qualStr="—";
 if(r.VMAFScore>0){qualStr=r.QualityMetric==="ssim"?("SSIM "+r.VMAFScore.toFixed(3)):r.VMAFScore.toFixed(1);}
 html+='<tr>';
-html+='<td class="path-cell" title="'+(r.SourcePath||"").replace(/"/g,"&quot;")+'">'+truncatePath(r.SourcePath,60)+'</td>';
+html+='<td class="path-cell" title="'+esc(r.SourcePath)+'">'+esc(truncatePath(r.SourcePath,60))+'</td>';
 html+='<td>'+formatBytes(r.OriginalSize)+'</td>';
 html+='<td>'+formatBytes(r.ConvertedSize)+'</td>';
 html+='<td>'+(r.Error||isSkipNote(r.Note)?"—":savings+"%")+'</td>';
@@ -483,7 +504,7 @@ html+='</tr>';
 }
 html+='</tbody></table>';
 if(!showAllRecent&&recs.length>50){
-html+='<div class="show-all-row"><button class="btn" onclick="showAllRecent=true;renderRecent();">Show All ('+recs.length+')</button></div>';
+html+='<div class="show-all-row"><button class="btn" onclick="showAllRecent=true;renderRecent();">{{Show All}} ('+recs.length+')</button></div>';
 }
 document.getElementById("recentBody").innerHTML=html;
 }
@@ -506,12 +527,12 @@ var sec=document.getElementById("errorSection");
 if(!errs.length){sec.style.display="none";return;}
 sec.style.display="";
 document.getElementById("errorCount").textContent="("+errs.length+")";
-var html='<table><thead><tr><th>Source Path</th><th>Size</th><th>Error</th><th>Date</th></tr></thead><tbody>';
+var html='<table><thead><tr><th>{{Source Path}}</th><th>{{Size}}</th><th>{{Error}}</th><th>{{Date}}</th></tr></thead><tbody>';
 errs.forEach(function(e){
 html+='<tr>';
-html+='<td class="path-cell" title="'+(e.SourcePath||"").replace(/"/g,"&quot;")+'">'+truncatePath(e.SourcePath,60)+'</td>';
+html+='<td class="path-cell" title="'+esc(e.SourcePath)+'">'+esc(truncatePath(e.SourcePath,60))+'</td>';
 html+='<td>'+formatBytes(e.OriginalSize)+'</td>';
-html+='<td style="white-space:normal;max-width:400px;color:var(--accent-red)">'+(e.Error||"Unknown error")+'</td>';
+html+='<td style="white-space:normal;max-width:400px;color:var(--accent-red)">'+esc(e.Error||"{{Unknown error}}")+'</td>';
 html+='<td>'+(e.ConvertedAt||"—")+'</td>';
 html+='</tr>';
 });
@@ -525,11 +546,11 @@ var sec=document.getElementById("nbSection");
 if(!nb.length){sec.style.display="none";return;}
 sec.style.display="";
 document.getElementById("nbCount").textContent="("+nb.length+")";
-var html='<table><thead><tr><th>Source Path</th><th>Original</th><th>Converted</th><th>Increase %</th></tr></thead><tbody>';
+var html='<table><thead><tr><th>{{Source Path}}</th><th>{{Original}}</th><th>{{Converted}}</th><th>{{Increase %}}</th></tr></thead><tbody>';
 nb.forEach(function(r){
 var inc=r.OriginalSize>0?(((r.ConvertedSize-r.OriginalSize)/r.OriginalSize)*100).toFixed(1):"0.0";
 html+='<tr>';
-html+='<td class="path-cell" title="'+(r.SourcePath||"").replace(/"/g,"&quot;")+'">'+truncatePath(r.SourcePath,60)+'</td>';
+html+='<td class="path-cell" title="'+esc(r.SourcePath)+'">'+esc(truncatePath(r.SourcePath,60))+'</td>';
 html+='<td>'+formatBytes(r.OriginalSize)+'</td>';
 html+='<td>'+formatBytes(r.ConvertedSize)+'</td>';
 html+='<td style="color:var(--accent-orange)">+'+inc+'%</td>';
@@ -564,7 +585,7 @@ renderNB();
 }
 
 function init(){
-document.getElementById("timestamp").textContent="Generated: "+(DATA.generatedAt||"Unknown");
+document.getElementById("timestamp").textContent="{{Generated:}} "+(DATA.generatedAt||"—");
 var sel=document.getElementById("driveFilter");
 (DATA.driveRoots||[]).forEach(function(d){
 var opt=document.createElement("option");
@@ -583,4 +604,3 @@ init();
 </script>
 </body>
 </html>`
-}

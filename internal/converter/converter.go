@@ -22,6 +22,7 @@ import (
 	"github.com/ydakilux/reforge/internal/fallback"
 	"github.com/ydakilux/reforge/internal/ffmpeg"
 	"github.com/ydakilux/reforge/internal/fileutil"
+	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/pipeline"
 	"github.com/ydakilux/reforge/internal/quality"
 	"github.com/ydakilux/reforge/internal/tui"
@@ -83,7 +84,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 	}
 
 	if dryRun {
-		c.Log.Infof("[DRY RUN] Would convert: %s (%dp)", fileName, job.Height)
+		c.Log.Info(i18n.T("[DRY RUN] Would convert: %s (%dp)", fileName, job.Height))
 		return
 	}
 
@@ -123,7 +124,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		tempDir = filepath.Join(outputRoot, OutputDirName, "_TEMP", sanitized)
 	}
 	if err := os.MkdirAll(tempDir, 0755); err != nil {
-		c.Log.Errorf("Failed to create temp directory %s: %v", tempDir, err)
+		c.Log.Error(i18n.T("Failed to create temp directory %s: %v", tempDir, err))
 		c.failJob(ctx, jobID, job, fileName, "mkdir_temp_failed")
 		return
 	}
@@ -160,7 +161,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 			cpuEncoder, ok = c.EncoderRegistry.Get(fbName)
 		}
 		if !ok {
-			c.Log.Errorf("CPU encoder %s is not registered; cannot encode %s on CPU", fbName, fileName)
+			c.Log.Error(i18n.T("CPU encoder %s is not registered; cannot encode %s on CPU", fbName, fileName))
 			c.failJob(ctx, jobID, job, fileName, "cpu_encoder_missing")
 			return
 		}
@@ -177,8 +178,8 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		var slotErr error
 		gpuIndex, releaseSlot, slotErr = c.GPUSlots.Acquire(ctx, job.GPUIndex)
 		if slotErr != nil {
-			c.Log.Warnf("Cancelled while waiting for a GPU slot: %s", fileName)
-			c.UI.CompleteError(jobID, fmt.Sprintf("✗ CANCELLED [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
+			c.Log.Warn(i18n.T("Cancelled while waiting for a GPU slot: %s", fileName))
+			c.UI.CompleteError(jobID, i18n.T("✗ CANCELLED [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
 			c.removeTemp(tempPath)
 			return
 		}
@@ -214,7 +215,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		caps := c.capabilities(ffmpegExe)
 		extEnc, isExt := activeEnc.(encoder.ExtendedEncoder)
 		if isExt && caps.HasVMAF && customQ <= 0 {
-			c.UI.SetJobStage(jobID, "Auto-CRF · preparing…", true)
+			c.UI.SetJobStage(jobID, i18n.T("Auto-CRF · preparing…"), true)
 			calRes, calErr := quality.FindOptimalCRF(ctx, quality.CalibrateOptions{
 				FFmpegExe:       ffmpegExe,
 				SourcePath:      job.FilePath,
@@ -234,22 +235,22 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 				},
 				OnPctProgress: onProgress,
 				OnIterationResult: func(iter, maxIter, crf int, meanVMAF, minVMAF float64) {
-					c.Log.Infof("  [Auto-CRF %d/%d] %s: q=%d → VMAF %.1f (min %.1f)",
-						iter, maxIter, fileutil.TruncateString(fileName, 28), crf, meanVMAF, minVMAF)
+					c.Log.Info(i18n.T("  [Auto-CRF %d/%d] %s: q=%d → VMAF %.1f (min %.1f)",
+						iter, maxIter, fileutil.TruncateString(fileName, 28), crf, meanVMAF, minVMAF))
 				},
 			})
 			if ctx.Err() != nil {
-				c.Log.Infof("Conversion cancelled during Auto-CRF: %s", fileName)
-				c.UI.CompleteError(jobID, fmt.Sprintf("■ CANCELLED [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
+				c.Log.Info(i18n.T("Conversion cancelled during Auto-CRF: %s", fileName))
+				c.UI.CompleteError(jobID, i18n.T("■ CANCELLED [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
 				c.removeTemp(tempPath)
 				return
 			}
 			if calErr != nil {
-				c.Log.Warnf("Auto-CRF calibration failed for %s (%v) — falling back to high_quality preset", fileName, calErr)
+				c.Log.Warn(i18n.T("Auto-CRF calibration failed for %s (%v) — falling back to high_quality preset", fileName, calErr))
 				qualityArgs, effectiveCRF = encoder.ResolveQualityArgs(activeEnc, "high_quality", job.Width, 0)
 			} else if calRes.NotBeneficialAbort {
 				origMB := float64(job.OriginalSize) / (1024 * 1024)
-				summary := fmt.Sprintf("✗ DISCARD [%d/%d] %-32s  %.2f MB  (already optimal — Auto-CRF q=%d)",
+				summary := i18n.T("✗ DISCARD [%d/%d] %-32s  %.2f MB  (already optimal — Auto-CRF q=%d)",
 					job.FileNumber, job.TotalFiles, fileutil.TruncateString(fileName, 32), origMB, calRes.OptimalCRF)
 				c.Log.Infof("%s%s", tui.FileOnlyPrefix, summary)
 				c.UI.CompleteDiscard(jobID, summary)
@@ -273,14 +274,14 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 					ConversionDurationSecs: time.Since(convStart).Seconds(),
 					RunID:                  c.RunID,
 				}); err != nil {
-					c.Log.Errorf("Failed to update record for %s: %v", job.FilePath, err)
+					c.Log.Error(i18n.T("Failed to update record for %s: %v", job.FilePath, err))
 				}
 				c.Stats.AddConverted(false, job.OriginalSize, job.OriginalSize)
 				return
 			} else {
 				effectiveCRF = calRes.OptimalCRF
 				qualityArgs = extEnc.QualityArgsWithCRF("balanced", job.Width, effectiveCRF)
-				c.Log.Infof("Auto-CRF selected q=%d (est. VMAF %.1f) for %s", effectiveCRF, calRes.EstimatedVMAF, fileName)
+				c.Log.Info(i18n.T("Auto-CRF selected q=%d (est. VMAF %.1f) for %s", effectiveCRF, calRes.EstimatedVMAF, fileName))
 			}
 		} else {
 			qualityArgs, effectiveCRF = encoder.ResolveQualityArgs(activeEnc, "high_quality", job.Width, customQ)
@@ -304,8 +305,8 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 	// User-requested stop: FFmpeg was killed, which is not a conversion failure.
 	// Clean up and leave no error record or error count behind.
 	if rc != 0 && ctx.Err() != nil {
-		c.Log.Infof("Conversion cancelled: %s", fileName)
-		c.UI.CompleteError(jobID, fmt.Sprintf("■ CANCELLED [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
+		c.Log.Info(i18n.T("Conversion cancelled: %s", fileName))
+		c.UI.CompleteError(jobID, i18n.T("■ CANCELLED [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
 		c.removeTemp(tempPath)
 		return
 	}
@@ -320,10 +321,10 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 				cpuEncoder, ok = c.EncoderRegistry.Get(fbName)
 			}
 			if !ok {
-				c.Log.Errorf("CPU fallback requested but %s is not registered for %s", fbName, fileName)
+				c.Log.Error(i18n.T("CPU fallback requested but %s is not registered for %s", fbName, fileName))
 			} else {
 				releaseSlot() // CPU encode no longer occupies a GPU
-				c.Log.Infof("Falling back to CPU encoder (%s)...", fbName)
+				c.Log.Info(i18n.T("Falling back to CPU encoder (%s)...", fbName))
 				activeEnc = cpuEncoder
 				encoderName = fbName
 				isCPU = true
@@ -344,21 +345,21 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 	}
 
 	if rc != 0 && ctx.Err() != nil {
-		c.Log.Infof("Conversion cancelled: %s", fileName)
-		c.UI.CompleteError(jobID, fmt.Sprintf("■ CANCELLED [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
+		c.Log.Info(i18n.T("Conversion cancelled: %s", fileName))
+		c.UI.CompleteError(jobID, i18n.T("■ CANCELLED [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
 		c.removeTemp(tempPath)
 		return
 	}
 
 	if rc != 0 {
 		errSummary := ffmpeg.SummarizeError(rc, stderrOut)
-		c.Log.Errorf("%sFFmpeg failed with exit code %d for %s: %s", tui.FileOnlyPrefix, rc, job.FilePath, errSummary)
+		c.Log.Error(i18n.T("%sFFmpeg failed with exit code %d for %s: %s", tui.FileOnlyPrefix, rc, job.FilePath, errSummary))
 		if stderrOut != "" {
 			for _, line := range strings.Split(strings.TrimRight(stderrOut, "\r\n"), "\n") {
-				c.Log.Errorf("%sFFmpeg stderr: %s", tui.FileOnlyPrefix, strings.TrimRight(line, "\r"))
+				c.Log.Error(i18n.T("%sFFmpeg stderr: %s", tui.FileOnlyPrefix, strings.TrimRight(line, "\r")))
 			}
 		}
-		c.UI.CompleteError(jobID, fmt.Sprintf("✗ FAILED  [%d/%d] %s — %s", job.FileNumber, job.TotalFiles, fileutil.TruncateString(fileName, 32), errSummary))
+		c.UI.CompleteError(jobID, i18n.T("✗ FAILED  [%d/%d] %s — %s", job.FileNumber, job.TotalFiles, fileutil.TruncateString(fileName, 32), errSummary))
 		if err := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
 			OriginalSize:    job.OriginalSize,
 			Error:           errSummary,
@@ -373,7 +374,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 			ConvertedAt:     time.Now().UTC().Format(time.RFC3339),
 			RunID:           c.RunID,
 		}); err != nil {
-			c.Log.Errorf("Failed to update error record for %s: %v", job.FilePath, err)
+			c.Log.Error(i18n.T("Failed to update error record for %s: %v", job.FilePath, err))
 		}
 		c.removeTemp(tempPath)
 		c.Stats.IncrFilesErrored()
@@ -383,8 +384,8 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 	// Stat the temp output
 	tempInfo, err := os.Stat(tempPath)
 	if err != nil {
-		c.Log.Errorf("Failed to stat temp file for %s: %v", job.FilePath, err)
-		c.UI.CompleteError(jobID, fmt.Sprintf("✗ ERROR   [%d/%d] %s — stat_temp_failed", job.FileNumber, job.TotalFiles, fileName))
+		c.Log.Error(i18n.T("Failed to stat temp file for %s: %v", job.FilePath, err))
+		c.UI.CompleteError(jobID, i18n.T("✗ ERROR   [%d/%d] %s — stat_temp_failed", job.FileNumber, job.TotalFiles, fileName))
 		if dbErr := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
 			OriginalSize:    job.OriginalSize,
 			Error:           "stat_temp_failed",
@@ -399,7 +400,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 			ConvertedAt:     time.Now().UTC().Format(time.RFC3339),
 			RunID:           c.RunID,
 		}); dbErr != nil {
-			c.Log.Errorf("Failed to update error record for %s: %v", job.FilePath, dbErr)
+			c.Log.Error(i18n.T("Failed to update error record for %s: %v", job.FilePath, dbErr))
 		}
 		c.removeTemp(tempPath)
 		c.Stats.IncrFilesErrored()
@@ -408,8 +409,8 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 
 	newSize := tempInfo.Size()
 	if newSize == 0 {
-		c.Log.Errorf("Output file is empty (0 bytes) for %s", job.FilePath)
-		c.UI.CompleteError(jobID, fmt.Sprintf("✗ FAILED  [%d/%d] %s (empty output)", job.FileNumber, job.TotalFiles, fileName))
+		c.Log.Error(i18n.T("Output file is empty (0 bytes) for %s", job.FilePath))
+		c.UI.CompleteError(jobID, i18n.T("✗ FAILED  [%d/%d] %s (empty output)", job.FileNumber, job.TotalFiles, fileName))
 		if dbErr := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
 			OriginalSize:    job.OriginalSize,
 			Error:           "empty_output",
@@ -424,7 +425,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 			ConvertedAt:     time.Now().UTC().Format(time.RFC3339),
 			RunID:           c.RunID,
 		}); dbErr != nil {
-			c.Log.Errorf("Failed to update error record for %s: %v", job.FilePath, dbErr)
+			c.Log.Error(i18n.T("Failed to update error record for %s: %v", job.FilePath, dbErr))
 		}
 		c.removeTemp(tempPath)
 		c.Stats.IncrFilesErrored()
@@ -442,8 +443,8 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 			if ffprobeExe != "" {
 				if outVI, probeErr := ffmpeg.GetMediaInfo(tempPath, ffprobeExe); probeErr == nil && outVI != nil && outVI.Width > 0 && outVI.Height > 0 {
 					if outVI.Width != job.Width || outVI.Height != job.Height {
-						c.Log.Warnf("Resolution mismatch for %s: source %dx%d -> encoded %dx%d",
-							fileName, job.Width, job.Height, outVI.Width, outVI.Height)
+						c.Log.Warn(i18n.T("Resolution mismatch for %s: source %dx%d -> encoded %dx%d",
+							fileName, job.Width, job.Height, outVI.Width, outVI.Height))
 					}
 				}
 			}
@@ -451,7 +452,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 
 		ffprobeExe := config.ResolveExecutable(c.Config.FFprobePath, config.ExeName("ffprobe"), c.ExecDir)
 		if problem := checkComplete(ctx, job, tempPath, ffprobeExe, stderrOut); problem != "" && ctx.Err() == nil {
-			c.Log.Errorf("%sRejected output for %s: %s", tui.FileOnlyPrefix, job.FilePath, problem)
+			c.Log.Error(i18n.T("%sRejected output for %s: %s", tui.FileOnlyPrefix, job.FilePath, problem))
 			c.removeTemp(tempPath)
 			c.failJob(ctx, jobID, job, fileName, problem)
 			return
@@ -467,7 +468,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		if c.Config.VerifyQuality && !c.Config.NoVerifyQuality {
 			caps := c.capabilities(ffmpegExe)
 			if caps.PreferredMetric() != quality.MetricNone {
-				c.UI.SetJobStage(jobID, "Verifying quality…", true)
+				c.UI.SetJobStage(jobID, i18n.T("Verifying quality…"), true)
 				srcContainer := ""
 				if job.VideoInfo != nil {
 					srcContainer = job.VideoInfo.ContainerFormat
@@ -485,25 +486,25 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 					OnPctProgress:   onProgress,
 					OnProgress: func(sampleIdx, totalSamples int) {
 						if totalSamples > 1 {
-							c.UI.SetJobStage(jobID, fmt.Sprintf("Verifying VMAF %d/%d…", sampleIdx, totalSamples), false)
+							c.UI.SetJobStage(jobID, i18n.T("Verifying VMAF %d/%d…", sampleIdx, totalSamples), false)
 						}
 					},
 				})
 				if ctx.Err() != nil {
-					c.Log.Infof("Conversion cancelled during quality verification: %s", fileName)
-					c.UI.CompleteError(jobID, fmt.Sprintf("■ CANCELLED [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
+					c.Log.Info(i18n.T("Conversion cancelled during quality verification: %s", fileName))
+					c.UI.CompleteError(jobID, i18n.T("■ CANCELLED [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
 					c.removeTemp(tempPath)
 					return
 				}
 				if verErr != nil {
-					c.Log.Warnf("Quality verification failed for %s (keeping output): %v", fileName, verErr)
+					c.Log.Warn(i18n.T("Quality verification failed for %s (keeping output): %v", fileName, verErr))
 				} else {
 					vmafScore = verRes.Mean
 					vmafMin = verRes.Min
 					qualMetric = string(verRes.Metric)
 					if verRes.Metric == quality.MetricVMAF {
 						if c.Config.MinVMAF > 0 && verRes.Mean < c.Config.MinVMAF {
-							summary := fmt.Sprintf("✗ LOW VMAF [%d/%d] %-32s  VMAF %.1f < %.1f (min %.1f)",
+							summary := i18n.T("✗ LOW VMAF [%d/%d] %-32s  VMAF %.1f < %.1f (min %.1f)",
 								job.FileNumber, job.TotalFiles, fileutil.TruncateString(fileName, 32),
 								verRes.Mean, c.Config.MinVMAF, verRes.Min)
 							c.Log.Infof("%s%s", tui.FileOnlyPrefix, summary)
@@ -528,7 +529,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 								ConversionDurationSecs: time.Since(convStart).Seconds(),
 								RunID:                  c.RunID,
 							}); err != nil {
-								c.Log.Errorf("Failed to update low_quality record for %s: %v", job.FilePath, err)
+								c.Log.Error(i18n.T("Failed to update low_quality record for %s: %v", job.FilePath, err))
 							}
 							c.Stats.AddLowQuality(job.OriginalSize)
 							return
@@ -549,10 +550,10 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		// KEPT
 		reduction := float64(job.OriginalSize-newSize) / float64(job.OriginalSize) * 100
 		savedMB := origMB - newMB
-		summary := fmt.Sprintf("✓ KEPT    [%d/%d] %-32s  %.2f MB → %.2f MB  (-%.2f MB, %.1f%%)%s",
+		summary := i18n.T("✓ KEPT    [%d/%d] %-32s  %.2f MB → %.2f MB  (-%.2f MB, %.1f%%)%s",
 			job.FileNumber, job.TotalFiles, fileutil.TruncateString(fileName, 32), origMB, newMB, savedMB, reduction, qualSuffix)
 		if err := os.MkdirAll(finalDir, 0755); err != nil {
-			c.Log.Errorf("Failed to create output directory %s: %v", finalDir, err)
+			c.Log.Error(i18n.T("Failed to create output directory %s: %v", finalDir, err))
 			c.removeTemp(tempPath)
 			c.failJob(ctx, jobID, job, fileName, "mkdir_final_failed")
 			return
@@ -568,13 +569,13 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 
 		if errors.Is(moveErr, ErrSourceNotRemoved) {
 			// Output is in place; just report the leftover temp file.
-			c.Log.Warnf("Output saved to %s but temp file %s was not removed: %v", finalPath, tempPath, moveErr)
+			c.Log.Warn(i18n.T("Output saved to %s but temp file %s was not removed: %v", finalPath, tempPath, moveErr))
 			moveErr = nil
 		}
 
 		if err := moveErr; err != nil {
-			c.Log.Errorf("Failed to move file to final location for %s: %v", job.FilePath, err)
-			c.UI.CompleteError(jobID, fmt.Sprintf("✗ ERROR   [%d/%d] %s — move_failed", job.FileNumber, job.TotalFiles, fileName))
+			c.Log.Error(i18n.T("Failed to move file to final location for %s: %v", job.FilePath, err))
+			c.UI.CompleteError(jobID, i18n.T("✗ ERROR   [%d/%d] %s — move_failed", job.FileNumber, job.TotalFiles, fileName))
 			if dbErr := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
 				OriginalSize:    job.OriginalSize,
 				Error:           "move_failed",
@@ -589,7 +590,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 				ConvertedAt:     time.Now().UTC().Format(time.RFC3339),
 				RunID:           c.RunID,
 			}); dbErr != nil {
-				c.Log.Errorf("Failed to update error record for %s: %v", job.FilePath, dbErr)
+				c.Log.Error(i18n.T("Failed to update error record for %s: %v", job.FilePath, dbErr))
 			}
 			c.removeTemp(tempPath)
 			c.Stats.IncrFilesErrored()
@@ -621,7 +622,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 			ConversionDurationSecs: time.Since(convStart).Seconds(),
 			RunID:                  c.RunID,
 		}); err != nil {
-			c.Log.Errorf("Failed to update record for %s: %v", job.FilePath, err)
+			c.Log.Error(i18n.T("Failed to update record for %s: %v", job.FilePath, err))
 		}
 
 		c.Stats.AddConverted(true, job.OriginalSize, newSize)
@@ -629,7 +630,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		// DISCARDED
 		increase := float64(newSize-job.OriginalSize) / float64(job.OriginalSize) * 100
 		increasedMB := newMB - origMB
-		summary := fmt.Sprintf("✗ DISCARD [%d/%d] %-32s  %.2f MB → %.2f MB  (+%.2f MB, +%.1f%%)",
+		summary := i18n.T("✗ DISCARD [%d/%d] %-32s  %.2f MB → %.2f MB  (+%.2f MB, +%.1f%%)",
 			job.FileNumber, job.TotalFiles, fileutil.TruncateString(fileName, 32), origMB, newMB, increasedMB, increase)
 		// Log to file only (TUI gets it via CompleteDiscard; logging here would duplicate).
 		c.Log.Infof("%s%s", tui.FileOnlyPrefix, summary)
@@ -653,7 +654,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 			ConversionDurationSecs: time.Since(convStart).Seconds(),
 			RunID:                  c.RunID,
 		}); err != nil {
-			c.Log.Errorf("Failed to update record for %s: %v", job.FilePath, err)
+			c.Log.Error(i18n.T("Failed to update record for %s: %v", job.FilePath, err))
 		}
 
 		c.Stats.AddConverted(false, job.OriginalSize, job.OriginalSize)
@@ -664,14 +665,14 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 // other than "already gone".
 func (c *Converter) removeTemp(path string) {
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		c.Log.Warnf("Failed to remove temp file %s: %v", path, err)
+		c.Log.Warn(i18n.T("Failed to remove temp file %s: %v", path, err))
 	}
 }
 
 // failJob records an error outcome for a job that could not even start or
 // finish for a non-FFmpeg reason (e.g. cannot create a directory).
 func (c *Converter) failJob(ctx context.Context, jobID uint64, job types.Job, fileName, code string) {
-	c.UI.CompleteError(jobID, fmt.Sprintf("✗ ERROR   [%d/%d] %s — %s", job.FileNumber, job.TotalFiles, fileName, code))
+	c.UI.CompleteError(jobID, i18n.T("✗ ERROR   [%d/%d] %s — %s", job.FileNumber, job.TotalFiles, fileName, code))
 	if err := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
 		OriginalSize:    job.OriginalSize,
 		Error:           code,
@@ -684,7 +685,7 @@ func (c *Converter) failJob(ctx context.Context, jobID uint64, job types.Job, fi
 		ConvertedAt:     time.Now().UTC().Format(time.RFC3339),
 		RunID:           c.RunID,
 	}); err != nil {
-		c.Log.Errorf("Failed to update error record for %s: %v", job.FilePath, err)
+		c.Log.Error(i18n.T("Failed to update error record for %s: %v", job.FilePath, err))
 	}
 	c.Stats.IncrFilesErrored()
 }

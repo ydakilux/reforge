@@ -42,6 +42,7 @@ type Config struct {
 	CustomQuality4K    int            `json:"custom_quality_4k,omitempty"`
 	FileExtensions     []string       `json:"file_extensions"`
 	LogLevel           string         `json:"log_level"`
+	Language           string         `json:"language,omitempty"` // "en", "fr", or "" for the system language
 	// GPU-related fields
 	MaxEncodesPerGPU int  `json:"max_encodes_per_gpu,omitempty"`
 	DisableHWDecode  bool `json:"disable_hw_decode,omitempty"`

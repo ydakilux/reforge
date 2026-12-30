@@ -946,10 +946,10 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
         </span>
         <h1>Reforge</h1>
         <span class="ver" id="hdrVersion">v—</span>
-        <span class="ver" id="hdrConn">● Connexion…</span>
+        <span class="ver" id="hdrConn"></span>
       </div>
       <div class="status-cluster">
-        <div class="lang-toggle" role="group" aria-label="Language">
+        <div class="lang-toggle" role="group" data-i18n-aria-label="lang_label">
           <button type="button" id="langBtnEn" onclick="setLang('en')">EN</button>
           <button type="button" id="langBtnFr" onclick="setLang('fr')">FR</button>
         </div>
@@ -958,7 +958,7 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
       </div>
     </div>
 
-    <nav class="tabs" aria-label="Primary navigation">
+    <nav class="tabs" data-i18n-aria-label="nav_label">
       <button class="tab-btn active" data-tab="live" onclick="switchTab('live')">
         <svg class="ico" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
         <span data-i18n="tab_live">Direct (Live)</span>
@@ -991,7 +991,7 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
         <div class="card-header" style="margin-bottom:0.65rem;">
           <div>
             <div class="card-title" data-i18n="live_ctrl_title">Contrôle à distance & Session active</div>
-            <div class="muted mono" style="margin-top:0.15rem;" id="liveRunSummary">Aucun encodage actif</div>
+            <div class="muted mono" style="margin-top:0.15rem;" id="liveRunSummary" data-i18n="no_active_run">Aucun encodage actif</div>
           </div>
         </div>
         <div class="controls-bar live-ctrl-bar">
@@ -1151,14 +1151,14 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
         <div class="field">
           <label data-i18n="lbl_preset">Preset qualité</label>
           <select id="cfgPreset">
-            <option value="balanced">Balanced</option>
-            <option value="auto_vmaf">Auto-VMAF (per-file calibration)</option>
-            <option value="high_quality">High Quality</option>
-            <option value="space_saver">Space Saver</option>
+            <option value="balanced" data-i18n="preset_balanced">Balanced</option>
+            <option value="auto_vmaf" data-i18n="preset_auto_vmaf">Auto-VMAF (per-file calibration)</option>
+            <option value="high_quality" data-i18n="preset_high_quality">High Quality</option>
+            <option value="space_saver" data-i18n="preset_space_saver">Space Saver</option>
           </select>
         </div>
         <div class="field" id="fieldFilmGrain">
-          <label>SVT-AV1 Film Grain Synthesis</label>
+          <label data-i18n="grain_label">SVT-AV1 Film Grain Synthesis</label>
           <select id="cfgFilmGrain">
             <option value="0" data-i18n="grain_0">0 — Désactivé (digital propre / animé)</option>
             <option value="6" data-i18n="grain_6">6 — Grain cinéma léger (recommandé films)</option>
@@ -1207,9 +1207,9 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
       <button class="btn btn-sm" onclick="loadRuns()" data-i18n="btn_refresh">↻ Actualiser</button>
     </div>
     <div class="mobile-run-nav" id="mobileRunNav" style="display:none;">
-      <button type="button" class="btn btn-sm" id="btnRunPrev" onclick="stepRun(-1)" title="Newer run" aria-label="Newer run">◀</button>
-      <select id="mobileRunSelect" onchange="selectRun(Number(this.value))" aria-label="Select run"></select>
-      <button type="button" class="btn btn-sm" id="btnRunNext" onclick="stepRun(1)" title="Older run" aria-label="Older run">▶</button>
+      <button type="button" class="btn btn-sm" id="btnRunPrev" onclick="stepRun(-1)" data-i18n-title="run_newer" data-i18n-aria-label="run_newer">◀</button>
+      <select id="mobileRunSelect" onchange="selectRun(Number(this.value))" data-i18n-aria-label="run_select"></select>
+      <button type="button" class="btn btn-sm" id="btnRunNext" onclick="stepRun(1)" data-i18n-title="run_older" data-i18n-aria-label="run_older">▶</button>
     </div>
     <div class="runs-layout">
       <div id="runsListPane" class="runs-list-pane"></div>
@@ -1329,14 +1329,14 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
         <div class="field">
           <label data-i18n="cfg_preset">Preset qualité par défaut</label>
           <select id="defPreset">
-            <option value="auto_vmaf">Auto-VMAF (per-file calibration)</option>
-            <option value="balanced">Balanced</option>
-            <option value="high_quality">High Quality</option>
-            <option value="space_saver">Space Saver</option>
+            <option value="auto_vmaf" data-i18n="preset_auto_vmaf">Auto-VMAF (per-file calibration)</option>
+            <option value="balanced" data-i18n="preset_balanced">Balanced</option>
+            <option value="high_quality" data-i18n="preset_high_quality">High Quality</option>
+            <option value="space_saver" data-i18n="preset_space_saver">Space Saver</option>
           </select>
         </div>
         <div class="field">
-          <label>SVT-AV1 Film Grain Synthesis (0–50)</label>
+          <label data-i18n="grain_label_range">SVT-AV1 Film Grain Synthesis (0–50)</label>
           <input type="number" id="defFilmGrain" min="0" max="50" value="0">
         </div>
         <div class="field">
@@ -1464,6 +1464,95 @@ let requestedRunId = 0;
 
 const I18N = {
   fr: {
+    kpi_skipped_word: 'ignorés',
+    kpi_discarded_word: 'rejetés',
+    kpi_low_vmaf: 'VMAF bas',
+    batches_word: 'lot(s)',
+    batch_word: 'Lot',
+    conn_connecting: '● Connexion…',
+    grain_label: 'Synthèse de grain SVT-AV1',
+    grain_label_range: 'Synthèse de grain SVT-AV1 (0–50)',
+    preset_balanced: 'Équilibré',
+    preset_auto_vmaf: 'Auto-VMAF (réglage par fichier)',
+    preset_high_quality: 'Haute qualité',
+    preset_space_saver: 'Gain de place',
+    btn_start: '🚀 Démarrer l\'encodage',
+    run_newer: 'Run plus récent',
+    run_older: 'Run plus ancien',
+    run_select: 'Choisir un run',
+    nav_label: 'Navigation principale',
+    lang_label: 'Langue',
+    launch_unavailable: 'Démarrage à distance indisponible.',
+    launch_busy: 'Un encodage est en cours : valider ce formulaire ajoutera automatiquement ces dossiers à la file d\'attente.',
+    root_folder: '(Racine)',
+    auth_required: 'Authentification requise',
+    err_remove_batch: 'Impossible de retirer le lot',
+    err_remove_file: 'Impossible de retirer le fichier',
+    err_remove_folder: 'Impossible de retirer le dossier',
+    act_last_input: 'Dernière activité clavier/souris il y a',
+    act_threshold: 'seuil :',
+    err_mode: 'Impossible de changer le mode',
+    mode_applied: 'Mode d\'activité PC appliqué :',
+    err_action: 'Action refusée',
+    pin_set: '(PIN configuré)',
+    pin_none: '(aucun PIN)',
+    err_save: 'Erreur lors de la sauvegarde',
+    cfg_saved: 'Configuration par défaut enregistrée dans reforge.json',
+    adv_running: '⏳ Test en cours (~20–30s)…',
+    adv_running_body: 'Génération du clip 1080p, encodage GPU/CPU, mesure VMAF et test de parallélisme GPU (1–4 jobs) en cours…',
+    error_prefix: 'Erreur :',
+    adv_failed: 'échec du test',
+    adv_reference: 'Référence',
+    adv_apply: '✓ Appliquer ce profil',
+    adv_done_in: 'Test effectué en',
+    adv_col_encoder: 'Encodeur',
+    adv_col_speed: 'Vitesse',
+    adv_col_size: 'Taille (4s 1080p)',
+    adv_col_parallel: 'Parallélisme',
+    err_read_dir: 'Impossible de lire ce dossier',
+    direct_videos: 'vidéo(s) directe(s)',
+    need_folder: 'Ajoutez au moins un dossier à convertir',
+    err_start: 'Impossible de lancer le run',
+    run_queued: 'Ajouté à la file d\'attente !',
+    run_started: 'Encodage démarré !',
+    err_word: 'err.',
+    db_total_files: 'Total Fichiers Base',
+    db_kept: 'Conservés',
+    db_total_saved: 'Espace Total Économisé',
+    db_on_kept: 'sur les fichiers conservés',
+    db_last_days: '7 derniers jours / 30 jours',
+    db_vmaf: 'Qualité VMAF Globale',
+    db_no_vmaf: 'Aucun score VMAF',
+    donut_av1: 'Convertis AV1',
+    donut_hevc: 'Convertis HEVC',
+    donut_already: 'Déjà HEVC/AV1',
+    donut_discarded: 'Rejetés / VMAF bas',
+    tl_converted: 'fichier(s) converti(s)',
+    tl_saved_across: 'économisés sur',
+    tl_active_days: 'jour(s) actif(s) — molette ou curseur bas pour zoomer / défiler',
+    tl_none: 'Aucune conversion sur cette plage de dates.',
+    tl_day_total: 'Total du jour :',
+    space_saved: 'Espace économisé',
+    act_full: 'pleine vitesse',
+    act_eco_throttled: 'Eco',
+    act_paused_auto: 'pause auto',
+    act_paused_manual: 'en pause',
+    note_not_beneficial: 'Pas de gain',
+    note_low_quality: 'VMAF bas',
+    note_already_hevc: 'Déjà HEVC',
+    note_already_av1: 'Déjà AV1',
+    note_dolby_vision: 'Dolby Vision',
+    note_incomplete: 'Source incomplète ou endommagée',
+    note_move_failed: 'Déplacement impossible',
+    note_empty_output: 'Fichier de sortie vide',
+    note_no_video_track: 'Aucune piste vidéo',
+    note_stat_temp_failed: 'Fichier temporaire illisible',
+    note_probe_failed: 'Vidéo illisible',
+    note_cpu_encoder_missing: 'Encodeur CPU indisponible',
+    note_mkdir_temp_failed: 'Dossier temporaire impossible à créer',
+    note_mkdir_final_failed: 'Dossier de sortie impossible à créer',
+    note_corrupt_stream: 'Vidéo endommagée',
+    note_gpu_error: 'Erreur GPU',
     tab_live: 'Direct (Live)',
     tab_launch: 'Nouveau Run',
     tab_runs: 'Historique des Runs',
@@ -1552,7 +1641,6 @@ const I18N = {
     btn_refresh: '↻ Actualiser',
     runs_select_hint: 'Sélectionnez un run à gauche pour inspecter ses dossiers, fichiers, codecs, scores VMAF et gains d\'espace.',
     runs_none: 'Aucun run enregistré.',
-    runs_files_word: 'fichiers',
     runs_gain_word: 'Gain',
     runs_folders_lbl: 'Dossier(s) source',
     runs_no_files: 'Aucun fichier enregistré pour ce run.',
@@ -1629,6 +1717,95 @@ const I18N = {
     kept_badge: '✓ Conservé'
   },
   en: {
+    kpi_skipped_word: 'skipped',
+    kpi_discarded_word: 'discarded',
+    kpi_low_vmaf: 'low VMAF',
+    batches_word: 'batch(es)',
+    batch_word: 'Batch',
+    conn_connecting: '● Connecting…',
+    grain_label: 'SVT-AV1 Film Grain Synthesis',
+    grain_label_range: 'SVT-AV1 Film Grain Synthesis (0–50)',
+    preset_balanced: 'Balanced',
+    preset_auto_vmaf: 'Auto-VMAF (per-file calibration)',
+    preset_high_quality: 'High Quality',
+    preset_space_saver: 'Space Saver',
+    btn_start: '🚀 Start Encoding',
+    run_newer: 'Newer run',
+    run_older: 'Older run',
+    run_select: 'Select run',
+    nav_label: 'Primary navigation',
+    lang_label: 'Language',
+    launch_unavailable: 'Remote start unavailable.',
+    launch_busy: 'An encode is running: submitting will queue these folders right after the current run.',
+    root_folder: '(Root)',
+    auth_required: 'Authentication required',
+    err_remove_batch: 'Failed to remove batch',
+    err_remove_file: 'Failed to remove file',
+    err_remove_folder: 'Failed to remove folder',
+    act_last_input: 'Last input:',
+    act_threshold: 'idle threshold:',
+    err_mode: 'Could not change the mode',
+    mode_applied: 'PC activity mode applied:',
+    err_action: 'Action refused',
+    pin_set: '(PIN set)',
+    pin_none: '(no PIN)',
+    err_save: 'Could not save',
+    cfg_saved: 'Default settings saved in reforge.json',
+    adv_running: '⏳ Test running (~20–30s)…',
+    adv_running_body: 'Generating the 1080p clip, encoding on GPU/CPU, measuring VMAF and testing GPU parallelism (1–4 jobs)…',
+    error_prefix: 'Error:',
+    adv_failed: 'test failed',
+    adv_reference: 'Reference',
+    adv_apply: '✓ Apply this profile',
+    adv_done_in: 'Test took',
+    adv_col_encoder: 'Encoder',
+    adv_col_speed: 'Speed',
+    adv_col_size: 'Size (4s 1080p)',
+    adv_col_parallel: 'Parallelism',
+    err_read_dir: 'Could not read this folder',
+    direct_videos: 'video(s) directly inside',
+    need_folder: 'Add at least one folder to convert',
+    err_start: 'Could not start the run',
+    run_queued: 'Added to the queue!',
+    run_started: 'Encoding started!',
+    err_word: 'err',
+    db_total_files: 'Total Files in DB',
+    db_kept: 'Kept',
+    db_total_saved: 'Total Space Saved',
+    db_on_kept: 'on kept files',
+    db_last_days: 'Last 7 Days / 30 Days',
+    db_vmaf: 'Global VMAF Quality',
+    db_no_vmaf: 'No VMAF scores',
+    donut_av1: 'Converted AV1',
+    donut_hevc: 'Converted HEVC',
+    donut_already: 'Already HEVC/AV1',
+    donut_discarded: 'Discarded / Low VMAF',
+    tl_converted: 'file(s) converted',
+    tl_saved_across: 'saved across',
+    tl_active_days: 'active day(s) — scroll wheel or bottom slider to zoom/pan',
+    tl_none: 'No conversions in this date range.',
+    tl_day_total: 'Day total:',
+    space_saved: 'Space saved',
+    act_full: 'full speed',
+    act_eco_throttled: 'Eco',
+    act_paused_auto: 'auto-paused',
+    act_paused_manual: 'paused',
+    note_not_beneficial: 'Not beneficial',
+    note_low_quality: 'Low VMAF',
+    note_already_hevc: 'Already HEVC',
+    note_already_av1: 'Already AV1',
+    note_dolby_vision: 'Dolby Vision',
+    note_incomplete: 'Incomplete or damaged source',
+    note_move_failed: 'Could not move the file',
+    note_empty_output: 'Empty output file',
+    note_no_video_track: 'No video track',
+    note_stat_temp_failed: 'Temporary file cannot be read',
+    note_probe_failed: 'Video cannot be read',
+    note_cpu_encoder_missing: 'CPU encoder unavailable',
+    note_mkdir_temp_failed: 'Could not create the temporary folder',
+    note_mkdir_final_failed: 'Could not create the output folder',
+    note_corrupt_stream: 'Damaged video',
+    note_gpu_error: 'GPU error',
     tab_live: 'Live',
     tab_launch: 'New Run',
     tab_runs: 'Runs History',
@@ -1717,7 +1894,6 @@ const I18N = {
     btn_refresh: '↻ Refresh',
     runs_select_hint: 'Select a run on the left to inspect its folders, files, codecs, VMAF scores, and space savings.',
     runs_none: 'No runs recorded yet.',
-    runs_files_word: 'files',
     runs_gain_word: 'Saved',
     runs_folders_lbl: 'Source folder(s)',
     runs_no_files: 'No files recorded for this run.',
@@ -1795,19 +1971,48 @@ const I18N = {
   }
 };
 
-let currentLang = localStorage.getItem('reforge_lang') || ((navigator.language || '').toLowerCase().startsWith('fr') ? 'fr' : 'en');
-if (!I18N[currentLang]) currentLang = 'fr';
+// The program has one display language: the server writes it in <html lang>.
+let currentLang = I18N[document.documentElement.lang] ? document.documentElement.lang : 'en';
 let cachedRuns = null;
+let connKey = 'conn_connecting';
+let hasPIN = false;
 
 function t(key) {
-  return (I18N[currentLang] && I18N[currentLang][key]) || I18N.fr[key] || key;
+  return I18N[currentLang][key] || key;
 }
 
-function setLang(lang) {
-  if (!I18N[lang]) return;
+// noteLabel names a result code of the database, such as low_quality. A code
+// may be followed by ": " and a detail, which stays as it is.
+function noteLabel(text) {
+  const code = String(text).split(':')[0];
+  const label = I18N[currentLang]['note_' + code];
+  if (!label) return text;
+  return code === 'incomplete' ? label : label + String(text).slice(code.length);
+}
+
+async function setLang(lang) {
+  if (lang === currentLang) return;
+  try {
+    const r = await apiFetch('./api/language', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({language: lang})
+    });
+    const d = await r.json();
+    if (!r.ok) { showToast(d.error); return; }
+    if (latestSnap) latestSnap.language = lang;
+    showLang(lang);
+  } catch (e) {
+    showToast(e.message);
+  }
+}
+
+function showLang(lang) {
+  if (!I18N[lang] || lang === currentLang) return;
   currentLang = lang;
-  localStorage.setItem('reforge_lang', lang);
   applyI18n();
+  refreshDriveLabels();
+  document.getElementById('activeJobsList').dataset.sig = '';
   if (latestSnap) {
     lastQueueSig = '';
     renderSnapshot(latestSnap);
@@ -1817,7 +2022,25 @@ function setLang(lang) {
     if (cachedRuns) renderRunsList(cachedRuns);
     if (requestedRunId > 0) selectRun(requestedRunId);
   }
-  if (activeTab === 'dashboard' && cachedDashboard) renderDashboardData(cachedDashboard);
+  if (cachedDashboard) renderDashboardData(cachedDashboard);
+  if (lastAdvisorReport) renderAdvisorReport(lastAdvisorReport);
+  if (currentDirPath) browsePath(currentDirPath);
+}
+
+// refreshDriveLabels translates the free space in the drive lists and keeps the
+// choices of the user.
+async function refreshDriveLabels() {
+  const lists = ['drivePicker', 'cfgOutputDrive', 'defOutputDrive'].map(id => document.getElementById(id));
+  if (lists[0].options.length === 0) return; // not loaded yet
+  try {
+    const drives = await (await apiFetch('./api/fs/drives')).json();
+    drives.forEach(d => lists.forEach(l => {
+      const opt = Array.from(l.options).find(o => o.value === d.root);
+      if (opt) opt.textContent = d.label || d.root;
+    }));
+  } catch (e) {
+    showToast(e.message);
+  }
 }
 
 function applyI18n() {
@@ -1830,14 +2053,17 @@ function applyI18n() {
     const k = el.getAttribute('data-i18n');
     if (k) el.textContent = t(k);
   });
-  document.querySelectorAll('[data-i18n-placeholder]').forEach(el => {
-    const k = el.getAttribute('data-i18n-placeholder');
-    if (k) el.setAttribute('placeholder', t(k));
+  ['placeholder', 'title', 'aria-label'].forEach(attr => {
+    document.querySelectorAll('[data-i18n-' + attr + ']').forEach(el => {
+      el.setAttribute(attr, t(el.getAttribute('data-i18n-' + attr)));
+    });
   });
   const btnSA = document.getElementById('btnStopAfter');
   const btnSN = document.getElementById('btnStopNow');
   if (btnSA) btnSA.textContent = t('btn_stop_after');
   if (btnSN) btnSN.textContent = t('btn_stop_now');
+  document.getElementById('hdrConn').textContent = t(connKey);
+  document.getElementById('defAuthStatus').textContent = t(hasPIN ? 'pin_set' : 'pin_none');
 }
 
 function fmtCodec(raw) {
@@ -1914,7 +2140,7 @@ async function apiFetch(url, opts) {
   }
   if (res.status === 401) {
     document.getElementById('authModal').classList.add('open');
-    throw new Error('Authentification requise');
+    throw new Error(t('auth_required'));
   }
   return res;
 }
@@ -1955,6 +2181,13 @@ let sseReconnectTimer = 0;
 let sseWatchdogTimer = 0;
 let fallbackPollTimer = 0;
 
+function showConn(key, color) {
+  connKey = key;
+  const el = document.getElementById('hdrConn');
+  el.textContent = t(key);
+  el.style.color = color;
+}
+
 function scheduleSSEReconnect() {
   if (sseReconnectTimer) return;
   sseReconnectTimer = setTimeout(() => {
@@ -1988,8 +2221,7 @@ function resetSSEWatchdog() {
   if (sseWatchdogTimer) clearTimeout(sseWatchdogTimer);
   sseWatchdogTimer = setTimeout(() => {
     sseConnected = false;
-    document.getElementById('hdrConn').textContent = t('conn_reconn');
-    document.getElementById('hdrConn').style.color = '#fcd34d';
+    showConn('conn_reconn', '#fcd34d');
     startFallbackPoll();
     bootRealtime();
   }, 30000);
@@ -2005,8 +2237,7 @@ function bootRealtime() {
     sseConnected = true;
     stopFallbackPoll();
     resetSSEWatchdog();
-    document.getElementById('hdrConn').textContent = t('conn_live');
-    document.getElementById('hdrConn').style.color = '#86efac';
+    showConn('conn_live', '#86efac');
     pendingSnap = JSON.parse(e.data);
     if (!snapRafId) {
       snapRafId = requestAnimationFrame(() => {
@@ -2017,8 +2248,7 @@ function bootRealtime() {
   });
   evtSource.onerror = () => {
     sseConnected = false;
-    document.getElementById('hdrConn').textContent = t('conn_reconn');
-    document.getElementById('hdrConn').style.color = '#fcd34d';
+    showConn('conn_reconn', '#fcd34d');
     startFallbackPoll();
     if (evtSource && evtSource.readyState === EventSource.CLOSED) {
       scheduleSSEReconnect();
@@ -2029,6 +2259,7 @@ function bootRealtime() {
 
 function renderSnapshot(s) {
   latestSnap = s;
+  if (s.language !== currentLang) { showLang(s.language); return; }
   document.getElementById('hdrVersion').textContent = 'v' + String(s.version || '—').replace(/^v/, '');
 
   const stPill = document.getElementById('hdrState');
@@ -2095,9 +2326,9 @@ function renderSnapshot(s) {
   // KPIs
   const st = s.stats || {};
   document.getElementById('kpiAnalyzed').textContent = st.filesAnalyzed || 0;
-  document.getElementById('kpiSkipped').textContent = (st.filesSkipped || 0) + ' skipped';
+  document.getElementById('kpiSkipped').textContent = (st.filesSkipped || 0) + ' ' + t('kpi_skipped_word');
   document.getElementById('kpiImproved').textContent = st.filesImproved || 0;
-  document.getElementById('kpiDiscarded').textContent = (st.filesDiscarded || 0) + ' discarded · ' + (st.filesLowQuality || 0) + ' low VMAF';
+  document.getElementById('kpiDiscarded').textContent = (st.filesDiscarded || 0) + ' ' + t('kpi_discarded_word') + ' · ' + (st.filesLowQuality || 0) + ' ' + t('kpi_low_vmaf');
   document.getElementById('kpiSaved').textContent = fmtBytes(st.savedBytes || 0);
   document.getElementById('kpiSavedSub').textContent =
     fmtBytes(st.originalBytes || 0) + ' → ' + fmtBytes(st.finalBytes || 0) + ' (' + (st.savedPct || 0).toFixed(1) + '%)';
@@ -2170,14 +2401,14 @@ function renderSnapshot(s) {
   const qbSub = document.getElementById('queueBatchesSub');
   if (batches.length > 0) {
     qbSub.style.display = 'block';
-    qbSub.textContent = '+ ' + batches.length + ' batch(es)';
+    qbSub.textContent = '+ ' + batches.length + ' ' + t('batches_word');
     qbBox.style.display = 'block';
     qbBox.innerHTML = batches.map(b => {
       const req = b.request || {};
       const pathsTxt = (req.paths || []).join(', ');
       return '<div class="job-row" style="padding:0.55rem 0.8rem; border-color:var(--accent);">' +
         '<div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem;">' +
-          '<div><span class="badge b-av1">Batch #' + b.id + '</span> <strong>' + esc(pathsTxt) + '</strong> ' +
+          '<div><span class="badge b-av1">' + esc(t('batch_word')) + ' #' + b.id + '</span> <strong>' + esc(pathsTxt) + '</strong> ' +
             '<span class="muted">(' + esc(req.encoder || 'auto') + ' · ' + esc(req.qualityPreset || 'balanced') + ')</span></div>' +
           '<button class="btn btn-sm btn-danger" onclick="removeQueuedBatch(' + b.id + ')">✕</button>' +
         '</div>' +
@@ -2250,19 +2481,17 @@ function renderSnapshot(s) {
   if (!s.canStartRun) {
     banner.style.display = 'block';
     startBtn.disabled = true;
-    document.getElementById('launchBannerText').textContent = 'Remote start unavailable.';
+    document.getElementById('launchBannerText').textContent = t('launch_unavailable');
   } else if (isBusy) {
     banner.style.display = 'block';
     startBtn.disabled = false;
     startBtn.textContent = '➕ ' + t('queue_title');
     document.getElementById('launchBannerText').textContent =
-      currentLang === 'en'
-        ? 'An encode is running: submitting will queue these folders right after the current run.'
-        : 'Un encodage est en cours : valider ce formulaire ajoutera automatiquement ces dossiers à la file d\'attente.';
+      t('launch_busy');
   } else {
     banner.style.display = 'none';
     startBtn.disabled = false;
-    startBtn.textContent = currentLang === 'en' ? '🚀 Start Encoding' : '🚀 Démarrer l\'encodage';
+    startBtn.textContent = t('btn_start');
   }
 }
 
@@ -2299,7 +2528,7 @@ function renderQueueFilesTable(qFiles, totalWaiting) {
     const key = f.folder || '';
     let g = groupMap.get(key);
     if (!g) {
-      g = { folder: key, label: key || '(Root)', files: [], totalBytes: 0, waitingCount: 0, activeCount: 0 };
+      g = { folder: key, label: key || t('root_folder'), files: [], totalBytes: 0, waitingCount: 0, activeCount: 0 };
       groupMap.set(key, g);
       groups.push(g);
     }
@@ -2377,6 +2606,7 @@ function renderConcurrencyChart(domId, existingChart, samples) {
   const times = samples.map(p => (p.ts || '').slice(11, 19) || p.ts);
   const activeVals = samples.map(p => p.activeWorkers || 0);
   const maxVals = samples.map(p => p.maxWorkers || 1);
+  const stateKeys = { full: 'act_full', eco_throttled: 'act_eco_throttled', auto_paused: 'act_paused_auto', manual_paused: 'act_paused_manual' };
   const states = samples.map(p => p.activityState || 'full');
 
   chart.setOption({
@@ -2389,7 +2619,7 @@ function renderConcurrencyChart(domId, existingChart, samples) {
         if (!params || !params.length) return '';
         const idx = params[0].dataIndex;
         const st = states[idx] || 'full';
-        return '<strong>' + esc(times[idx]) + '</strong> (' + esc(st) + ')<br/>' +
+        return '<strong>' + esc(times[idx]) + '</strong> (' + esc(t(stateKeys[st] || st)) + ')<br/>' +
           esc(t('conc_chart_active')) + ': <strong>' + activeVals[idx] + '</strong><br/>' +
           esc(t('conc_chart_max')) + ': ' + maxVals[idx];
       }
@@ -2440,7 +2670,7 @@ async function removeQueuedBatch(id) {
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({id})
     });
-    if (!r.ok) showToast('Failed to remove batch');
+    if (!r.ok) showToast(t('err_remove_batch'));
   } catch (e) {
     showToast(e.message);
   }
@@ -2455,7 +2685,7 @@ async function removeQueueFile(fileNum) {
     });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) {
-      showToast(d.error || 'Failed to remove file');
+      showToast(d.error || t('err_remove_file'));
       return;
     }
     showToast(t('queue_removed_file'));
@@ -2474,7 +2704,7 @@ async function removeQueueFolder(folder) {
     });
     const d = await r.json().catch(() => ({}));
     if (!r.ok) {
-      showToast(d.error || 'Failed to remove folder');
+      showToast(d.error || t('err_remove_folder'));
       return;
     }
     const n = d.removed || 1;
@@ -2511,8 +2741,7 @@ function renderActivity(a) {
   txt.textContent = label;
   const idleS = a.idleSeconds || 0;
   const idleTxt = idleS >= 60 ? Math.floor(idleS / 60) + ' min ' + (idleS % 60) + ' s' : idleS + ' s';
-  detail.textContent = (currentLang === 'en' ? 'Last input: ' : 'Dernière activité clavier/souris il y a ') + idleTxt +
-    (currentLang === 'en' ? ' — idle threshold: ' : ' — seuil : ') + (a.idleMinutes || 3) + ' min';
+  detail.textContent = t('act_last_input') + ' ' + idleTxt + ' — ' + t('act_threshold') + ' ' + (a.idleMinutes || 3) + ' min';
 }
 
 ['actMode', 'actIdle'].forEach(id => {
@@ -2531,11 +2760,11 @@ async function applyActivityMode() {
       body: JSON.stringify({mode: modeSel.value, idleMinutes: idle})
     });
     const d = await r.json();
-    if (!r.ok) { showToast(d.error || 'Impossible de changer le mode'); return; }
+    if (!r.ok) { showToast(d.error || t('err_mode')); return; }
     modeSel._dirty = false;
     idleInp._dirty = false;
     renderActivity(d);
-    showToast('Mode d\'activité PC appliqué : ' + modeSel.options[modeSel.selectedIndex].text);
+    showToast(t('mode_applied') + ' ' + modeSel.options[modeSel.selectedIndex].text);
   } catch (e) {
     showToast(e.message);
   }
@@ -2549,7 +2778,7 @@ async function sendControl(action) {
       body: JSON.stringify({action})
     });
     const d = await r.json();
-    if (!r.ok) showToast(d.error || 'Action refusée');
+    if (!r.ok) showToast(d.error || t('err_action'));
   } catch (e) {
     showToast(e.message);
   }
@@ -2568,7 +2797,7 @@ async function initLaunchTab() {
     const dp = document.getElementById('drivePicker');
     const outSel = document.getElementById('cfgOutputDrive');
     dp.innerHTML = '';
-    outSel.innerHTML = '<option value="">Même disque que la source (&lt;Drive&gt;:\\REFORGED)</option>';
+    outSel.innerHTML = '<option value="" data-i18n="opt_same_drive">' + esc(t('opt_same_drive')) + '</option>';
     drives.forEach(d => {
       const o1 = document.createElement('option');
       o1.value = d.root; o1.textContent = d.label || d.root;
@@ -2613,8 +2842,8 @@ async function loadDefaultConfig(prefillLaunchOnly) {
 
     // Populate Config tab
     const defOut = document.getElementById('defOutputDrive');
-    defOut.innerHTML = '<option value="">Demander dans le terminal (TUI)</option>' +
-      '<option value="same">Même disque que la source (&lt;Drive&gt;:\\REFORGED)</option>';
+    defOut.innerHTML = '<option value="" data-i18n="opt_ask_tui">' + esc(t('opt_ask_tui')) + '</option>' +
+      '<option value="same" data-i18n="opt_same_drive">' + esc(t('opt_same_drive')) + '</option>';
     drives.forEach(d => {
       const opt = document.createElement('option');
       opt.value = d.root;
@@ -2642,7 +2871,8 @@ async function loadDefaultConfig(prefillLaunchOnly) {
     document.getElementById('defWebListenAddr').value = c.webListenAddr || '127.0.0.1:8300';
     document.getElementById('defNewAuthToken').value = '';
     document.getElementById('defClearAuthToken').checked = false;
-    document.getElementById('defAuthStatus').textContent = c.hasAuthToken ? '(PIN configuré)' : '(aucun PIN)';
+    hasPIN = c.hasAuthToken;
+    document.getElementById('defAuthStatus').textContent = t(hasPIN ? 'pin_set' : 'pin_none');
   } catch (e) {
     showToast(e.message);
   }
@@ -2678,10 +2908,10 @@ async function saveDefaultConfig() {
       body: JSON.stringify(payload)
     });
     const d = await r.json();
-    if (!r.ok) { showToast(d.error || 'Erreur lors de la sauvegarde'); return; }
+    if (!r.ok) { showToast(d.error || t('err_save')); return; }
     document.getElementById('cfgRestartBanner').style.display = d.restartRequired ? 'block' : 'none';
     await loadDefaultConfig(false);
-    showToast('Configuration par défaut enregistrée dans reforge.json');
+    showToast(t('cfg_saved'));
   } catch (e) {
     showToast(e.message);
   }
@@ -2693,58 +2923,64 @@ async function runPCAdvisor() {
   const btn = document.getElementById('btnRunAdvisor');
   const box = document.getElementById('advisorResultBox');
   btn.disabled = true;
-  btn.textContent = '⏳ Test en cours (~20–30s)…';
-  box.innerHTML = '<div class="muted">Génération du clip 1080p, encodage GPU/CPU, mesure VMAF et test de parallélisme GPU (1–4 jobs) en cours…</div>';
+  btn.textContent = t('adv_running');
+  box.removeAttribute('data-i18n');
+  box.innerHTML = '<div class="muted">' + esc(t('adv_running_body')) + '</div>';
   try {
     const r = await apiFetch('./api/advisor/run', { method: 'POST' });
     const d = await r.json();
     if (!r.ok) {
-      box.innerHTML = '<div class="muted" style="color:var(--err);">Erreur : ' + esc(d.error || 'échec du test') + '</div>';
+      box.innerHTML = '<div class="muted" style="color:var(--err);">' + esc(t('error_prefix')) + ' ' + esc(d.error || t('adv_failed')) + '</div>';
       return;
     }
     lastAdvisorReport = d;
-    const rows = (d.results || []).map(res => {
-      if (res.error) {
-        return '<tr><td>' + esc(res.label) + '</td><td colspan="4" style="color:var(--err);">' + esc(res.error) + '</td></tr>';
-      }
-      const diff = res.sizeVsHevcPct ? (res.sizeVsHevcPct < 0 ? res.sizeVsHevcPct.toFixed(0) + '% vs HEVC' : '+' + res.sizeVsHevcPct.toFixed(0) + '% vs HEVC') : 'Référence';
-      let parCell = res.parallelJobs === 1 ? '1 job' : res.parallelJobs + ' jobs';
-      if (res.parallelJobs > 1 && res.parallelFps > 0) {
-        const gain = res.parallelGainPct >= 1 ? ', +' + res.parallelGainPct.toFixed(0) + '% vs 1 job' : '';
-        parCell += ' <span class="muted">(' + res.parallelFps.toFixed(0) + ' fps total' + gain + ')</span>';
-      }
-      return '<tr>' +
-        '<td><strong>' + esc(res.encoder) + '</strong> <span class="badge ' + (res.kind === 'GPU' ? 'b-hevc' : 'b-av1') + '">' + esc(res.kind) + '</span></td>' +
-        '<td>' + res.fps.toFixed(1) + ' fps (' + res.speedX.toFixed(1) + '×)</td>' +
-        '<td>' + fmtBytes(res.outputBytes) + ' <span class="muted">(' + diff + ')</span></td>' +
-        '<td>' + (res.vmaf > 0 ? res.vmaf.toFixed(1) : '—') + '</td>' +
-        '<td>' + parCell + '</td>' +
-      '</tr>';
-    }).join('');
-
-    const cards = (d.recommendations || []).map((rec, idx) =>
-      '<div class="job-row" style="margin-top:0.65rem; border-color:var(--accent);">' +
-        '<div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap;">' +
-          '<div>' +
-            '<div style="font-weight:700;">' + esc(rec.title) + '</div>' +
-            '<div class="muted">' + esc(rec.subtitle) + '</div>' +
-            '<div style="font-size:0.82rem; color:var(--ok); margin-top:0.2rem;">' + esc(rec.summary) + '</div>' +
-          '</div>' +
-          '<button class="btn btn-sm btn-primary" onclick="applyAdvisorRec(' + idx + ')">✓ Appliquer ce profil</button>' +
-        '</div>' +
-      '</div>'
-    ).join('');
-
-    box.innerHTML =
-      '<div class="muted" style="margin-bottom:0.55rem;">CPU : ' + d.cpuCores + ' threads · Test effectué en ' + (d.durationMs / 1000).toFixed(1) + ' s</div>' +
-      '<div class="table-wrap"><table><thead><tr><th>Encodeur</th><th>Vitesse</th><th>Taille (4s 1080p)</th><th>VMAF</th><th>Parallélisme</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-      cards;
+    renderAdvisorReport(d);
   } catch (e) {
-    box.innerHTML = '<div class="muted" style="color:var(--err);">Erreur : ' + esc(e.message) + '</div>';
+    box.innerHTML = '<div class="muted" style="color:var(--err);">' + esc(t('error_prefix')) + ' ' + esc(e.message) + '</div>';
   } finally {
     btn.disabled = false;
-    btn.textContent = '🧪 Tester ce PC & Recommander';
+    btn.textContent = t('adv_btn');
   }
+}
+
+function renderAdvisorReport(d) {
+  const box = document.getElementById('advisorResultBox');
+  const rows = (d.results || []).map(res => {
+    if (res.error) {
+      return '<tr><td>' + esc(res.label) + '</td><td colspan="4" style="color:var(--err);">' + esc(res.error) + '</td></tr>';
+    }
+    const diff = res.sizeVsHevcPct ? (res.sizeVsHevcPct < 0 ? res.sizeVsHevcPct.toFixed(0) + '% vs HEVC' : '+' + res.sizeVsHevcPct.toFixed(0) + '% vs HEVC') : esc(t('adv_reference'));
+    let parCell = res.parallelJobs === 1 ? '1 job' : res.parallelJobs + ' jobs';
+    if (res.parallelJobs > 1 && res.parallelFps > 0) {
+      const gain = res.parallelGainPct >= 1 ? ', +' + res.parallelGainPct.toFixed(0) + '% vs 1 job' : '';
+      parCell += ' <span class="muted">(' + res.parallelFps.toFixed(0) + ' fps total' + gain + ')</span>';
+    }
+    return '<tr>' +
+      '<td><strong>' + esc(res.encoder) + '</strong> <span class="badge ' + (res.kind === 'GPU' ? 'b-hevc' : 'b-av1') + '">' + esc(res.kind) + '</span></td>' +
+      '<td>' + res.fps.toFixed(1) + ' fps (' + res.speedX.toFixed(1) + '×)</td>' +
+      '<td>' + fmtBytes(res.outputBytes) + ' <span class="muted">(' + diff + ')</span></td>' +
+      '<td>' + (res.vmaf > 0 ? res.vmaf.toFixed(1) : '—') + '</td>' +
+      '<td>' + parCell + '</td>' +
+    '</tr>';
+  }).join('');
+
+  const cards = (d.recommendations || []).map((rec, idx) =>
+    '<div class="job-row" style="margin-top:0.65rem; border-color:var(--accent);">' +
+      '<div style="display:flex; justify-content:space-between; align-items:center; gap:0.75rem; flex-wrap:wrap;">' +
+        '<div>' +
+          '<div style="font-weight:700;">' + esc(rec.title) + '</div>' +
+          '<div class="muted">' + esc(rec.subtitle) + '</div>' +
+          '<div style="font-size:0.82rem; color:var(--ok); margin-top:0.2rem;">' + esc(rec.summary) + '</div>' +
+        '</div>' +
+        '<button class="btn btn-sm btn-primary" onclick="applyAdvisorRec(' + idx + ')">' + esc(t('adv_apply')) + '</button>' +
+      '</div>' +
+    '</div>'
+  ).join('');
+
+  box.innerHTML =
+    '<div class="muted" style="margin-bottom:0.55rem;">CPU : ' + d.cpuCores + ' threads · ' + esc(t('adv_done_in')) + ' ' + (d.durationMs / 1000).toFixed(1) + ' s</div>' +
+    '<div class="table-wrap"><table><thead><tr><th>' + esc(t('adv_col_encoder')) + '</th><th>' + esc(t('adv_col_speed')) + '</th><th>' + esc(t('adv_col_size')) + '</th><th>VMAF</th><th>' + esc(t('adv_col_parallel')) + '</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
+    cards;
 }
 
 function applyAdvisorRec(idx) {
@@ -2765,12 +3001,12 @@ async function browsePath(path) {
   try {
     const r = await apiFetch('./api/fs/list?path=' + encodeURIComponent(path));
     const d = await r.json();
-    if (!r.ok) { showToast(d.error || 'Impossible de lire ce dossier'); return; }
+    if (!r.ok) { showToast(d.error || t('err_read_dir')); return; }
     currentDirPath = d.path;
     currentDirParent = d.parent || '';
     document.getElementById('currentBrowsePath').textContent = d.path;
     document.getElementById('currentBrowseVideos').textContent =
-      d.directVideoFiles > 0 ? ' — ' + d.directVideoFiles + ' vidéo(s) directe(s) (' + fmtBytes(d.directVideoBytes) + ')' : '';
+      d.directVideoFiles > 0 ? ' — ' + d.directVideoFiles + ' ' + t('direct_videos') + ' (' + fmtBytes(d.directVideoBytes) + ')' : '';
     const box = document.getElementById('dirList');
     if (!d.subdirs || d.subdirs.length === 0) {
       box.innerHTML = '<div class="muted" style="padding:0.6rem;">' + esc(t('no_subdirs')) + '</div>';
@@ -2822,7 +3058,7 @@ function onEncoderChange() {
 
 async function startRemoteRun() {
   if (selectedPaths.length === 0) {
-    showToast('Ajoutez au moins un dossier à convertir');
+    showToast(t('need_folder'));
     return;
   }
   const payload = {
@@ -2848,12 +3084,12 @@ async function startRemoteRun() {
     });
     const d = await r.json();
     if (!r.ok) {
-      showToast(d.error || 'Impossible de lancer le run');
+      showToast(d.error || t('err_start'));
       return;
     }
     selectedPaths = [];
     renderSelectedPaths();
-    showToast(d.queued ? 'Ajouté à la file d\'attente !' : 'Encodage démarré !');
+    showToast(t(d.queued ? 'run_queued' : 'run_started'));
     document.querySelector('[data-tab="live"]').click();
   } catch (e) {
     showToast(e.message);
@@ -3049,7 +3285,7 @@ async function selectRun(id) {
 
         let rightPill = '<span class="badge">0 B</span>';
         if (g.errs > 0) {
-          rightPill = '<span class="badge b-err">' + g.errs + ' err</span>';
+          rightPill = '<span class="badge b-err">' + g.errs + ' ' + esc(t('err_word')) + '</span>';
         } else if (saved > 0) {
           rightPill = '<span class="badge b-ok">−' + fmtBytes(saved) + ' (' + pct.toFixed(1) + '%)</span>';
         }
@@ -3061,9 +3297,9 @@ async function selectRun(id) {
         const desktopRows = g.files.map(f => {
           const name = (f.SourcePath || f.FileHash || '').split(/[\\/]/).pop();
           let stBadge = '<span class="badge b-ok">' + esc(t('kept_badge')) + '</span>';
-          if (f.Error) stBadge = '<span class="badge b-err" title="' + esc(f.Error) + '">✗ ' + esc(f.Error) + '</span>';
-          else if (f.Note === 'not_beneficial' || f.Note === 'low_quality') stBadge = '<span class="badge b-warn">~ ' + esc(f.Note) + '</span>';
-          else if (f.Note) stBadge = '<span class="badge">= ' + esc(f.Note) + '</span>';
+          if (f.Error) stBadge = '<span class="badge b-err" title="' + esc(f.Error) + '">✗ ' + esc(noteLabel(f.Error)) + '</span>';
+          else if (f.Note === 'not_beneficial' || f.Note === 'low_quality') stBadge = '<span class="badge b-warn">~ ' + esc(noteLabel(f.Note)) + '</span>';
+          else if (f.Note) stBadge = '<span class="badge">= ' + esc(noteLabel(f.Note)) + '</span>';
           const codecs = esc(fmtCodec(f.SourceCodec) + (f.TargetCodec ? ' → ' + f.TargetCodec.toUpperCase() : ''));
           const crf = f.EffectiveCRF > 0 ? 'q=' + f.EffectiveCRF : '—';
           const vmaf = f.VMAFScore > 0 ? f.VMAFScore.toFixed(1) : '—';
@@ -3076,9 +3312,9 @@ async function selectRun(id) {
         const mobileItems = g.files.map(f => {
           const name = (f.SourcePath || f.FileHash || '').split(/[\\/]/).pop();
           let stBadge = '<span class="badge b-ok">' + esc(t('kept_badge')) + '</span>';
-          if (f.Error) stBadge = '<span class="badge b-err" title="' + esc(f.Error) + '">✗ ' + esc(f.Error) + '</span>';
-          else if (f.Note === 'not_beneficial' || f.Note === 'low_quality') stBadge = '<span class="badge b-warn">~ ' + esc(f.Note) + '</span>';
-          else if (f.Note) stBadge = '<span class="badge">= ' + esc(f.Note) + '</span>';
+          if (f.Error) stBadge = '<span class="badge b-err" title="' + esc(f.Error) + '">✗ ' + esc(noteLabel(f.Error)) + '</span>';
+          else if (f.Note === 'not_beneficial' || f.Note === 'low_quality') stBadge = '<span class="badge b-warn">~ ' + esc(noteLabel(f.Note)) + '</span>';
+          else if (f.Note) stBadge = '<span class="badge">= ' + esc(noteLabel(f.Note)) + '</span>';
           const codecs = esc(fmtCodec(f.SourceCodec) + (f.TargetCodec ? ' → ' + f.TargetCodec.toUpperCase() : ''));
           const crf = f.EffectiveCRF > 0 ? ' · q=' + f.EffectiveCRF : '';
           const vmaf = f.VMAFScore > 0 ? ' · VMAF ' + f.VMAFScore.toFixed(1) : '';
@@ -3134,7 +3370,7 @@ async function selectRun(id) {
       runConcChart = renderConcurrencyChart('chartRunConcurrency', null, samples);
     }
   } catch (e) {
-    detail.innerHTML = '<div class="muted">Error: ' + esc(e.message) + '</div>';
+    detail.innerHTML = '<div class="muted">' + esc(t('error_prefix')) + ' ' + esc(e.message) + '</div>';
   }
 }
 
@@ -3195,7 +3431,7 @@ async function loadDashboard() {
 
     const drvSel = document.getElementById('dbDriveFilter');
     const prevDrv = drvSel.value;
-    drvSel.innerHTML = '<option value="">Tous les disques</option>';
+    drvSel.innerHTML = '<option value="" data-i18n="all_drives">' + esc(t('all_drives')) + '</option>';
     (d.driveRoots || []).forEach(dr => {
       const opt = document.createElement('option');
       opt.value = dr;
@@ -3215,18 +3451,17 @@ function renderDashboardData(d) {
   const saved = (st.KeptOriginal || 0) - (st.KeptConverted || 0);
   const pct = st.KeptOriginal > 0 ? ((saved / st.KeptOriginal) * 100).toFixed(1) : '0.0';
 
-  const en = currentLang === 'en';
   document.getElementById('dbKpiGrid').innerHTML =
-    '<div class="kpi"><div class="kpi-label">' + (en ? 'Total Files in DB' : 'Total Fichiers Base') + '</div><div class="kpi-val">' + (st.TotalFiles || 0) + '</div>' +
-      '<div class="kpi-sub">' + (en ? 'Kept' : 'Conservés') + ': ' + (st.SuccessCount || 0) + ' (HEVC: ' + (st.KeptHEVC || 0) + ' · AV1: ' + (st.KeptAV1 || 0) + ')</div></div>' +
-    '<div class="kpi"><div class="kpi-label">' + (en ? 'Total Space Saved' : 'Espace Total Économisé') + '</div><div class="kpi-val" style="color:var(--ok)">' + fmtBytes(saved > 0 ? saved : 0) + '</div>' +
-      '<div class="kpi-sub">-' + pct + '% ' + (en ? 'on kept files' : 'sur les fichiers conservés') + '</div></div>' +
-    '<div class="kpi"><div class="kpi-label">' + (en ? 'Last 7 Days / 30 Days' : '7 derniers jours / 30 jours') + '</div><div class="kpi-val" style="color:var(--accent-light)">' +
+    '<div class="kpi"><div class="kpi-label">' + (t('db_total_files')) + '</div><div class="kpi-val">' + (st.TotalFiles || 0) + '</div>' +
+      '<div class="kpi-sub">' + (t('db_kept')) + ': ' + (st.SuccessCount || 0) + ' (HEVC: ' + (st.KeptHEVC || 0) + ' · AV1: ' + (st.KeptAV1 || 0) + ')</div></div>' +
+    '<div class="kpi"><div class="kpi-label">' + (t('db_total_saved')) + '</div><div class="kpi-val" style="color:var(--ok)">' + fmtBytes(saved > 0 ? saved : 0) + '</div>' +
+      '<div class="kpi-sub">-' + pct + '% ' + (t('db_on_kept')) + '</div></div>' +
+    '<div class="kpi"><div class="kpi-label">' + (t('db_last_days')) + '</div><div class="kpi-val" style="color:var(--accent-light)">' +
       fmtBytes((d.spaceSavedWeek && d.spaceSavedWeek.BytesSaved) || 0) + '</div>' +
-      '<div class="kpi-sub">' + (en ? '30d' : '30j') + ': ' + fmtBytes((d.spaceSavedMonth && d.spaceSavedMonth.BytesSaved) || 0) + '</div></div>' +
-    '<div class="kpi"><div class="kpi-label">' + (en ? 'Global VMAF Quality' : 'Qualité VMAF Globale') + '</div><div class="kpi-val" style="color:var(--info)">' +
+      '<div class="kpi-sub">' + (t('preset_30d')) + ': ' + fmtBytes((d.spaceSavedMonth && d.spaceSavedMonth.BytesSaved) || 0) + '</div></div>' +
+    '<div class="kpi"><div class="kpi-label">' + (t('db_vmaf')) + '</div><div class="kpi-val" style="color:var(--info)">' +
       (st.VMAFCount > 0 ? st.AvgVMAF.toFixed(1) : '—') + '</div>' +
-      '<div class="kpi-sub">' + (st.VMAFCount > 0 ? 'Min ' + st.MinVMAF.toFixed(1) + ' (' + st.VMAFCount + ' ' + (en ? 'files' : 'fichiers') + ')' : (en ? 'No VMAF scores' : 'Aucun score VMAF')) + '</div></div>';
+      '<div class="kpi-sub">' + (st.VMAFCount > 0 ? 'Min ' + st.MinVMAF.toFixed(1) + ' (' + st.VMAFCount + ' ' + (t('runs_files_word')) + ')' : (t('db_no_vmaf'))) + '</div></div>';
 
   const selDrive = document.getElementById('dbDriveFilter').value;
 
@@ -3242,9 +3477,9 @@ function renderDashboardData(d) {
     const tBadge = (x.TargetCodec || 'hevc') === 'av1'
       ? '<span class="badge b-av1">AV1</span>' : '<span class="badge b-hevc">HEVC</span>';
     let stBadge = '<span class="badge b-ok">' + esc(t('kept_badge')) + '</span>';
-    if (x.Error) stBadge = '<span class="badge b-err" title="' + esc(x.Error) + '">✗ ' + esc(x.Error) + '</span>';
-    else if (x.Note === 'not_beneficial' || x.Note === 'low_quality') stBadge = '<span class="badge b-warn">~ ' + esc(x.Note) + '</span>';
-    else if (x.Note) stBadge = '<span class="badge">= ' + esc(x.Note) + '</span>';
+    if (x.Error) stBadge = '<span class="badge b-err" title="' + esc(x.Error) + '">✗ ' + esc(noteLabel(x.Error)) + '</span>';
+    else if (x.Note === 'not_beneficial' || x.Note === 'low_quality') stBadge = '<span class="badge b-warn">~ ' + esc(noteLabel(x.Note)) + '</span>';
+    else if (x.Note) stBadge = '<span class="badge">= ' + esc(noteLabel(x.Note)) + '</span>';
 
     return '<tr>' +
       '<td class="muted">' + esc((x.ConvertedAt || '').slice(0,16).replace('T',' ')) + '</td>' +
@@ -3267,12 +3502,12 @@ function renderDashboardData(d) {
         type: 'pie', radius: ['42%', '70%'],
         label: { show: false },
         data: [
-          { value: st.KeptAV1 || 0, name: en ? 'Converted AV1' : 'Convertis AV1', itemStyle: { color: '#7c3aed' } },
-          { value: st.KeptHEVC || 0, name: en ? 'Converted HEVC' : 'Convertis HEVC', itemStyle: { color: '#38bdf8' } },
-          { value: (st.AlreadyHEVC || 0) + (st.AlreadyAV1 || 0), name: en ? 'Already HEVC/AV1' : 'Déjà HEVC/AV1', itemStyle: { color: '#22c55e' } },
-          { value: (st.NotBeneficial || 0) + (st.LowQuality || 0), name: en ? 'Discarded / Low VMAF' : 'Rejetés / Low VMAF', itemStyle: { color: '#f59e0b' } },
+          { value: st.KeptAV1 || 0, name: t('donut_av1'), itemStyle: { color: '#7c3aed' } },
+          { value: st.KeptHEVC || 0, name: t('donut_hevc'), itemStyle: { color: '#38bdf8' } },
+          { value: (st.AlreadyHEVC || 0) + (st.AlreadyAV1 || 0), name: t('donut_already'), itemStyle: { color: '#22c55e' } },
+          { value: (st.NotBeneficial || 0) + (st.LowQuality || 0), name: t('donut_discarded'), itemStyle: { color: '#f59e0b' } },
           { value: st.SkippedDolbyVision || 0, name: 'Dolby Vision', itemStyle: { color: '#a855f7' } },
-          { value: st.ErrorCount || 0, name: en ? 'Errors' : 'Erreurs', itemStyle: { color: '#ef4444' } }
+          { value: st.ErrorCount || 0, name: t('kpi_errors'), itemStyle: { color: '#ef4444' } }
         ].filter(item => item.value > 0)
       }]
     }, true);
@@ -3324,12 +3559,9 @@ function renderDashboardTimeline() {
   });
   const dates = Object.keys(dateSet).sort();
 
-  const en = currentLang === 'en';
   document.getElementById('tlPeriodSummary').textContent = dates.length > 0
-    ? (en
-        ? periodFiles + ' file(s) converted · ' + fmtBytes(periodSaved) + ' saved across ' + dates.length + ' active day(s) — scroll wheel or bottom slider to zoom/pan'
-        : periodFiles + ' fichier(s) converti(s) · ' + fmtBytes(periodSaved) + ' économisés sur ' + dates.length + ' jour(s) actif(s) — molette ou curseur bas pour zoomer / scroller')
-    : (en ? 'No conversions in this date range.' : 'Aucune conversion sur cette plage de dates.');
+    ? periodFiles + ' ' + t('tl_converted') + ' · ' + fmtBytes(periodSaved) + ' ' + t('tl_saved_across') + ' ' + dates.length + ' ' + t('tl_active_days')
+    : t('tl_none');
 
   const drives = selDrive ? [selDrive] : (cachedDashboard.driveRoots || []);
   const palette = ['#7c3aed', '#38bdf8', '#22c55e', '#f59e0b', '#ec4899', '#6366f1'];
@@ -3360,7 +3592,7 @@ function renderDashboardTimeline() {
       mapByDate[p.Date] = (mapByDate[p.Date] || 0) + Math.max(0, p.BytesSaved || 0);
     });
     series.push({
-      name: 'Espace économisé',
+      name: t('space_saved'),
       type: 'bar',
       barMaxWidth: 32,
       itemStyle: { color: '#7c3aed', borderRadius: [3, 3, 0, 0] },
@@ -3388,8 +3620,8 @@ function renderDashboardTimeline() {
           }
         });
         const cnt = dayCounts[dt] || 0;
-        return '<strong>' + esc(dt) + '</strong> (' + cnt + ' fichier' + (cnt > 1 ? 's' : '') + ')<br/>' +
-          (params.length > 1 ? 'Total jour : <strong style="color:#86efac">' + fmtBytes(totalDay) + '</strong><br/>' : '') +
+        return '<strong>' + esc(dt) + '</strong> (' + cnt + ' ' + esc(t('runs_files_word')) + ')<br/>' +
+          (params.length > 1 ? esc(t('tl_day_total')) + ' <strong style="color:#86efac">' + fmtBytes(totalDay) + '</strong><br/>' : '') +
           (lines || '0 B');
       }
     },

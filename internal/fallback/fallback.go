@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/ydakilux/reforge/internal/encoder"
+	"github.com/ydakilux/reforge/internal/i18n"
 
 	"github.com/sirupsen/logrus"
 )
@@ -48,7 +49,7 @@ func (fm *FallbackManager) HandleGPUError(stderr string, enc encoder.Encoder, jo
 	fm.mu.Lock()
 	defer fm.mu.Unlock()
 	if !fm.useCPU {
-		fm.logger.Warnf("GPU encoding failed for %s: %s — using the CPU for the rest of this run", job, msg)
+		fm.logger.Warn(i18n.T("GPU encoding failed for %s: %s — using the CPU for the rest of this run", job, msg))
 		fm.useCPU = true
 	}
 	return true

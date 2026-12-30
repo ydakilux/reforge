@@ -24,6 +24,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/ydakilux/reforge/internal/fileutil"
+	"github.com/ydakilux/reforge/internal/i18n"
 )
 
 // ── Startup phase messages ────────────────────────────────────────────────────
@@ -485,11 +486,7 @@ func (m *setupModel) chromeLineCount() int {
 	lines++
 
 	// Hint bar — may wrap to multiple lines on narrow terminals.
-	tabHint := ""
-	if len(m.opts.AvailableDrives) > 0 {
-		tabHint = "  [Tab] switch drive"
-	}
-	hint := "[Space] toggle highlighted  [←/h] up  [→/l/Enter] open  [d] remove last  [q] cancel" + tabHint + "  [Ctrl+G] go to path"
+	hint := m.folderHint()
 	hintWidth := lipgloss.Width(hint)
 	innerW := w - 4
 	if innerW < 1 {
@@ -752,7 +749,7 @@ func (m setupModel) view() string {
 	var b strings.Builder
 
 	// Title
-	b.WriteString(setupStyleTitle.Render("Video Converter  —  Setup") + "\n\n")
+	b.WriteString(setupStyleTitle.Render(i18n.T("Video Converter  —  Setup")) + "\n\n")
 
 	switch m.step {
 	case stepStartup:

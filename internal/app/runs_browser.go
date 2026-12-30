@@ -25,6 +25,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/ydakilux/reforge/internal/database"
+	"github.com/ydakilux/reforge/internal/i18n"
 )
 
 // runsBrowserResult tells the caller whether the browser exited normally or
@@ -44,7 +45,7 @@ func runRunsBrowser(store database.Store) runsBrowserResult {
 	p := tea.NewProgram(m, tea.WithAltScreen())
 	final, err := p.Run()
 	if err != nil {
-		fmt.Println("runs browser error:", err)
+		fmt.Println(i18n.T("runs browser error:"), err)
 		return runsBrowserBack
 	}
 	if fm, ok := final.(runsBrowserModel); ok {
@@ -133,7 +134,7 @@ func (m runsBrowserModel) loadRuns() tea.Cmd {
 	store := m.store
 	return func() tea.Msg {
 		if store == nil {
-			return runsLoadedMsg{err: fmt.Errorf("database unavailable")}
+			return runsLoadedMsg{err: i18n.Errorf("database unavailable")}
 		}
 		runs, err := store.GetRuns(context.Background(), 0)
 		return runsLoadedMsg{runs: runs, err: err}
@@ -148,7 +149,7 @@ func (m runsBrowserModel) loadFilesFor(idx int) tea.Cmd {
 	runID := m.runs[idx].ID
 	return func() tea.Msg {
 		if store == nil {
-			return filesLoadedMsg{runID: runID, err: fmt.Errorf("database unavailable")}
+			return filesLoadedMsg{runID: runID, err: i18n.Errorf("database unavailable")}
 		}
 		files, err := store.GetRunFiles(context.Background(), runID)
 		return filesLoadedMsg{runID: runID, files: files, err: err}
@@ -410,11 +411,11 @@ var (
 
 func (m runsBrowserModel) View() string {
 	if m.width == 0 || m.height == 0 {
-		return "Loading…"
+		return i18n.T("Loading…")
 	}
 
-	title := runsStyleTitle.Render("Reforge  —  Recent runs")
-	hint := runsStyleHint.Render("[↑/↓] move   [space/c/e] folder   [C/E] all   [Tab] switch pane   [Enter] reload   [Esc/q] back")
+	title := runsStyleTitle.Render(i18n.T("Reforge  —  Recent runs"))
+	hint := runsStyleHint.Render(i18n.T("[↑/↓] move   [space/c/e] folder   [C/E] all   [Tab] switch pane   [Enter] reload   [Esc/q] back"))
 
 	// Bubbletea's renderer expects the view to fit in (m.height - 1) rows so
 	// the bottom row is left for the cursor and the alt-screen reset; writing
@@ -483,14 +484,14 @@ func clampLines(s string, n int) string {
 
 func (m runsBrowserModel) renderRunsList(w, h int) string {
 	if m.runsErr != nil {
-		return runsStyleError.Render("Error loading runs: " + m.runsErr.Error())
+		return runsStyleError.Render(i18n.T("Error loading runs: %v", m.runsErr))
 	}
 	if len(m.runs) == 0 {
-		return runsStyleDim.Render("No runs recorded yet.\n\nStart a conversion and return here\nto browse it.")
+		return runsStyleDim.Render(i18n.T("No runs recorded yet.\n\nStart a conversion and return here\nto browse it."))
 	}
 
 	var b strings.Builder
-	b.WriteString(runsStyleHeader.Render(fmt.Sprintf("%d run(s)", len(m.runs))))
+	b.WriteString(runsStyleHeader.Render(i18n.T("%d run(s)", len(m.runs))))
 	b.WriteString("\n\n")
 
 	// Header took 2 lines (label + blank). Each run renders as 2 lines
@@ -530,12 +531,12 @@ func (m runsBrowserModel) renderRunsList(w, h int) string {
 			style = runsStyleSelected
 		}
 		ts := shortTimestamp(r.StartedAt)
-		head := fmt.Sprintf("%s%s  %d file(s)", prefix, ts, r.FileCount)
+		head := i18n.T("%s%s  %d file(s)", prefix, ts, r.FileCount)
 		b.WriteString(style.Render(head))
 		if r.IsSkipOnly() {
-			b.WriteString("  " + runsStyleSkipOnly.Render("[skip only]"))
+			b.WriteString("  " + runsStyleSkipOnly.Render(i18n.T("[skip only]")))
 		} else if r.Note == "legacy" {
-			b.WriteString("  " + runsStyleLegacy.Render("[legacy]"))
+			b.WriteString("  " + runsStyleLegacy.Render(i18n.T("[legacy]")))
 		}
 		b.WriteString("\n")
 
@@ -544,16 +545,16 @@ func (m runsBrowserModel) renderRunsList(w, h int) string {
 		case r.IsSkipOnly():
 			// Skip-only sessions did no real conversion work — show that
 			// instead of the meaningless "0 B saved (0.0%)".
-			detail = fmt.Sprintf("    %d skipped (already HEVC) — %s scanned",
+			detail = i18n.T("    %d skipped (already HEVC) — %s scanned",
 				r.SkippedAlreadyHEVC, formatBytes(r.OriginalBytes))
 		case r.OriginalBytes > 0:
 			saved := r.OriginalBytes - r.ConvertedBytes
 			pct := float64(saved) / float64(r.OriginalBytes) * 100
-			detail = fmt.Sprintf("    %s → %s  (saved %s, %.1f%%)",
+			detail = i18n.T("    %s → %s  (saved %s, %.1f%%)",
 				formatBytes(r.OriginalBytes), formatBytes(r.ConvertedBytes),
 				formatBytes(saved), pct)
 		default:
-			detail = "    (no size data)"
+			detail = i18n.T("    (no size data)")
 		}
 		b.WriteString(runsStyleDim.Render(truncate(detail, w)))
 		b.WriteString("\n")
@@ -569,7 +570,7 @@ func (m runsBrowserModel) renderRunsList(w, h int) string {
 // computed in Update via clampDetailScroll so View is pure.
 func (m runsBrowserModel) renderDetail(w, h int) string {
 	if len(m.runs) == 0 {
-		return runsStyleDim.Render("Select a run to see details.")
+		return runsStyleDim.Render(i18n.T("Select a run to see details."))
 	}
 	if m.runCursor < 0 || m.runCursor >= len(m.runs) {
 		return ""
@@ -622,7 +623,7 @@ func (m runsBrowserModel) renderDetail(w, h int) string {
 		case endIdx < total:
 			marker = "↓ "
 		}
-		out += "\n" + runsStyleHint.Render(fmt.Sprintf("%s%d–%d of %d  ·  PgUp/PgDn to scroll", marker, top, bot, total))
+		out += "\n" + runsStyleHint.Render(i18n.T("%s%d–%d of %d  ·  PgUp/PgDn to scroll", marker, top, bot, total))
 	}
 
 	// Hard-clamp to h lines so that any edge-case mismatch between
@@ -715,24 +716,24 @@ func (m runsBrowserModel) renderDetailMeta(r database.RunSummary, w int) string 
 	var b strings.Builder
 	b.WriteString(runsStyleHeader.Render("Run #" + fmt.Sprintf("%d", r.ID)))
 	if r.Note == "legacy" {
-		b.WriteString("  " + runsStyleLegacy.Render("[legacy — synthesised from old records]"))
+		b.WriteString("  " + runsStyleLegacy.Render(i18n.T("[legacy — synthesised from old records]")))
 	}
 	b.WriteString("\n")
 
-	b.WriteString(runsStyleDim.Render("Started:  ") + shortTimestamp(r.StartedAt) + "\n")
+	b.WriteString(runsStyleDim.Render(i18n.T("Started:  ")) + shortTimestamp(r.StartedAt) + "\n")
 	if r.EndedAt != "" {
-		b.WriteString(runsStyleDim.Render("Ended:    ") + shortTimestamp(r.EndedAt) + "\n")
+		b.WriteString(runsStyleDim.Render(i18n.T("Ended:    ")) + shortTimestamp(r.EndedAt) + "\n")
 		if dur, ok := durationBetween(r.StartedAt, r.EndedAt); ok {
-			b.WriteString(runsStyleDim.Render("Duration: ") + formatDuration(dur) + "\n")
+			b.WriteString(runsStyleDim.Render(i18n.T("Duration: ")) + formatDuration(dur) + "\n")
 		}
 	}
 	if r.Encoder != "" {
-		b.WriteString(runsStyleDim.Render("Encoder:  ") + r.Encoder)
+		b.WriteString(runsStyleDim.Render(i18n.T("Encoder:  ")) + r.Encoder)
 		if r.QualityPreset != "" {
-			b.WriteString(runsStyleDim.Render("  preset ") + r.QualityPreset)
+			b.WriteString(runsStyleDim.Render(i18n.T("  preset ")) + r.QualityPreset)
 		}
 		if r.FilmGrain > 0 {
-			b.WriteString(runsStyleDim.Render("  grain ") + fmt.Sprintf("%d", r.FilmGrain))
+			b.WriteString(runsStyleDim.Render(i18n.T("  grain ")) + fmt.Sprintf("%d", r.FilmGrain))
 		}
 		if r.ParallelJobs > 0 {
 			b.WriteString(runsStyleDim.Render("  ×") + fmt.Sprintf("%d", r.ParallelJobs))
@@ -745,7 +746,7 @@ func (m runsBrowserModel) renderDetailMeta(r database.RunSummary, w int) string 
 	// roots inferred from the run's converted files.
 	dest := m.destinationLine(r)
 	if dest != "" {
-		b.WriteString(runsStyleDim.Render("Output:   ") + dest + "\n")
+		b.WriteString(runsStyleDim.Render(i18n.T("Output:   ")) + dest + "\n")
 	}
 
 	b.WriteString("\n")
@@ -755,56 +756,56 @@ func (m runsBrowserModel) renderDetailMeta(r database.RunSummary, w int) string 
 	// Skip-only sessions get a dedicated rendering so the user isn't left
 	// wondering why "Saved" reads 0 B — the run literally did no conversion
 	// work, it just scanned and skipped already-HEVC files.
-	b.WriteString(runsStyleHeader.Render("Stats") + "\n")
+	b.WriteString(runsStyleHeader.Render(i18n.T("Stats")) + "\n")
 	if r.IsSkipOnly() {
-		b.WriteString("  " + runsStyleSkipOnly.Render("Skip-only session — nothing was converted") + "\n")
-		b.WriteString(fmt.Sprintf("  Files scanned:  %d\n", r.FileCount))
+		b.WriteString("  " + runsStyleSkipOnly.Render(i18n.T("Skip-only session — nothing was converted")) + "\n")
+		b.WriteString(i18n.T("  Files scanned:  %d\n", r.FileCount))
 		if r.SkippedAlreadyHEVC > 0 {
-			b.WriteString(fmt.Sprintf("  Already HEVC:   %d\n", r.SkippedAlreadyHEVC))
+			b.WriteString(i18n.T("  Already HEVC:   %d\n", r.SkippedAlreadyHEVC))
 		}
 		if r.SkippedAlreadyAV1 > 0 {
-			b.WriteString(fmt.Sprintf("  Already AV1:    %d\n", r.SkippedAlreadyAV1))
+			b.WriteString(i18n.T("  Already AV1:    %d\n", r.SkippedAlreadyAV1))
 		}
 		if r.SkippedDolbyVision > 0 {
-			b.WriteString(fmt.Sprintf("  Dolby Vision:   %d\n", r.SkippedDolbyVision))
+			b.WriteString(i18n.T("  Dolby Vision:   %d\n", r.SkippedDolbyVision))
 		}
-		b.WriteString(fmt.Sprintf("  Total size:     %s\n", formatBytes(r.OriginalBytes)))
+		b.WriteString(i18n.T("  Total size:     %s\n", formatBytes(r.OriginalBytes)))
 	} else {
-		b.WriteString(fmt.Sprintf("  Files:          %d\n", r.FileCount))
+		b.WriteString(i18n.T("  Files:          %d\n", r.FileCount))
 		if r.ConvertedKept > 0 {
-			b.WriteString(fmt.Sprintf("  Converted:      %d\n", r.ConvertedKept))
+			b.WriteString(i18n.T("  Converted:      %d\n", r.ConvertedKept))
 		}
 		if r.SkippedAlreadyHEVC > 0 {
-			b.WriteString(fmt.Sprintf("  Already HEVC:   %d\n", r.SkippedAlreadyHEVC))
+			b.WriteString(i18n.T("  Already HEVC:   %d\n", r.SkippedAlreadyHEVC))
 		}
 		if r.SkippedAlreadyAV1 > 0 {
-			b.WriteString(fmt.Sprintf("  Already AV1:    %d\n", r.SkippedAlreadyAV1))
+			b.WriteString(i18n.T("  Already AV1:    %d\n", r.SkippedAlreadyAV1))
 		}
 		if r.SkippedDolbyVision > 0 {
-			b.WriteString(fmt.Sprintf("  Dolby Vision:   %d\n", r.SkippedDolbyVision))
+			b.WriteString(i18n.T("  Dolby Vision:   %d\n", r.SkippedDolbyVision))
 		}
 		if r.NotBeneficialFiles > 0 {
-			b.WriteString(fmt.Sprintf("  Not beneficial: %d\n", r.NotBeneficialFiles))
+			b.WriteString(i18n.T("  Not beneficial: %d\n", r.NotBeneficialFiles))
 		} else if r.NotBeneficial > 0 {
-			b.WriteString(fmt.Sprintf("  Not beneficial: %d\n", r.NotBeneficial))
+			b.WriteString(i18n.T("  Not beneficial: %d\n", r.NotBeneficial))
 		}
 		if r.LowQualityFiles > 0 {
-			b.WriteString(fmt.Sprintf("  Low VMAF:       %d\n", r.LowQualityFiles))
+			b.WriteString(i18n.T("  Low VMAF:       %d\n", r.LowQualityFiles))
 		}
 		if r.ErroredFiles > 0 {
-			b.WriteString(fmt.Sprintf("  Errors:         %s\n", runsStyleError.Render(fmt.Sprintf("%d", r.ErroredFiles))))
+			b.WriteString(i18n.T("  Errors:         %s\n", runsStyleError.Render(fmt.Sprintf("%d", r.ErroredFiles))))
 		} else if r.ErrorCount > 0 {
-			b.WriteString(fmt.Sprintf("  Errors:         %s\n", runsStyleError.Render(fmt.Sprintf("%d", r.ErrorCount))))
+			b.WriteString(i18n.T("  Errors:         %s\n", runsStyleError.Render(fmt.Sprintf("%d", r.ErrorCount))))
 		}
-		b.WriteString(fmt.Sprintf("  Original:       %s\n", formatBytes(r.OriginalBytes)))
-		b.WriteString(fmt.Sprintf("  Converted:      %s\n", formatBytes(r.ConvertedBytes)))
+		b.WriteString(i18n.T("  Original:       %s\n", formatBytes(r.OriginalBytes)))
+		b.WriteString(i18n.T("  Converted:      %s\n", formatBytes(r.ConvertedBytes)))
 		if r.OriginalBytes > 0 {
 			saved := r.OriginalBytes - r.ConvertedBytes
 			pct := float64(saved) / float64(r.OriginalBytes) * 100
-			b.WriteString("  " + runsStyleSaved.Render(fmt.Sprintf("Saved:          %s  (%.1f%%)", formatBytes(saved), pct)) + "\n")
+			b.WriteString("  " + runsStyleSaved.Render(i18n.T("Saved:          %s  (%.1f%%)", formatBytes(saved), pct)) + "\n")
 		}
 		if r.VMAFCount > 0 {
-			b.WriteString(fmt.Sprintf("  Avg VMAF:       %.1f  (%d file(s))\n", r.AvgVMAF, r.VMAFCount))
+			b.WriteString(i18n.T("  Avg VMAF:       %.1f  (%d file(s))\n", r.AvgVMAF, r.VMAFCount))
 		}
 	}
 	b.WriteString("\n")
@@ -813,14 +814,14 @@ func (m runsBrowserModel) renderDetailMeta(r database.RunSummary, w int) string 
 	// and live below Stats so the user can scroll into them without losing
 	// the summary numbers above.
 	if len(r.SourcePaths) > 0 {
-		label := "Source:   "
+		label := i18n.T("Source:   ")
 		if len(r.SourcePaths) > 1 {
 			sorted := make([]string, len(r.SourcePaths))
 			copy(sorted, r.SourcePaths)
 			sort.Slice(sorted, func(i, j int) bool {
 				return strings.ToLower(sorted[i]) < strings.ToLower(sorted[j])
 			})
-			label = fmt.Sprintf("Sources (%d):", len(sorted))
+			label = i18n.T("Sources (%d):", len(sorted))
 			b.WriteString(runsStyleDim.Render(label) + "\n")
 			for _, sp := range sorted {
 				b.WriteString("  " + truncate(sp, w-2) + "\n")
@@ -829,7 +830,7 @@ func (m runsBrowserModel) renderDetailMeta(r database.RunSummary, w int) string 
 			b.WriteString(runsStyleDim.Render(label) + truncate(r.SourcePaths[0], w-10) + "\n")
 		}
 	} else if r.Note == "legacy" {
-		b.WriteString(runsStyleDim.Render("Source:   ") + runsStyleDim.Render("(not recorded — legacy run)") + "\n")
+		b.WriteString(runsStyleDim.Render(i18n.T("Source:   ")) + runsStyleDim.Render(i18n.T("(not recorded — legacy run)")) + "\n")
 	}
 	b.WriteString("\n")
 	return b.String()
@@ -845,7 +846,7 @@ func (m runsBrowserModel) destinationLine(r database.RunSummary) string {
 		return r.OutputDrive
 	}
 	if r.Note == "legacy" && len(m.files) == 0 {
-		return "(not recorded — legacy run)"
+		return i18n.T("(not recorded — legacy run)")
 	}
 	// Derive from files when we have them loaded for this run.
 	if m.loadedFor == m.runCursor && len(m.files) > 0 {
@@ -862,10 +863,10 @@ func (m runsBrowserModel) destinationLine(r database.RunSummary) string {
 			}
 			// Stable order.
 			sortStrings(list)
-			return strings.Join(list, ", ") + "  " + runsStyleDim.Render("(same drive as source)")
+			return strings.Join(list, ", ") + "  " + runsStyleDim.Render(i18n.T("(same drive as source)"))
 		}
 	}
-	return "(same drive as source)"
+	return i18n.T("(same drive as source)")
 }
 
 // renderDetailFilesFull renders the entire Files section (no sliding window)
@@ -875,30 +876,30 @@ func (m runsBrowserModel) destinationLine(r database.RunSummary) string {
 // output to fit the available height.
 func (m runsBrowserModel) renderDetailFilesFull(w int) (string, int) {
 	var b strings.Builder
-	b.WriteString(runsStyleHeader.Render("Files"))
+	b.WriteString(runsStyleHeader.Render(i18n.T("Files")))
 	if m.pane == paneFiles {
-		b.WriteString(runsStyleHint.Render("  ← focused  [space/c/e] toggle  [C/E] all"))
+		b.WriteString(runsStyleHint.Render(i18n.T("  ← focused  [space/c/e] toggle  [C/E] all")))
 	} else {
-		b.WriteString(runsStyleHint.Render("  (Tab to focus)"))
+		b.WriteString(runsStyleHint.Render(i18n.T("  (Tab to focus)")))
 	}
 	b.WriteString("\n")
 
 	if m.filesErr != nil {
-		b.WriteString(runsStyleError.Render("  Error: " + m.filesErr.Error()))
+		b.WriteString(runsStyleError.Render(i18n.T("  Error: %v", m.filesErr)))
 		return b.String(), -1
 	}
 	if m.loadedFor != m.runCursor {
-		b.WriteString(runsStyleDim.Render("  loading…"))
+		b.WriteString(runsStyleDim.Render(i18n.T("  loading…")))
 		return b.String(), -1
 	}
 	if len(m.files) == 0 {
-		b.WriteString(runsStyleDim.Render("  No files recorded for this run."))
+		b.WriteString(runsStyleDim.Render(i18n.T("  No files recorded for this run.")))
 		return b.String(), -1
 	}
 
 	groups, visibleItems := m.getVisibleItems()
 	if len(visibleItems) == 0 {
-		b.WriteString(runsStyleDim.Render("  No files visible."))
+		b.WriteString(runsStyleDim.Render(i18n.T("  No files visible.")))
 		return b.String(), -1
 	}
 
@@ -933,9 +934,9 @@ func (m runsBrowserModel) renderDetailFilesFull(w int) (string, int) {
 
 			var info string
 			if sizeSummary != "" {
-				info = fmt.Sprintf("(%d file(s), %s)", g.FileCount, sizeSummary)
+				info = i18n.T("(%d file(s), %s)", g.FileCount, sizeSummary)
 			} else {
-				info = fmt.Sprintf("(%d file(s))", g.FileCount)
+				info = i18n.T("(%d file(s))", g.FileCount)
 			}
 
 			// Truncate the plain text first and style afterwards: truncate() drops
@@ -1096,7 +1097,7 @@ func groupFilesByFolder(files []database.RunFileRecord, sourcePaths []string) []
 
 	for i, f := range files {
 		if f.SourcePath == "" {
-			key := "(no path)"
+			key := i18n.T("(no path)")
 			idx, ok := groupMap[key]
 			if !ok {
 				idx = len(groups)
