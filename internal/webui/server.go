@@ -92,6 +92,8 @@ type ConfigDTO struct {
 	WebEnabled         bool    `json:"webEnabled"`
 	WebListenAddr      string  `json:"webListenAddr"`
 	HasAuthToken       bool    `json:"hasAuthToken"`
+	NoPINLocal         bool    `json:"noPinLocal"`
+	NoPINTailscale     bool    `json:"noPinTailscale"`
 	NewAuthToken       string  `json:"newAuthToken,omitempty"`
 	ClearAuthToken     bool    `json:"clearAuthToken,omitempty"`
 }
@@ -119,6 +121,8 @@ func ConfigToDTO(cfg types.Config) ConfigDTO {
 		WebEnabled:         cfg.Web.Enabled,
 		WebListenAddr:      cfg.Web.ListenAddr,
 		HasAuthToken:       cfg.Web.AuthToken != "",
+		NoPINLocal:         cfg.Web.NoPINLocal,
+		NoPINTailscale:     cfg.Web.NoPINTailscale,
 	}
 }
 
@@ -150,6 +154,8 @@ type Server struct {
 	httpSrv  *http.Server
 	extMap   map[string]bool
 	limiter  *loginLimiter
+
+	interfaceAddrs func() ([]net.Addr, error) // replaced in tests
 }
 
 // NewServer constructs and binds a new Web UI Server on cfg.ListenAddr.
@@ -181,6 +187,8 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		listener: ln,
 		extMap:   extMap,
 		limiter:  newLoginLimiter(),
+
+		interfaceAddrs: net.InterfaceAddrs,
 	}
 
 	mux := http.NewServeMux()

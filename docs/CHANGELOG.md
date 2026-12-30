@@ -9,10 +9,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **The web interface can skip the PIN on networks you trust.** Two options in Settings, both off by default and applied at once: "No PIN through Tailscale" (`web.no_pin_tailscale`) and "No PIN from this PC and its local network" (`web.no_pin_local`). The PIN is still asked from every other network, behind a reverse proxy that names its visitor (`X-Forwarded-For` and similar), and under a public domain name. Leave the local network off if a reverse proxy without these headers publishes Reforge, or on a laptop used on public Wi-Fi.
 - **Sizes per codec in the statistics**: the number of files, the size before, the size after and the space saved, for H265, for AV1 and in total. Shown under **Stats** in the terminal, by `reforge stats` and in the Web UI under **Stats & Dashboard**. In the terminal this table replaces the lines "Kept original", "Kept converted" and "Space saved".
 
 ### Changed
 - **The drive filter of the Web UI applies to the whole dashboard**: the totals, the sizes per codec, both small charts and the recent conversions. Before, only the history chart and the recent conversions followed it, and a drive without recent conversions showed an empty list.
+- **Documentation**: the README is a short overview now. The details moved to separate pages in `docs/`: usage, web interface, encoders, configuration, quality, troubleshooting and development. New screenshots with made-up file names.
 
 ### Fixed
 - **The worker charts of the Web UI show local time** instead of UTC.
