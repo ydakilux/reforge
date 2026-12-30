@@ -3,11 +3,11 @@
 package app
 
 import (
-	"fmt"
 	"os"
 	"strings"
 	"syscall"
 
+	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/tui"
 )
 
@@ -59,7 +59,7 @@ func getAvailableDrives() []tui.DriveInfo {
 		}
 		freeB, totalB, ok := getDiskFreeBytes(root)
 		if ok {
-			label := fmt.Sprintf("%s (%.1f GB free / %.1f GB total)",
+			label := i18n.T("%s (%.1f GB free / %.1f GB total)",
 				root,
 				float64(freeB)/(1024*1024*1024),
 				float64(totalB)/(1024*1024*1024),

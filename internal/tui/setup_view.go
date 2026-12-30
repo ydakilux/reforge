@@ -8,12 +8,13 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/ydakilux/reforge/internal/fileutil"
+	"github.com/ydakilux/reforge/internal/i18n"
 )
 
 func (m setupModel) viewStepStartup() string {
 	var b strings.Builder
 	spinner := setupStyleSpinner.Render(spinnerFrames[m.startupTick%len(spinnerFrames)])
-	b.WriteString(spinner + "  " + setupStyleLabel.Render("Initialising…") + "\n\n")
+	b.WriteString(spinner + "  " + setupStyleLabel.Render(i18n.T("Initialising…")) + "\n\n")
 	for i, line := range m.startupLines {
 		if i == len(m.startupLines)-1 {
 			b.WriteString("  " + setupStyleStartupLine.Render(line) + "\n")
@@ -21,20 +22,20 @@ func (m setupModel) viewStepStartup() string {
 			b.WriteString("  " + setupStyleStartupDim.Render(line) + "\n")
 		}
 	}
-	b.WriteString("\n" + setupStyleHint.Render("  [Esc] cancel") + "\n")
+	b.WriteString("\n" + setupStyleHint.Render(i18n.T("  [Esc] cancel")) + "\n")
 	return b.String()
 }
 
 func (m setupModel) viewStepFolder(w int) string {
 	inner := w - 4
 	var b strings.Builder
-	b.WriteString(setupStyleLabel.Render("Select input folder") + "\n")
+	b.WriteString(setupStyleLabel.Render(i18n.T("Select input folder")) + "\n")
 	if m.fpGotoOverlay {
-		hint := setupStyleHint.Render("[Enter] go   [Esc] cancel")
+		hint := setupStyleHint.Render(i18n.T("[Enter] go   [Esc] cancel"))
 		b.WriteString(hint + "\n\n")
-		b.WriteString(setupStyleHint.Render("  Path: ") + m.fpGotoInput.View() + "\n")
+		b.WriteString(setupStyleHint.Render(i18n.T("  Path: ")) + m.fpGotoInput.View() + "\n")
 	} else if m.fpDriveOverlay {
-		hint := setupStyleHint.Render("[↑/k][↓/j] navigate drives   [Enter] jump   [Tab/Esc] close")
+		hint := setupStyleHint.Render(i18n.T("[↑/k][↓/j] navigate drives   [Enter] jump   [Tab/Esc] close"))
 		b.WriteString(hint + "\n")
 		b.WriteString(setupStyleCurrent.Render("  "+m.fp.CurrentDirectory) + "\n\n")
 		for i, d := range m.opts.AvailableDrives {
@@ -47,11 +48,7 @@ func (m setupModel) viewStepFolder(w int) string {
 			b.WriteString(style.Render(truncate(cursor+d.Label, inner)) + "\n")
 		}
 	} else {
-		tabHint := ""
-		if len(m.opts.AvailableDrives) > 0 {
-			tabHint = "  [Tab] switch drive"
-		}
-		hint := setupStyleHint.Render("[Space] toggle highlighted  [←/h] up  [→/l/Enter] open  [d] remove last  [q] cancel" + tabHint + "  [Ctrl+G] go to path")
+		hint := setupStyleHint.Render(m.folderHint())
 		b.WriteString(hint + "\n")
 		b.WriteString(setupStyleCurrent.Render("  "+m.fp.CurrentDirectory) + "\n\n")
 		b.WriteString(m.renderFpWithScrollbar(inner))
@@ -66,11 +63,11 @@ func (m setupModel) viewStepFolder(w int) string {
 				paths = paths[len(paths)-itemRows:]
 			}
 			b.WriteString("\n")
-			label := fmt.Sprintf("  Selected (%d)", len(m.selectedPaths))
+			label := i18n.T("  Selected (%d)", len(m.selectedPaths))
 			if len(m.selectedPaths) > itemRows {
-				label += fmt.Sprintf("  [showing last %d]", itemRows)
+				label += i18n.T("  [showing last %d]", itemRows)
 			}
-			b.WriteString(setupStyleLabel.Render(label+"  [d] remove last  [c] Confirm") + "\n")
+			b.WriteString(setupStyleLabel.Render(label+i18n.T("  [d] remove last  [c] Confirm")) + "\n")
 			for _, p := range paths {
 				b.WriteString(setupStyleAnswer.Render("  ✓ "+truncate(p, inner-4)) + "\n")
 			}
@@ -82,32 +79,41 @@ func (m setupModel) viewStepFolder(w int) string {
 func (m setupModel) viewStepConfirm(w int) string {
 	inner := w - 4
 	var b strings.Builder
-	b.WriteString(setupStyleLabel.Render("Conversion overview") + "\n\n")
-	b.WriteString(setupStyleHint.Render("  Directories : ") +
+	b.WriteString(setupStyleLabel.Render(i18n.T("Conversion overview")) + "\n\n")
+	b.WriteString(setupStyleHint.Render(i18n.T("  Directories : ")) +
 		setupStyleAnswer.Render(strconv.Itoa(m.scan.totalDirs)) + "\n")
-	b.WriteString(setupStyleHint.Render("  Video files : ") +
+	b.WriteString(setupStyleHint.Render(i18n.T("  Video files : ")) +
 		setupStyleAnswer.Render(strconv.Itoa(m.scan.totalFiles)) + "\n\n")
-	b.WriteString(setupStyleLabel.Render("  Source paths:") + "\n")
+	b.WriteString(setupStyleLabel.Render(i18n.T("  Source paths:")) + "\n")
 	for _, d := range m.scan.baseDirs {
 		b.WriteString(setupStyleAnswer.Render("    • "+truncate(d, inner-6)) + "\n")
 	}
-	b.WriteString("\n" + setupStyleHint.Render("  [Enter/Space] Start   [b/Backspace] Back   [q] Cancel") + "\n")
+	b.WriteString("\n" + setupStyleHint.Render(i18n.T("  [Enter/Space] Start   [b/Backspace] Back   [q] Cancel")) + "\n")
 	return b.String()
+}
+
+// folderHint lists the keys of the folder picker.
+func (m setupModel) folderHint() string {
+	tab := ""
+	if len(m.opts.AvailableDrives) > 0 {
+		tab = i18n.T("  [Tab] switch drive")
+	}
+	return i18n.T("[Space] toggle highlighted  [←/h] up  [→/l/Enter] open  [d] remove last  [q] cancel%s  [Ctrl+G] go to path", tab)
 }
 
 func (m setupModel) viewStepCodec() string {
 	var b strings.Builder
 	b.WriteString(m.renderAnsweredAbove())
-	b.WriteString(setupStyleLabel.Render("Select target video codec") + "\n")
-	b.WriteString(setupStyleHint.Render("  [↑/k] [↓/j] navigate   [1-2 / Enter] confirm   [Esc] cancel") + "\n\n")
+	b.WriteString(setupStyleLabel.Render(i18n.T("Select target video codec")) + "\n")
+	b.WriteString(setupStyleHint.Render(i18n.T("  [↑/k] [↓/j] navigate   [1-2 / Enter] confirm   [Esc] cancel")) + "\n\n")
 
-	hevcSub := "Fast hardware/CPU encoding, universal compatibility"
+	hevcSub := i18n.T("Fast hardware/CPU encoding, universal compatibility")
 	if m.opts.HEVCEncoderLabel != "" {
-		hevcSub = fmt.Sprintf("Encoder: %s  —  fast encoding, universal compatibility", m.opts.HEVCEncoderLabel)
+		hevcSub = i18n.T("Encoder: %s  —  fast encoding, universal compatibility", m.opts.HEVCEncoderLabel)
 	}
-	av1Sub := "Maximum space savings (25–35% smaller at identical quality)"
+	av1Sub := i18n.T("Maximum space savings (25–35% smaller at identical quality)")
 	if m.opts.AV1EncoderLabel != "" {
-		av1Sub = fmt.Sprintf("Encoder: %s  —  maximum space savings at identical quality", m.opts.AV1EncoderLabel)
+		av1Sub = i18n.T("Encoder: %s  —  maximum space savings at identical quality", m.opts.AV1EncoderLabel)
 	}
 
 	choices := []struct{ title, sub string }{
@@ -129,8 +135,8 @@ func (m setupModel) viewStepCodec() string {
 func (m setupModel) viewStepQualityPreset() string {
 	var b strings.Builder
 	b.WriteString(m.renderAnsweredAbove())
-	b.WriteString(setupStyleLabel.Render("Select quality mode") + "\n")
-	b.WriteString(setupStyleHint.Render("  [↑/k] [↓/j] navigate   [1-4 / Enter] confirm   [Esc] cancel") + "\n\n")
+	b.WriteString(setupStyleLabel.Render(i18n.T("Select quality mode")) + "\n")
+	b.WriteString(setupStyleHint.Render(i18n.T("  [↑/k] [↓/j] navigate   [1-4 / Enter] confirm   [Esc] cancel")) + "\n\n")
 
 	opts := m.availablePresetOptions()
 	for i, opt := range opts {
@@ -149,14 +155,14 @@ func (m setupModel) viewStepQualityPreset() string {
 func (m setupModel) viewStepFilmGrain() string {
 	var b strings.Builder
 	b.WriteString(m.renderAnsweredAbove())
-	b.WriteString(setupStyleLabel.Render("AV1 Film Grain Synthesis (libsvtav1)") + "\n")
-	b.WriteString(setupStyleHint.Render("  Preserves natural cinema texture while saving 15–25% extra space on grainy movies") + "\n")
-	b.WriteString(setupStyleHint.Render("  [↑/k] [↓/j] navigate   [1-3 / Enter] confirm   [Esc] cancel") + "\n\n")
+	b.WriteString(setupStyleLabel.Render(i18n.T("AV1 Film Grain Synthesis (libsvtav1)")) + "\n")
+	b.WriteString(setupStyleHint.Render(i18n.T("  Preserves natural cinema texture while saving 15–25% extra space on grainy movies")) + "\n")
+	b.WriteString(setupStyleHint.Render(i18n.T("  [↑/k] [↓/j] navigate   [1-3 / Enter] confirm   [Esc] cancel")) + "\n\n")
 
 	items := []struct{ title, desc string }{
-		{"1. None (0)", "Clean videos, animation / CGI, screen recordings (safe default)"},
-		{"2. Light (6)", "Modern movies & streaming (recommended for cinema — prevents banding)"},
-		{"3. Strong (10)", "Classic 35mm film / heavy grain"},
+		{i18n.T("1. None (0)"), i18n.T("Clean videos, animation / CGI, screen recordings (safe default)")},
+		{i18n.T("2. Light (6)"), i18n.T("Modern movies & streaming (recommended for cinema — prevents banding)")},
+		{i18n.T("3. Strong (10)"), i18n.T("Classic 35mm film / heavy grain")},
 	}
 	for i, it := range items {
 		cursor := "  "
@@ -175,14 +181,14 @@ func (m setupModel) viewStepYesNo() string {
 	b.WriteString(m.renderAnsweredAbove())
 	var question string
 	if m.step == stepBypass {
-		question = "Force re-conversion of already-processed files? (bypass DB check)"
+		question = i18n.T("Force re-conversion of already-processed files? (bypass DB check)")
 	} else if m.activeCodecFamily() == "av1" {
-		question = "Convert files that are already HEVC/H.265 to AV1?"
+		question = i18n.T("Convert files that are already HEVC/H.265 to AV1?")
 	} else {
-		question = "Re-compress files that are already HEVC/H.265?"
+		question = i18n.T("Re-compress files that are already HEVC/H.265?")
 	}
 	b.WriteString(setupStyleLabel.Render(question) + "\n")
-	b.WriteString(setupStyleHint.Render("  [y] Yes   [n / Enter] No   [Esc] cancel") + "\n")
+	b.WriteString(setupStyleHint.Render(i18n.T("  [y] Yes   [n / Enter] No   [Esc] cancel")) + "\n")
 	return b.String()
 }
 
@@ -190,9 +196,9 @@ func (m setupModel) viewStepParallelJobs() string {
 	var b strings.Builder
 	b.WriteString(m.renderAnsweredAbove())
 	b.WriteString(setupStyleLabel.Render(
-		fmt.Sprintf("Parallel conversion jobs  (recommended: %d)", m.opts.DefaultParallel),
+		i18n.T("Parallel conversion jobs  (recommended: %d)", m.opts.DefaultParallel),
 	) + "\n")
-	b.WriteString(setupStyleHint.Render("  Enter a number 1–8, or press Enter to accept the recommendation") + "\n  ")
+	b.WriteString(setupStyleHint.Render(i18n.T("  Enter a number 1–8, or press Enter to accept the recommendation")) + "\n  ")
 	b.WriteString(m.ti.View() + "\n")
 	return b.String()
 }
@@ -209,19 +215,19 @@ func (m setupModel) viewStepOutputDrive(w int) string {
 	}
 
 	if !m.driveYesAsked {
-		b.WriteString(setupStyleLabel.Render("Write output to a different drive?") + "\n")
+		b.WriteString(setupStyleLabel.Render(i18n.T("Write output to a different drive?")) + "\n")
 		if totalBytes > 0 {
-			b.WriteString(setupStyleHint.Render(fmt.Sprintf("  Total video size to convert: %s", fileutil.FormatBytes(totalBytes))) + "\n")
+			b.WriteString(setupStyleHint.Render(i18n.T("  Total video size to convert: %s", fileutil.FormatBytes(totalBytes))) + "\n")
 		}
-		b.WriteString(setupStyleHint.Render("  [y] Yes   [n / Enter] No — use source drive   [Esc] cancel") + "\n")
+		b.WriteString(setupStyleHint.Render(i18n.T("  [y] Yes   [n / Enter] No — use source drive   [Esc] cancel")) + "\n")
 	} else {
-		b.WriteString(setupStyleLabel.Render("Select output drive") + "\n")
+		b.WriteString(setupStyleLabel.Render(i18n.T("Select output drive")) + "\n")
 		if totalBytes > 0 {
-			b.WriteString(setupStyleHint.Render(fmt.Sprintf("  Space needed: %s", fileutil.FormatBytes(totalBytes))) + "\n")
+			b.WriteString(setupStyleHint.Render(i18n.T("  Space needed: %s", fileutil.FormatBytes(totalBytes))) + "\n")
 		}
-		b.WriteString(setupStyleHint.Render("  [↑/k] [↓/j] navigate   [Enter] confirm   [Esc] use source drive") + "\n\n")
+		b.WriteString(setupStyleHint.Render(i18n.T("  [↑/k] [↓/j] navigate   [Enter] confirm   [Esc] use source drive")) + "\n\n")
 		if len(m.opts.AvailableDrives) == 0 {
-			b.WriteString(setupStyleHint.Render("  Detecting drives…  (press Esc to use the source drive)") + "\n")
+			b.WriteString(setupStyleHint.Render(i18n.T("  Detecting drives…  (press Esc to use the source drive)")) + "\n")
 		}
 		for i, d := range m.opts.AvailableDrives {
 			cursor := "  "
@@ -251,39 +257,39 @@ func (m *setupModel) renderAnsweredAbove() string {
 	if !m.opts.NeedFolder && len(m.answers.Paths) == 0 {
 		// paths came from CLI — nothing to show
 	} else if len(m.answers.Paths) > 0 {
-		label := "Paths"
+		label := i18n.T("Paths")
 		if len(m.answers.Paths) == 1 {
-			label = "Folder"
+			label = i18n.T("Folder")
 		}
 		b.WriteString(setupStyleHint.Render("  "+label+"  ") +
 			setupStyleAnswer.Render(strings.Join(m.answers.Paths, ", ")) + "\n")
 	}
 	if m.step > stepCodec && m.opts.NeedCodec && m.answers.CodecFamily != "" {
-		b.WriteString(setupStyleHint.Render("  Target codec  ") +
+		b.WriteString(setupStyleHint.Render(i18n.T("  Target codec  ")) +
 			setupStyleAnswer.Render(strings.ToUpper(m.answers.CodecFamily)) + "\n")
 	}
 	if m.step > stepQualityPreset && m.opts.NeedQualityPreset && m.answers.QualityPreset != "" {
-		b.WriteString(setupStyleHint.Render("  Quality mode  ") +
+		b.WriteString(setupStyleHint.Render(i18n.T("  Quality mode  ")) +
 			setupStyleAnswer.Render(m.answers.QualityPreset) + "\n")
 	}
 	if m.step > stepFilmGrain && m.opts.NeedFilmGrain && m.answers.FilmGrainChosen {
-		b.WriteString(setupStyleHint.Render("  Film grain  ") +
+		b.WriteString(setupStyleHint.Render(i18n.T("  Film grain  ")) +
 			setupStyleAnswer.Render(strconv.Itoa(m.answers.FilmGrain)) + "\n")
 	}
 	if m.step > stepBypass && m.opts.NeedBypass {
-		val := "No"
+		val := i18n.T("No")
 		if m.answers.Bypass {
-			val = "Yes"
+			val = i18n.T("Yes")
 		}
-		b.WriteString(setupStyleHint.Render("  Bypass DB check  ") +
+		b.WriteString(setupStyleHint.Render(i18n.T("  Bypass DB check  ")) +
 			setupStyleAnswer.Render(val) + "\n")
 	}
 	if m.step > stepForceHevc && m.opts.NeedForceHevc {
-		val := "No"
+		val := i18n.T("No")
 		if m.answers.ForceHevc {
-			val = "Yes"
+			val = i18n.T("Yes")
 		}
-		b.WriteString(setupStyleHint.Render("  Re-compress HEVC  ") +
+		b.WriteString(setupStyleHint.Render(i18n.T("  Re-compress HEVC  ")) +
 			setupStyleAnswer.Render(val) + "\n")
 	}
 	if b.Len() > 0 {

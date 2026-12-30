@@ -7,7 +7,7 @@ A high-performance batch video conversion tool for Windows and Linux — featuri
 - **🎬 Batch Conversion** - Process entire directories of videos automatically
 - **⚡ 10-bit HEVC & AV1 Encoding** - Cinema-grade `libsvtav1` (with Film Grain Synthesis), `libx265`, and hardware encoders (`hevc_nvenc`, `av1_nvenc`, `hevc_amf`, `av1_amf`, `hevc_qsv`, `av1_qsv`)
 - **🔬 VMAF / SSIM Quality Engine** - Smart-sampled post-encode verification (`min_vmaf` safety floor) + `auto_vmaf` pre-encode binary search targeting VMAF 95
-- **🌐 Live Remote Web Server & Control** - Built-in HTTP + SSE Web UI (`0.0.0.0:8300`, LAN & reverse-proxy ready) for live progress monitoring, remote Pause/Resume/Stop, Runs History, ECharts analytics, and remote batch launching (`reforge serve`)
+- **🌐 Live Remote Web Server & Control** - Built-in HTTP + SSE Web UI (port `8300`, this machine by default, LAN & reverse-proxy ready) for live progress monitoring, remote Pause/Resume/Stop, Runs History, ECharts analytics, and remote batch launching (`reforge serve`)
 - **🛡️ Dolby Vision & HDR10 Safety** - Automatically skips Dolby Vision streams to prevent dynamic RPU metadata loss while preserving static HDR10 colour tags
 - **🖥️ GPU Auto-Detection** - Automatically finds and uses the best available hardware encoder for HEVC (`auto`) or AV1 (`auto_av1`)
 - **🔄 Smart Caching** - SQLite database with BLAKE3 hashing prevents re-processing
@@ -23,10 +23,10 @@ A high-performance batch video conversion tool for Windows and Linux — featuri
 
 ## 🌐 Remote Web UI & Telemetry Dashboard
 
-Reforge ships with an embedded, zero-dependency **HTTP + Server-Sent Events (SSE)** web dashboard (**Reforge Media-Ops** dark theme, bilingual **EN / FR**, desktop & smartphone responsive) bound by default to `0.0.0.0:8300`:
+Reforge ships with an embedded, zero-dependency **HTTP + Server-Sent Events (SSE)** web dashboard (**Reforge Media-Ops** dark theme, bilingual **EN / FR**, desktop & smartphone responsive). By default it answers on `http://localhost:8300`, on this machine only; see [Opening it to your network](#opening-it-to-your-network):
 
-- **Companion Mode (automatic during any CLI/TUI run)**: displays `http://<LAN-IP>:8300` in the terminal header; **Pause / Resume / Finish Current / Cancel Now** stay synchronized in real time between your browser, phone, and terminal TUI. After a batch finishes, the Web UI stays active until you press `Esc` on the TUI summary so you can queue follow-up folders remotely.
-- **Persistent Daemon Mode (`reforge serve`)**: keep Reforge running headless on a workstation or media server (`reforge.exe serve --addr 0.0.0.0:8300 --token 1234`) to browse drives, launch HEVC/AV1 batches, edit `reforge.json`, and inspect historical analytics from any device.
+- **Companion Mode (automatic during any CLI/TUI run)**: displays its address in the terminal header; **Pause / Resume / Finish Current / Cancel Now** stay synchronized in real time between your browser, phone, and terminal TUI. After a batch finishes, the Web UI stays active until you press `Esc` on the TUI summary so you can queue follow-up folders remotely.
+- **Persistent Daemon Mode (`reforge serve`)**: keep Reforge running headless on a workstation or media server (`reforge.exe serve --addr 0.0.0.0:8300`) to browse drives, launch HEVC/AV1 batches, edit `reforge.json`, and inspect historical analytics from any device.
 
 ### Live Control, Workers & Adaptive Concurrency (`#live`)
 Real-time SSE progress bars (`Auto-CRF`, `Encode`, `Verify`), 30-minute rolling **Active Workers vs Configured Cap** step chart, live **PC Activity Mode** control (`eco` / `pause` / `off`), collapsible **folder-grouped waiting queue** with live per-file and per-folder removal (`✕`), actionable FFmpeg error summaries, and color-coded live log stream:
@@ -111,8 +111,7 @@ When multiple NVIDIA GPUs are detected, the tool distributes encoding across the
 ## 📋 Requirements
 
 - **Windows 10/11** or **Linux / WSL2**
-- **FFmpeg** (≥ 6.0, **FFmpeg 9 recommended**) — Place in `ffmpeg\bin\` relative to exe, configure path in config, or install system-wide (`apt install ffmpeg`). Note: FFmpeg 9 requires **NVENC SDK ≥ 11.1** (NVIDIA driver ≥ 570) for GPU encoding; older drivers will fall back to CPU automatically.
-- **MediaInfo CLI** - Place in `MediaInfo_CLI_24.04_Windows_x64\` or configure path (`apt install mediainfo`)
+- **FFmpeg** (≥ 6.0, **FFmpeg 9 recommended**) — Place in `ffmpeg\bin\` relative to exe, configure path in config, or install system-wide (`apt install ffmpeg`). Note: FFmpeg 9 requires **NVENC SDK ≥ 11.1** (NVIDIA driver ≥ 610) for GPU encoding; older drivers will fall back to CPU automatically.
 - **GPU** (optional) - NVIDIA, AMD, or Intel GPU for hardware-accelerated encoding. Falls back to CPU automatically if no GPU is available.
 
 ### WSL / Linux Notes
@@ -130,13 +129,12 @@ The tool runs natively on Linux and WSL2. A few things to be aware of:
 1. Download `reforge.exe` from [Releases](https://github.com/ydakilux/reforge/releases)
 2. **Windows security:** Right-click the downloaded `.exe` → **Properties** → check **Unblock** → OK. This is required because the file was downloaded from the internet and Windows blocks it by default.
 3. Download [FFmpeg](https://ffmpeg.org/download.html) and extract to `ffmpeg\bin\` folder
-4. Download [MediaInfo CLI](https://mediaarea.net/en/MediaInfo/Download/Windows) and extract
-5. Run `reforge.exe` - config will be auto-created on first run
+4. Run `reforge.exe` - config will be auto-created on first run
 
 ### Option 2: Build from Source
 ```bash
 # Clone the repository
-git clone <your-repo-url>
+git clone https://github.com/ydakilux/reforge.git
 cd reforge
 
 # Download dependencies
@@ -173,20 +171,21 @@ reforge.exe [flags] <directory>
 | `--force-av1` | `false` | Re-compress files that are already AV1 (when targeting AV1) |
 | `--same-drive` | `false` | Write output to the same drive as source (skips drive prompt) |
 | `--jobs` | `0` | Parallel conversion jobs; `0` uses benchmark recommendation |
-| `--non-interactive` | `false` | Disable interactive prompts (auto-fallback to CPU on GPU failure) |
+| `--non-interactive` | `false` | Ask nothing: use the saved settings, write to the source drive unless `default_output_drive` is set, and exit at the end |
 | `--rebenchmark` | `false` | Force GPU benchmark even if cached results exist |
+| `--lang` | *(config)* | Display language: `en` or `fr` |
 | `--web` / `--no-web` | `true` (config) | Enable or disable the embedded HTTP/SSE Web UI during conversion |
-| `--web-addr` | `0.0.0.0:8300` | Bind address for the embedded Web UI server |
-| `--web-token` | `""` | Optional PIN / Bearer token required to unlock the Web UI |
+| `--web-addr` | `127.0.0.1:8300` | Bind address for the embedded Web UI server; `0.0.0.0:8300` opens it to your network with a PIN |
+| `--web-token` | *(config)* | PIN / Bearer token required to unlock the Web UI |
 | `--activity-mode` | `eco` (config) | PC-in-use adaptive mode: `eco` (low priority, 1 job), `pause` (suspend FFmpeg), `off` (always 100%) |
 | `--idle-minutes` | `3` (config) | Minutes of keyboard/mouse inactivity before restoring 100% speed |
 | `--db-path` | `conversions.db` (next to exe) | Path to SQLite conversion database |
 
 ### 🌐 Remote Web UI & `reforge serve`
 
-By default (`"web": { "enabled": true, "listen_addr": "0.0.0.0:8300" }`), Reforge starts an embedded HTTP + Server-Sent Events (SSE) web server accessible from your browser, smartphone on LAN, or behind a reverse proxy:
+By default (`"web": { "enabled": true, "listen_addr": "127.0.0.1:8300" }`), Reforge starts an embedded HTTP + Server-Sent Events (SSE) web server for the browser on this machine. It can also serve your phone or a reverse proxy, see below.
 
-- **Companion Mode (automatic during any run)**: displays `http://<LAN-IP>:8300` in the TUI header; Pause / Resume / Finish Current / Cancel Now stay synchronized in real time between your browser and the terminal TUI. After a run finishes, the Web UI stays active until you press **`Esc`** (or `q`) on the TUI summary screen so you can queue or launch follow-up batches from your browser.
+- **Companion Mode (automatic during any run)**: displays its address in the TUI header; Pause / Resume / Finish Current / Cancel Now stay synchronized in real time between your browser and the terminal TUI. After a run finishes, the Web UI stays active until you press **`Esc`** (or `q`) on the TUI summary screen so you can queue or launch follow-up batches from your browser.
 - **5-tab Responsive "Reforge Media-Ops" Web Interface (segmented `EN / FR` i18n + Hash URLs `#live`, `#launch`, `#runs/<id>`, `#dashboard`, `#config`)**:
   - **Live**: side-by-side Remote Control & PC Activity Mode cards (touch-friendly mobile layout), real-time SSE progress, in-place progress bars, incremental log with concise FFmpeg error summaries, collapsible **folder-grouped waiting queue** with live per-file & per-folder removal (`POST /api/queue/remove`), and 30-minute rolling concurrency step chart.
   - **New Run**: remote drive & folder browser pre-filled from `reforge.json` defaults.
@@ -195,16 +194,26 @@ By default (`"web": { "enabled": true, "listen_addr": "0.0.0.0:8300" }`), Reforg
   - **Settings**: edit and save `reforge.json` defaults + **Test this PC & Recommend** benchmark (`POST /api/advisor/run` — 1080p speed, VMAF, and 1–4 stream GPU parallelism sweep cached to `benchmark_cache.json`).
 - **Persistent Daemon Mode (`reforge serve`)**:
   ```bash
-  reforge.exe serve                           # Listen on 0.0.0.0:8300
-  reforge.exe serve --addr 0.0.0.0:8300 --token 1234 --open
+  reforge.exe serve                           # This machine only
+  reforge.exe serve --addr 0.0.0.0:8300 --open  # Your whole network, protected by a PIN
   ```
 - **Reverse Proxy & Performance Ready**: Gzip compression for HTML/JSON, `X-Accel-Buffering: no` and `Cache-Control: no-cache, no-transform` on `/api/events` for unbuffered SSE behind Nginx, Nginx Proxy Manager, Caddy, or Traefik.
+
+#### Opening it to your network
+
+Set `web.listen_addr` to `0.0.0.0:8300` in `reforge.json`, or pass `--web-addr 0.0.0.0:8300` (`--addr` with `serve`).
+
+- **PIN**: when the address is open to the network and no token is set, Reforge creates a PIN, saves it as `web.auth_token` and shows it next to the address in the terminal. Set `web.auth_token` yourself to choose your own; prefer a long one.
+- **Reverse proxy**: set `web.auth_token` even if the proxy runs on the same machine. Without a token, Reforge only answers to `localhost` and IP addresses, not to host names.
+- Several different wrong PINs from one address lock that address for 1 to 15 minutes. Requests sent by other web sites are refused.
+- The connection is plain HTTP: outside a trusted network, use a reverse proxy with HTTPS.
 
 ### Interactive Menu
 
 Running `reforge.exe` with no arguments opens an interactive launcher menu instead of starting a conversion. From the menu you can:
 
 - **Start conversion** — fall through to the normal conversion flow (Express Mode asks only for folder and output drive when defaults are saved)
+- **Language** — switch between English and French
 - **Web remote server** — start `reforge serve`
 - **Test PC & Recommend** — benchmark this PC's encoders (~20–30s: 1080p speed, VMAF, and 1–4 stream GPU parallelism sweep cached to `benchmark_cache.json`) and apply the recommended Fast GPU or Archive AV1 profile to `reforge.json`
 - **Recent runs** — open the two-pane runs browser (Tab to switch pane, PgUp/PgDn to scroll, Esc to return)
@@ -218,8 +227,8 @@ The menu loops until you pick *Start conversion* or *Quit*, so you can browse mu
 Query the conversion database without running a conversion:
 
 ```bash
-reforge.exe serve                        # Start persistent remote Web UI server on 0.0.0.0:8300
-reforge.exe serve --addr 0.0.0.0:8300 --token 1234  # Start remote server with PIN protection
+reforge.exe serve                        # Start persistent Web UI server for this machine
+reforge.exe serve --addr 0.0.0.0:8300    # Open it to your network, protected by a PIN
 reforge.exe stats                        # Overall conversion statistics
 reforge.exe errors                       # List failed conversions
 reforge.exe recent                       # Show 10 most recent conversions
@@ -268,7 +277,7 @@ reforge.exe --rebenchmark D:\Videos\
 When you run the tool, it will ask:
 
 1. **Force re-conversion (bypass DB check)?** [y/N]
-   - `N` (default): Skip files already processed (cached)
+   - `N` (default): Skip files already processed (cached). A file converted to HEVC is still converted again, from the original, when you choose AV1, because AV1 is smaller. Both converted files are kept. The reverse is skipped.
    - `Y`: Re-process everything, ignoring cache
 
 2. **Test re-compression even if file is already HEVC?** [y/N]
@@ -279,7 +288,7 @@ When you run the tool, it will ask:
    - Press Enter: Output to same drive as source (`D:\REFORGED\`)
    - Specify drive: Output to different drive (`E:\` → `E:\REFORGED\`)
 
-When a GPU encoder fails mid-conversion, the tool asks whether to retry with CPU encoding. The answer applies to the **rest of the run**: after a fallback, remaining files encode on CPU directly (no GPU retry, no further prompt); answering no is remembered too. Use `--non-interactive` to skip the prompt and auto-fallback.
+When a GPU encoder fails mid-conversion, the tool switches to CPU encoding automatically for the **rest of the run** and says so in the log. To encode on the GPU again, start a new run.
 
 ### During a Conversion
 
@@ -303,7 +312,7 @@ Reforge watches keyboard/mouse input and fullscreen games/videos. While someone 
 | `pause` | FFmpeg processes are suspended (0% CPU/GPU) — a manual `[p]` pause is never overridden |
 | `off` | Always 100% |
 
-Full speed is restored after `activity.idle_minutes` (default `3`) of inactivity. Set it in `reforge.json` (`"activity": {"mode": "eco", "idle_minutes": 3}`), with `--activity-mode` / `--idle-minutes`, with `[e]` in the TUI, or live from the **Mode d'activité PC** card in the Web UI.
+Full speed is restored after `activity.idle_minutes` (default `3`) of inactivity. Set it in `reforge.json` (`"activity": {"mode": "eco", "idle_minutes": 3}`), with `--activity-mode` / `--idle-minutes`, with `[e]` in the TUI, or live from the **PC Activity Mode** card in the Web UI.
 
 ## ⚙️ Configuration
 
@@ -312,7 +321,7 @@ The tool auto-creates `reforge.json` on first run. Here is the full set of avail
 ```json
 {
   "video_encoder":       "auto",
-  "quality_preset":      "balanced",
+  "quality_preset":      "auto_vmaf",
   "max_queue_size":      3,
   "max_parallel_jobs":   1,
   "use_partial_hash":    true,
@@ -341,10 +350,11 @@ The tool auto-creates `reforge.json` on first run. Here is the full set of avail
 | `express_setup` | `true` | Skip extra TUI wizard prompts and use saved `reforge.json` defaults |
 | `default_output_drive` | `""` | `""` = ask in TUI, `"same"` = same drive as source, or drive root (e.g. `"D:\\"`) |
 | `activity.mode` / `idle_minutes` | `"eco"` / `3` | PC-in-use throttling (`eco`, `pause`, `off`) and idle minutes to restore 100% |
-| `web.enabled` / `web.listen_addr` | `true` / `"0.0.0.0:8300"` | Embedded Web UI server settings (`web.auth_token` for optional PIN/Bearer auth) |
+| `web.enabled` / `web.listen_addr` | `true` / `"127.0.0.1:8300"` | Embedded Web UI server settings (`web.auth_token` is the PIN/Bearer token, created automatically when the address is open to the network) |
 | `max_queue_size` | `3` | Job queue buffer size |
 | `max_parallel_jobs` | `1` | Concurrent conversions (0 = use benchmark recommendation) |
 | `use_partial_hash` | `true` | Fast file identification using a partial BLAKE3 hash |
+| `language` | `""` | Display language: `"en"`, `"fr"`, or `""` = the language of the system (French or English) |
 | `log_level` | `"INFO"` | Log verbosity: `DEBUG`, `INFO`, `WARN`, `ERROR` |
 | `ffmpeg_path` | `""` | Path to `ffmpeg.exe`; leave empty to resolve from PATH |
 | `ffprobe_path` | `""` | Path to `ffprobe.exe`; leave empty to resolve from PATH |
@@ -370,7 +380,7 @@ To enable it:
 ```
 
 - `seq.enabled: false` (the default) — Seq is completely disabled regardless of `server_url` / `api_key`
-- If the Seq server is unreachable, the hook disables itself after 5 consecutive failures and logs a warning to stderr; conversions continue normally
+- If the Seq server is unreachable, the hook disables itself after 5 consecutive failures and logs a warning; conversions continue normally
 
 ### Config Migration
 
@@ -386,8 +396,9 @@ The migrated file is rewritten atomically (write to `.tmp` then rename) so a cra
 
 | Preset | Use When | Size Reduction | Quality |
 |--------|----------|----------------|---------|
+| `auto_vmaf` | Default: finds the setting for VMAF 95 per file | 25-55% | Transparent |
 | `high_quality` | Archival, max quality | May increase | Excellent |
-| `balanced` | General use (default) | 20-40% | Very Good |
+| `balanced` | General use, fixed quality | 20-40% | Very Good |
 | `space_saver` | Already compressed videos | 40-60% | Good |
 
 **Tip:** If files are getting larger, change to `"space_saver"` preset.
@@ -499,15 +510,8 @@ reforge.exe --non-interactive --encoder auto D:\Videos\
 }
 ```
 
-### MediaInfo errors
-**Problem:** MediaInfo CLI not found or incorrect path.
-
-**Solution:**
-```json
-{
-  "mediainfo_path": "C:\\path\\to\\MediaInfo.exe"
-}
-```
+### Files failing with `incomplete`
+**What it means:** the converted file lacks footage that the source should have, because the source is truncated or damaged. FFmpeg can skip such parts without reporting an error, so Reforge compares the durations and looks for holes. The converted file is deleted and the original stays untouched. Up to 1 second or 1% may be missing (5 seconds or 5% for MPEG-TS recordings).
 
 ### GPU encoding fails
 **Problem:** GPU encoder not available or errors during encoding.
@@ -533,13 +537,13 @@ or
 Driver does not support the required nvenc API version.
 ```
 
-**Cause:** FFmpeg 9 dropped support for NVENC SDK versions older than 11.1 (requires NVIDIA driver ≥ 570).
+**Cause:** FFmpeg 9 dropped support for NVENC SDK versions older than 11.1 (requires NVIDIA driver ≥ 610).
 
 **Solution:**
-1. Update your NVIDIA driver to version **570 or newer** from the [NVIDIA driver download page](https://www.nvidia.com/Download/index.aspx).
+1. Update your NVIDIA driver to version **610 or newer** from the [NVIDIA driver download page](https://www.nvidia.com/Download/index.aspx).
 2. Or fall back to CPU encoding: `reforge.exe --encoder libx265 D:\Videos\`
 
-Reforge detects this error automatically and will offer the CPU fallback interactively.
+Reforge detects this error and switches to the CPU automatically.
 
 ### Files marked `~ low_quality`
 **What it means:** Post-encode VMAF verification checks the converted file against the original and discards outputs below `min_vmaf` (default `92.0`) so you never silently lose visual quality; the original file stays untouched.
@@ -596,7 +600,7 @@ After processing, you'll see a comprehensive summary:
 
 - **GPU Auto-Detection** - Trial-encode verification ensures encoder actually works before use
 - **Encoder-Specific Quality** - Each encoder gets its own quality normalization (CRF, CQ, QP, global_quality)
-- **Fallback Manager** - GPU error recovery with interactive or automatic CPU fallback, remembered for the rest of the run
+- **Fallback Manager** - GPU error recovery with automatic CPU fallback, kept for the rest of the run
 - **Producer-Consumer Pipeline** - Concurrent file processing with configurable queue size
 - **BLAKE3 Hashing** - Fast file identification (partial or full hash)
 - **SQLite Database** - Centralized conversion cache (`conversions.db` next to executable) with WAL mode
@@ -640,13 +644,16 @@ This is a personal project, but suggestions and bug reports are welcome! Please 
 
 ## 📝 License
 
-[Specify your license here - e.g., MIT, GPL-3.0, etc.]
+Copyright (C) 2026 Ydakilux
+
+Reforge is free software: you can redistribute it and modify it under the terms of the [GNU General Public License, version 3](LICENSE). It comes without any warranty.
+
+The Go libraries it is built with use the MIT, BSD and CC0 licenses, which are compatible with the GPL v3. Each download contains their texts in `THIRD_PARTY_LICENSES.txt`. FFmpeg is a separate program with its own license.
 
 ## 🙏 Acknowledgments
 
 - Built with [Go](https://golang.org/)
 - Uses [FFmpeg](https://ffmpeg.org/) for video encoding
-- Uses [MediaInfo](https://mediaarea.net/) for video analysis
 - BLAKE3 hashing via [zeebo/blake3](https://github.com/zeebo/blake3)
 - SQLite via [modernc.org/sqlite](https://pkg.go.dev/modernc.org/sqlite) (pure Go, no CGO)
 - Logging via [logrus](https://github.com/sirupsen/logrus)

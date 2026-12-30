@@ -26,6 +26,7 @@ import (
 	"github.com/ydakilux/reforge/internal/gpu/benchmark"
 	"github.com/ydakilux/reforge/internal/gpu/detect"
 	"github.com/ydakilux/reforge/internal/gpu/nvidia"
+	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/logging"
 	"github.com/ydakilux/reforge/internal/pipeline"
 	"github.com/ydakilux/reforge/internal/quality"
@@ -81,6 +82,7 @@ type Options struct {
 	WebToken          string
 	ActivityMode      string
 	IdleMinutes       int
+	Language          string // display language: "en", "fr", or "" for the saved one
 	Paths             []string
 }
 
@@ -115,6 +117,7 @@ type App struct {
 	webHub          *webui.Hub
 	webSrv          *webui.Server
 	remoteActive    *activeHeadlessRun
+	mainRunReserved bool // this run holds remoteActive's reservation
 	activity        *activityBridge
 	pipelineMu      sync.RWMutex
 	pipeline        *pipeline.Pipeline // stored so the TUI control callback can call Stop()
@@ -130,7 +133,7 @@ type App struct {
 func New(opts Options) (*App, error) {
 	exePath, err := os.Executable()
 	if err != nil {
-		return nil, fmt.Errorf("failed to get executable path: %w", err)
+		return nil, i18n.Errorf("failed to get executable path: %w", err)
 	}
 	return &App{
 		opts:    opts,
@@ -160,6 +163,9 @@ func (a *App) startCompanionWebServer() {
 	if !a.config.Web.Enabled || a.opts.NoWeb {
 		return
 	}
+	if err := ensureWebToken(&a.config, a.configFilePath); err != nil {
+		a.log.Warnf("%v; the Web UI PIN is valid for this run only", err)
+	}
 	a.webHub = webui.NewHub(AppVersion, "companion")
 	a.webHub.SetCapabilities(webui.CapabilitiesInfo{
 		BestHEVC: a.bestHEVCEncoder,
@@ -174,6 +180,8 @@ func (a *App) startCompanionWebServer() {
 	ffmpegExe := cfgpkg.ResolveExecutable(a.config.FFmpegPath, cfgpkg.ExeName("ffmpeg"), a.execDir)
 	cfgStore := newLiveConfigStore(a.configFilePath, a.config, a.activity)
 
+	remoteActive.reserveForMainRun()
+	a.mainRunReserved = true
 	srv, err := startServerWithFallback(webui.ServerConfig{
 		ListenAddr:       a.config.Web.ListenAddr,
 		AuthToken:        a.config.Web.AuthToken,
@@ -184,6 +192,7 @@ func (a *App) startCompanionWebServer() {
 		OnActivityConfig: a.activity.configure,
 		OnGetConfig:      cfgStore.get,
 		OnSaveConfig:     cfgStore.save,
+		OnSetLanguage:    cfgStore.setLanguage,
 		OnRunAdvisor: func(ctx context.Context) (*webui.AdvisorReport, error) {
 			return RunPCAdvisor(ctx, ffmpegExe, a.configFilePath, a.bestHEVCEncoder, a.bestAV1Encoder, a.qualityCaps, a.log, nil)
 		},
@@ -214,33 +223,13 @@ func (a *App) startCompanionWebServer() {
 				ctrl.SkipFiles(fileNums)
 			}
 		},
-		OnStartRun: func(req webui.StartRunRequest) error {
+		OnStartRun: func(req webui.StartRunRequest) (*webui.QueuedBatch, error) {
 			if err := cfgpkg.ValidateEncoder(req.Encoder); err != nil {
-				return err
+				return nil, err
 			}
-			remoteActive.mu.Lock()
-			if remoteActive.busy {
-				remoteActive.mu.Unlock()
-				return fmt.Errorf("a remote conversion run is already active")
-			}
-			remoteActive.mu.Unlock()
-			latestCfg, _ := cfgStore.get()
-			go runHeadlessBatch(
-				context.Background(),
-				a.execDir,
-				a.configFilePath,
-				latestCfg,
-				ffmpegExe,
-				a.bestHEVCEncoder,
-				a.bestAV1Encoder,
-				a.qualityCaps,
-				a.borrowStoreForWeb,
-				a.webHub,
-				remoteActive,
-				a.ui.Writer(),
-				req,
-			)
-			return nil
+			return remoteActive.startOrQueue(a.webHub, req, func() {
+				go a.newBatchRunner(cfgStore.get).runAll(req)
+			}), nil
 		},
 		Logger: a.log,
 	}, a.log)
@@ -264,13 +253,45 @@ func (a *App) startCompanionWebServer() {
 	a.log.Infof("Web UI server listening on: %s", strings.Join(srv.DisplayURLs(), ", "))
 }
 
+// newBatchRunner returns a runner for batches requested through the Web UI
+// that accompanies this conversion.
+func (a *App) newBatchRunner(config func() (types.Config, error)) *batchRunner {
+	return &batchRunner{
+		ctx:           context.Background(),
+		execDir:       a.execDir,
+		cfgPath:       a.configFilePath,
+		config:        config,
+		ffmpegExe:     cfgpkg.ResolveExecutable(a.config.FFmpegPath, cfgpkg.ExeName("ffmpeg"), a.execDir),
+		bestHEVC:      a.bestHEVCEncoder,
+		bestAV1:       a.bestAV1Encoder,
+		qCaps:         a.qualityCaps,
+		storeProvider: a.borrowStoreForWeb,
+		hub:           a.webHub,
+		active:        a.remoteActive,
+		logDest:       a.ui.Writer(),
+	}
+}
+
+// finishMainRun ends the terminal run's hold on the converter. With drain, it
+// first runs the batches queued through the Web UI. Later calls do nothing.
+func (a *App) finishMainRun(drain bool) {
+	if !a.mainRunReserved {
+		return
+	}
+	a.mainRunReserved = false
+	if req, ok := a.remoteActive.nextOrRelease(a.webHub, drain); ok {
+		a.newBatchRunner(func() (types.Config, error) { return a.config, nil }).runAll(req)
+	}
+}
+
 func (a *App) stopWebServer() {
+	a.finishMainRun(false)
 	if a.remoteActive != nil {
 		a.remoteActive.mu.Lock()
 		busy := a.remoteActive.busy
 		a.remoteActive.mu.Unlock()
 		if busy {
-			fmt.Println("Waiting for active Web UI batch to finish before shutting down...")
+			fmt.Println(i18n.T("Waiting for active Web UI batch to finish before shutting down..."))
 			a.remoteActive.wg.Wait()
 		}
 	}
@@ -306,7 +327,8 @@ func (a *App) runSetupPhase() (setupResult, error) {
 		return setupResult{}, err
 	}
 
-	a.log, a.logFlush = logging.SetupEarlyLogging(a.config.LogLevel, a.execDir)
+	console := logging.NewConsoleGate(os.Stderr)
+	a.log, a.logFlush = logging.SetupEarlyLogging(a.config.LogLevel, console, a.execDir)
 	a.activity = startActivityBridge(context.Background(), a.config.Activity, a.log)
 
 	setupStart := time.Now()
@@ -322,7 +344,7 @@ func (a *App) runSetupPhase() (setupResult, error) {
 		}
 	}
 
-	a.fbManager = fallback.NewFallbackManager(!a.config.NonInteractive, os.Stdin, a.log)
+	a.fbManager = fallback.NewFallbackManager(a.log)
 
 	encStart := time.Now()
 	a.log.Infof("Selecting video encoder (config setting: %s)...", a.config.VideoEncoder)
@@ -365,30 +387,31 @@ func (a *App) runSetupPhase() (setupResult, error) {
 
 	drivesCh := make(chan []tui.DriveInfo, 1)
 
-	express := a.config.ExpressSetup
-	needOutputDrive := !a.opts.SameDrive && strings.TrimSpace(a.config.DefaultOutputDrive) == ""
+	// ask: setup questions beyond the input folder and the output drive.
+	interactive := !a.config.NonInteractive
+	ask := interactive && !a.config.ExpressSetup
 
 	setupOpts := tui.SetupOptions{
 		StartupCh:            startupCh,
 		DrivesCh:             drivesCh,
 		NeedFolder:           len(a.opts.Paths) == 0,
 		VideoExtensions:      a.config.FileExtensions,
-		NeedCodec:            !express && !a.opts.EncoderExplicit && !a.config.NonInteractive,
+		NeedCodec:            ask && !a.opts.EncoderExplicit,
 		DefaultCodec:         defaultCodec,
 		HEVCEncoderLabel:     a.bestHEVCEncoder,
 		AV1EncoderLabel:      a.bestAV1Encoder,
 		HEVCDefaultParallel:  hevcParallel,
 		AV1DefaultParallel:   av1Parallel,
-		NeedQualityPreset:    !express && !a.opts.PresetExplicit && !a.opts.AutoCRF && !a.config.NonInteractive,
+		NeedQualityPreset:    ask && !a.opts.PresetExplicit && !a.opts.AutoCRF,
 		DefaultQualityPreset: a.config.QualityPreset,
 		HasVMAF:              a.qualityCaps.HasVMAF,
-		NeedFilmGrain:        !express && !a.opts.FilmGrainExplicit && !a.config.NonInteractive,
+		NeedFilmGrain:        ask && !a.opts.FilmGrainExplicit,
 		DefaultFilmGrain:     a.config.AV1FilmGrain,
-		NeedBypass:           !express && !a.opts.Bypass,
-		NeedForceHevc:        !express && !a.opts.ForceHevc,
-		NeedParallelJobs:     !express && a.opts.ParallelJobs == 0,
+		NeedBypass:           ask && !a.opts.Bypass,
+		NeedForceHevc:        ask && !a.opts.ForceHevc,
+		NeedParallelJobs:     ask && a.opts.ParallelJobs == 0,
 		DefaultParallel:      a.config.MaxParallelJobs,
-		NeedOutputDrive:      needOutputDrive,
+		NeedOutputDrive:      interactive && !a.opts.SameDrive && strings.TrimSpace(a.config.DefaultOutputDrive) == "",
 		TotalFileSizeBytes:   preDiscoveredTotalBytes,
 		BytesPerDrive:        preBytesPerDrive,
 	}
@@ -398,6 +421,7 @@ func (a *App) runSetupPhase() (setupResult, error) {
 	tuiInitStart := time.Now()
 	a.startCompanionWebServer()
 	a.log.Info("Initializing TUI interface...")
+	console.Close()
 	a.ui, answersCh = tui.New(setupOpts, func(action tui.ControlAction) {
 		if action == tui.ActionCycleActivity {
 			a.activity.cycle()
@@ -422,7 +446,11 @@ func (a *App) runSetupPhase() (setupResult, error) {
 		a.ui.SetObserver(a.webHub)
 	}
 	if a.webSrv != nil {
-		a.ui.SetWebURL(a.webSrv.PrimaryURL())
+		label := a.webSrv.PrimaryURL()
+		if a.config.Web.AuthToken != "" {
+			label += "  PIN " + a.config.Web.AuthToken
+		}
+		a.ui.SetWebURL(label)
 	}
 	a.activity.setUI(a.ui)
 	a.log.Infof("TUI interface initialized (%v elapsed)", time.Since(tuiInitStart))
@@ -438,13 +466,13 @@ func (a *App) runSetupPhase() (setupResult, error) {
 		drivesCh <- drives
 		a.log.Infof("Drive detection complete: %d drive(s) found (%v elapsed)", len(drives), time.Since(driveStart))
 
-		startupCh <- fmt.Sprintf("Encoder: %s", a.config.VideoEncoder)
+		startupCh <- i18n.T("Encoder: %s", a.config.VideoEncoder)
 
 		if err := a.runBenchmarks(ffmpegExe, startupCh); err != nil {
 			startupErrCh <- err
 			return
 		}
-		startupCh <- fmt.Sprintf("Ready  (parallel jobs: %d)", a.config.MaxParallelJobs)
+		startupCh <- i18n.T("Ready  (parallel jobs: %d)", a.config.MaxParallelJobs)
 		startupErrCh <- nil
 	}()
 
@@ -456,7 +484,7 @@ func (a *App) runSetupPhase() (setupResult, error) {
 	if answers.Cancelled {
 		a.ui.Wait()
 		go func() { <-startupErrCh }()
-		return setupResult{}, fmt.Errorf("setup cancelled by user")
+		return setupResult{}, i18n.Errorf("setup cancelled by user")
 	}
 
 	if err := <-startupErrCh; err != nil {
@@ -525,7 +553,7 @@ func (a *App) runSetupPhase() (setupResult, error) {
 	}
 	if len(paths) == 0 {
 		a.ui.Wait()
-		return setupResult{}, fmt.Errorf("no input path provided")
+		return setupResult{}, i18n.Errorf("no input path provided")
 	}
 
 	return setupResult{
@@ -549,7 +577,7 @@ func (a *App) runConversionPhase(sr setupResult) error {
 	}
 	store, err := database.NewSQLiteStore(dbPath, a.log)
 	if err != nil {
-		return fmt.Errorf("open database: %w", err)
+		return i18n.Errorf("open database: %w", err)
 	}
 	defer func() {
 		a.storeMu.Lock()
@@ -561,6 +589,10 @@ func (a *App) runConversionPhase(sr setupResult) error {
 	a.store = store
 	a.storeMu.Unlock()
 	a.stats.TouchedDrives = make(map[string]bool)
+	defer func() {
+		cancelled := a.pipelineCtrl != nil && a.pipelineCtrl.Mode() == pipeline.StopModeNow
+		a.finishMainRun(!cancelled)
+	}()
 
 	// Create the run row up front so its id can be attached to every
 	// conversion record written by the converter. Failure to create the row
@@ -685,18 +717,16 @@ func (a *App) runConversionPhase(sr setupResult) error {
 
 	go func() {
 		discovery.Produce(files, fileToBaseDir, a.pipeline, sr.bypass, sr.forceHevc, discovery.ProducerConfig{
-			Config:      &a.config,
-			ExecDir:     a.execDir,
-			DB:          a.store,
-			Stats:       &a.stats,
-			Log:         a.log,
-			GPUAssigner: gpuAssigner,
-			TargetCodec: encoder.CodecOf(a.selectedEncoder),
-			ForceAV1:    a.opts.ForceAV1 || a.config.ForceAV1ByDefault,
-			RunID:       a.runID,
-			OnFileFinished: func(sizeBytes int64) {
-				a.ui.FileFinished(sizeBytes)
-			},
+			Config:        &a.config,
+			ExecDir:       a.execDir,
+			DB:            a.store,
+			Stats:         &a.stats,
+			Log:           a.log,
+			GPUAssigner:   gpuAssigner,
+			TargetCodec:   encoder.CodecOf(a.selectedEncoder),
+			ForceAV1:      a.opts.ForceAV1 || a.config.ForceAV1ByDefault,
+			RunID:         a.runID,
+			OnFileSkipped: a.ui.FileSkipped,
 			OnFileStatus: func(fileNum int, status, detail string, heightP int) {
 				if a.webHub != nil {
 					a.webHub.UpdateFileStatus(fileNum, status, detail, heightP)
@@ -713,31 +743,6 @@ func (a *App) runConversionPhase(sr setupResult) error {
 	if a.webHub != nil {
 		cancelled := a.pipelineCtrl != nil && a.pipelineCtrl.Mode() == pipeline.StopModeNow
 		a.webHub.FinishRun(cancelled)
-		// If the user queued additional batches via the Web UI while this run was active,
-		// drain them automatically now!
-		if !cancelled && a.webSrv != nil {
-			if nextBatch, ok := a.webHub.PopNextBatch(); ok {
-				ffmpegExe := cfgpkg.ResolveExecutable(a.config.FFmpegPath, cfgpkg.ExeName("ffmpeg"), a.execDir)
-				if a.remoteActive == nil {
-					a.remoteActive = &activeHeadlessRun{}
-				}
-				runHeadlessBatch(
-					context.Background(),
-					a.execDir,
-					a.configFilePath,
-					a.config,
-					ffmpegExe,
-					a.bestHEVCEncoder,
-					a.bestAV1Encoder,
-					a.qualityCaps,
-					a.borrowStoreForWeb,
-					a.webHub,
-					a.remoteActive,
-					a.ui.Writer(),
-					nextBatch.Request,
-				)
-			}
-		}
 	}
 
 	return nil
@@ -773,14 +778,16 @@ func (a *App) runSummaryPhase() {
 		a.log.Info(line)
 	}
 
-	a.ui.ShowSummary(tuiSummary)
+	a.ui.ShowSummary(tuiSummary, !a.config.NonInteractive)
 
 	boxSummary := a.buildStatsSummaryBox(elapsed)
 	a.ui.PrintSummary(boxSummary)
 
-	openREFORGEDFolders(a.stats.TouchedDrives, a.outputDrive)
+	if !a.config.NonInteractive {
+		openREFORGEDFolders(a.stats.TouchedDrives, a.outputDrive)
+	}
 
-	fmt.Println("All tasks completed")
+	fmt.Println(i18n.T("All tasks completed"))
 	fmt.Println()
 	if a.config.NonInteractive {
 		fmt.Printf("ELAPSED=%s\n", fileutil.FmtElapsed(elapsed))
@@ -796,10 +803,13 @@ func (a *App) loadConfig() error {
 	}
 	cfg, err := cfgpkg.LoadConfig(configPath)
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return i18n.Errorf("failed to load config: %w", err)
 	}
 	a.config = cfg
 	a.configFilePath = configPath
+	if err := setLanguage(a.opts.Language, cfg.Language); err != nil {
+		return err
+	}
 
 	if a.opts.NonInteractive {
 		a.config.NonInteractive = true
@@ -1048,10 +1058,10 @@ func (a *App) proposeFixEncoder(bestEncoder string) {
 	}
 
 	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprintf(os.Stderr, "VideoEncoder is currently set to \"auto\". Auto-detected best encoder: %s\n", bestEncoder)
-	fmt.Fprintf(os.Stderr, "Fixing \"video_encoder\": %q in your config file will speed up application startup on future runs.\n", bestEncoder)
+	fmt.Fprint(os.Stderr, i18n.T("VideoEncoder is currently set to \"auto\". Auto-detected best encoder: %s\n", bestEncoder))
+	fmt.Fprint(os.Stderr, i18n.T("Fixing \"video_encoder\": %q in your config file will speed up application startup on future runs.\n", bestEncoder))
 	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprintf(os.Stderr, "Save %q as your default video_encoder in %s? [Y/n] ", bestEncoder, filepath.Base(a.configFilePath))
+	fmt.Fprint(os.Stderr, i18n.T("Save %q as your default video_encoder in %s? [Y/n] ", bestEncoder, filepath.Base(a.configFilePath)))
 
 	scanner := bufio.NewScanner(os.Stdin)
 	if !scanner.Scan() {
@@ -1075,18 +1085,18 @@ func (a *App) confirmCPUFallback(cpuEncoderName string) error {
 	}
 
 	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprintln(os.Stderr, "No GPU encoder is available on this system.")
+	fmt.Fprintln(os.Stderr, i18n.T("No GPU encoder is available on this system."))
 	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprintln(os.Stderr, "  Possible causes:")
-	fmt.Fprintln(os.Stderr, "    • FFmpeg 9 requires NVIDIA driver ≥ 610 (NVENC API 13.1)")
-	fmt.Fprintln(os.Stderr, "      Check your driver version: nvidia-smi")
-	fmt.Fprintln(os.Stderr, "      Download: https://www.nvidia.com/Download/index.aspx")
-	fmt.Fprintln(os.Stderr, "    • No compatible GPU is present or the driver is not installed")
-	fmt.Fprintln(os.Stderr, "    • Running inside WSL without CUDA-on-WSL driver support")
+	fmt.Fprintln(os.Stderr, i18n.T("  Possible causes:"))
+	fmt.Fprintln(os.Stderr, i18n.T("    • FFmpeg 9 requires NVIDIA driver ≥ 610 (NVENC API 13.1)"))
+	fmt.Fprintln(os.Stderr, i18n.T("      Check your driver version: nvidia-smi"))
+	fmt.Fprintln(os.Stderr, i18n.T("      Download: https://www.nvidia.com/Download/index.aspx"))
+	fmt.Fprintln(os.Stderr, i18n.T("    • No compatible GPU is present or the driver is not installed"))
+	fmt.Fprintln(os.Stderr, i18n.T("    • Running inside WSL without CUDA-on-WSL driver support"))
 	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprintf(os.Stderr, "CPU encoding (%s) will be used instead. This is significantly slower.\n", cpuEncoderName)
+	fmt.Fprint(os.Stderr, i18n.T("CPU encoding (%s) will be used instead. This is significantly slower.\n", cpuEncoderName))
 	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprint(os.Stderr, "Continue with CPU encoding? [Y/n] ")
+	fmt.Fprint(os.Stderr, i18n.T("Continue with CPU encoding? [Y/n] "))
 
 	scanner := bufio.NewScanner(os.Stdin)
 	if !scanner.Scan() {
@@ -1096,7 +1106,7 @@ func (a *App) confirmCPUFallback(cpuEncoderName string) error {
 	if answer == "" || answer == "y" || answer == "yes" {
 		return nil
 	}
-	return fmt.Errorf("aborted — no GPU encoder available")
+	return i18n.Errorf("aborted — no GPU encoder available")
 }
 
 func (a *App) runBenchmarks(ffmpegExe string, startupCh chan<- string) error {
@@ -1121,7 +1131,7 @@ func (a *App) runBenchmarks(ffmpegExe string, startupCh chan<- string) error {
 		gpus, err := nvidia.QueryGPUs(a.log)
 		if err == nil && len(gpus) > 1 {
 			a.log.Infof("Detected %d NVIDIA GPUs — benchmarking each", len(gpus))
-			progress(fmt.Sprintf("Detected %d NVIDIA GPUs", len(gpus)))
+			progress(i18n.T("Detected %d NVIDIA GPUs", len(gpus)))
 			a.gpuBenchmarks = make(map[int]float64, len(gpus))
 
 			for i, gpu := range gpus {
@@ -1131,20 +1141,20 @@ func (a *App) runBenchmarks(ffmpegExe string, startupCh chan<- string) error {
 				if !a.config.Rebenchmark && benchmark.IsCacheValid(cache, key) {
 					cached := cache.Results[key]
 					a.log.Infof("Using cached benchmark for GPU %d (%s): %.1f FPS", gpu.Index, gpu.Name, cached.FPS)
-					progress(fmt.Sprintf("GPU %d: %.0f FPS (cached)", gpu.Index, cached.FPS))
+					progress(i18n.T("GPU %d: %.0f FPS (cached)", gpu.Index, cached.FPS))
 					a.gpuBenchmarks[gpu.Index] = cached.FPS
 					continue
 				}
 
 				a.log.Infof("Benchmarking GPU %d (%s, %d MB VRAM)...", gpu.Index, gpu.Name, gpu.VRAMTotalMB)
-				progress(fmt.Sprintf("Benchmarking GPU %d/%d (%s)…", i+1, len(gpus), gpu.Name))
+				progress(i18n.T("Benchmarking GPU %d/%d (%s)…", i+1, len(gpus), gpu.Name))
 				result, err := benchmark.RunBenchmark(ffmpegExe, a.config.VideoEncoder, gpu.Index, qualityArgs, a.log, deviceArgs)
 				if err != nil {
 					a.log.Warnf("Benchmark failed for GPU %d (%s): %v — skipping this GPU", gpu.Index, gpu.Name, err)
 					continue
 				}
 				a.log.Infof("GPU %d (%s): %.1f FPS (%.2fx realtime)", gpu.Index, gpu.Name, result.FPS, result.SpeedX)
-				progress(fmt.Sprintf("GPU %d: %.0f FPS", gpu.Index, result.FPS))
+				progress(i18n.T("GPU %d: %.0f FPS", gpu.Index, result.FPS))
 				result.CacheKey = key
 				cache.Results[key] = *result
 				a.gpuBenchmarks[gpu.Index] = result.FPS
@@ -1162,20 +1172,20 @@ func (a *App) runBenchmarks(ffmpegExe string, startupCh chan<- string) error {
 	if a.gpuBenchmarks == nil {
 		if a.config.Rebenchmark || !benchmark.IsCacheValid(cache, singleKey) {
 			a.log.Info("Running GPU benchmark (single stream)...")
-			progress("Benchmarking GPU speed…")
+			progress(i18n.T("Benchmarking GPU speed…"))
 			result, err := benchmark.RunBenchmark(ffmpegExe, a.config.VideoEncoder, 0, qualityArgs, a.log)
 			if err != nil {
 				a.log.Warnf("Benchmark failed: %v — proceeding without speed data", err)
 			} else {
 				a.log.Infof("Benchmark: %s @ %.1f FPS (%.2fx realtime)", a.config.VideoEncoder, result.FPS, result.SpeedX)
-				progress(fmt.Sprintf("Benchmark: %.0f FPS (%.1fx realtime)", result.FPS, result.SpeedX))
+				progress(i18n.T("Benchmark: %.0f FPS (%.1fx realtime)", result.FPS, result.SpeedX))
 				result.CacheKey = singleKey
 				cache.Results[singleKey] = *result
 			}
 		} else {
 			cached := cache.Results[singleKey]
 			a.log.Infof("Using cached benchmark: %.1f FPS for %s", cached.FPS, a.config.VideoEncoder)
-			progress(fmt.Sprintf("Benchmark: %.0f FPS (cached)", cached.FPS))
+			progress(i18n.T("Benchmark: %.0f FPS (cached)", cached.FPS))
 		}
 	}
 
@@ -1184,7 +1194,7 @@ func (a *App) runBenchmarks(ffmpegExe string, startupCh chan<- string) error {
 		parallelKey := benchmark.ParallelCacheKey(a.config.VideoEncoder)
 		if a.config.Rebenchmark || !benchmark.IsParallelCacheValid(cache, parallelKey) {
 			a.log.Info("Running parallel performance sweep (this takes ~2 minutes)...")
-			progress("Parallel sweep (1–4 streams)…")
+			progress(i18n.T("Parallel sweep (1–4 streams)…"))
 			sweepResult, err := benchmark.RunParallelSweep(ffmpegExe, a.config.VideoEncoder, 4, qualityArgs, a.log)
 			if err != nil {
 				a.log.Warnf("Parallel sweep failed: %v — keeping current parallel setting", err)
@@ -1260,39 +1270,39 @@ func (a *App) buildStatsSummary(elapsed time.Duration) []string {
 	var lines []string
 	lines = append(lines,
 		"",
-		"  VIDEO CONVERSION SUMMARY",
+		i18n.T("  VIDEO CONVERSION SUMMARY"),
 		"  ─────────────────────────────────────",
-		fmt.Sprintf("  Files Analyzed:     %d", sd.filesAnalyzed),
-		fmt.Sprintf("  Files Converted:    %d", sd.filesProcessed),
-		fmt.Sprintf("    → Improved:       %d", sd.filesImproved),
-		fmt.Sprintf("    → Discarded:      %d", sd.filesDiscarded),
+		i18n.T("  Files Analyzed:     %d", sd.filesAnalyzed),
+		i18n.T("  Files Converted:    %d", sd.filesProcessed),
+		i18n.T("    → Improved:       %d", sd.filesImproved),
+		i18n.T("    → Discarded:      %d", sd.filesDiscarded),
 	)
 	if sd.filesLowQuality > 0 {
-		lines = append(lines, fmt.Sprintf("    → Low VMAF:       %d", sd.filesLowQuality))
+		lines = append(lines, i18n.T("    → Low VMAF:       %d", sd.filesLowQuality))
 	}
 	lines = append(lines,
-		fmt.Sprintf("  Files Skipped:      %d", sd.filesSkipped),
-		fmt.Sprintf("  Files Errored:      %d", sd.filesErrored),
+		i18n.T("  Files Skipped:      %d", sd.filesSkipped),
+		i18n.T("  Files Errored:      %d", sd.filesErrored),
 		"  ─────────────────────────────────────",
 	)
 
 	if sd.originalBytes > 0 {
 		lines = append(lines,
-			fmt.Sprintf("  Original Size:      %s", fileutil.FormatBytes(sd.originalBytes)),
-			fmt.Sprintf("  Final Size:         %s", fileutil.FormatBytes(sd.finalBytes)),
-			fmt.Sprintf("  Space Saved:        %s  (%.1f%%)", fileutil.FormatBytes(sd.savedBytes), sd.savedPct),
+			i18n.T("  Original Size:      %s", fileutil.FormatBytes(sd.originalBytes)),
+			i18n.T("  Final Size:         %s", fileutil.FormatBytes(sd.finalBytes)),
+			i18n.T("  Space Saved:        %s  (%.1f%%)", fileutil.FormatBytes(sd.savedBytes), sd.savedPct),
 		)
 	}
 	if sd.vmafCount > 0 {
 		lines = append(lines,
-			fmt.Sprintf("  Average VMAF:       %.1f  (min %.1f)", sd.avgVMAF, sd.minVMAF),
+			i18n.T("  Average VMAF:       %.1f  (min %.1f)", sd.avgVMAF, sd.minVMAF),
 		)
 	}
 
 	if sd.elapsed > 0 {
 		lines = append(lines,
 			"  ─────────────────────────────────────",
-			fmt.Sprintf("  Total Time:         %s", fileutil.FmtElapsed(sd.elapsed)),
+			i18n.T("  Total Time:         %s", fileutil.FmtElapsed(sd.elapsed)),
 		)
 	}
 
@@ -1316,40 +1326,40 @@ func (a *App) buildStatsSummaryBox(elapsed time.Duration) []string {
 	lines = append(lines,
 		"",
 		"╔════════════════════════════════════════════════════════════════╗",
-		"║           VIDEO CONVERSION SUMMARY                             ║",
+		i18n.T("║           VIDEO CONVERSION SUMMARY                             ║"),
 		"╠════════════════════════════════════════════════════════════════╣",
-		fmt.Sprintf("║ Files Analyzed:     %-43d║", sd.filesAnalyzed),
-		fmt.Sprintf("║ Files Converted:    %-43d║", sd.filesProcessed),
-		fmt.Sprintf("║   → Improved:       %-43d║", sd.filesImproved),
-		fmt.Sprintf("║   → Discarded:      %-43d║", sd.filesDiscarded),
+		i18n.T("║ Files Analyzed:     %-43d║", sd.filesAnalyzed),
+		i18n.T("║ Files Converted:    %-43d║", sd.filesProcessed),
+		i18n.T("║   → Improved:       %-43d║", sd.filesImproved),
+		i18n.T("║   → Discarded:      %-43d║", sd.filesDiscarded),
 	)
 	if sd.filesLowQuality > 0 {
-		lines = append(lines, fmt.Sprintf("║   → Low VMAF:       %-43d║", sd.filesLowQuality))
+		lines = append(lines, i18n.T("║   → Low VMAF:       %-43d║", sd.filesLowQuality))
 	}
 	lines = append(lines,
-		fmt.Sprintf("║ Files Skipped:      %-43d║", sd.filesSkipped),
-		fmt.Sprintf("║ Files Errored:      %-43d║", sd.filesErrored),
+		i18n.T("║ Files Skipped:      %-43d║", sd.filesSkipped),
+		i18n.T("║ Files Errored:      %-43d║", sd.filesErrored),
 		"╠════════════════════════════════════════════════════════════════╣",
 	)
 
 	if sd.originalBytes > 0 {
 		lines = append(lines,
-			fmt.Sprintf("║ Original Size:      %-43s║", fileutil.FormatBytes(sd.originalBytes)),
-			fmt.Sprintf("║ Final Size:         %-43s║", fileutil.FormatBytes(sd.finalBytes)),
-			fmt.Sprintf("║ Space Saved:        %-33s (%.1f%%)║", fileutil.FormatBytes(sd.savedBytes), sd.savedPct),
+			i18n.T("║ Original Size:      %-43s║", fileutil.FormatBytes(sd.originalBytes)),
+			i18n.T("║ Final Size:         %-43s║", fileutil.FormatBytes(sd.finalBytes)),
+			i18n.T("║ Space Saved:        %-43s║", fmt.Sprintf("%s  (%.1f%%)", fileutil.FormatBytes(sd.savedBytes), sd.savedPct)),
 		)
 	}
 	if sd.vmafCount > 0 {
-		vmafText := fmt.Sprintf("%.1f  (min %.1f)", sd.avgVMAF, sd.minVMAF)
+		vmafText := i18n.T("%.1f  (min %.1f)", sd.avgVMAF, sd.minVMAF)
 		lines = append(lines,
-			fmt.Sprintf("║ Average VMAF:       %-43s║", vmafText),
+			i18n.T("║ Average VMAF:       %-43s║", vmafText),
 		)
 	}
 
 	if sd.elapsed > 0 {
 		lines = append(lines,
 			"╠════════════════════════════════════════════════════════════════╣",
-			fmt.Sprintf("║ Total Time:         %-43s║", fileutil.FmtElapsed(sd.elapsed)),
+			i18n.T("║ Total Time:         %-43s║", fileutil.FmtElapsed(sd.elapsed)),
 		)
 	}
 
@@ -1384,9 +1394,9 @@ func (a *App) buildPathsSummary(indent string) []string {
 
 	var lines []string
 	if len(sortedPaths) == 1 {
-		lines = append(lines, indent+"Source path:")
+		lines = append(lines, indent+i18n.T("Source path:"))
 	} else {
-		lines = append(lines, fmt.Sprintf("%sSource paths (%d):", indent, len(sortedPaths)))
+		lines = append(lines, indent+i18n.T("Source paths (%d):", len(sortedPaths)))
 	}
 	for _, p := range sortedPaths {
 		lines = append(lines, indent+"  • "+p)
@@ -1395,9 +1405,9 @@ func (a *App) buildPathsSummary(indent string) []string {
 	dests := a.destinationPaths()
 	if len(dests) > 0 {
 		if len(dests) == 1 {
-			lines = append(lines, indent+"Destination:")
+			lines = append(lines, indent+i18n.T("Destination:"))
 		} else {
-			lines = append(lines, fmt.Sprintf("%sDestinations (%d):", indent, len(dests)))
+			lines = append(lines, indent+i18n.T("Destinations (%d):", len(dests)))
 		}
 		for _, d := range dests {
 			lines = append(lines, indent+"  • "+d)
@@ -1436,20 +1446,20 @@ func (a *App) promptInstallFFmpeg() error {
 	const downloadURL = "https://www.ffmpeg.org/download.html"
 
 	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprintln(os.Stderr, "ERROR: ffmpeg was not found on this system.")
+	fmt.Fprintln(os.Stderr, i18n.T("ERROR: ffmpeg was not found on this system."))
 	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprintln(os.Stderr, "ffmpeg is required to convert videos. You can download it from:")
+	fmt.Fprintln(os.Stderr, i18n.T("ffmpeg is required to convert videos. You can download it from:"))
 	fmt.Fprintf(os.Stderr, "  %s\n", downloadURL)
 	fmt.Fprintln(os.Stderr, "")
 
-	fmt.Fprintln(os.Stderr, "Please install ffmpeg and add it to PATH, or set ffmpeg_path in the config file.")
+	fmt.Fprintln(os.Stderr, i18n.T("Please install ffmpeg and add it to PATH, or set ffmpeg_path in the config file."))
 	if !a.config.NonInteractive {
 		if err := openURL(downloadURL); err != nil {
-			fmt.Fprintf(os.Stderr, "Failed to open browser: %v\n", err)
+			fmt.Fprint(os.Stderr, i18n.T("Failed to open browser: %v\n", err))
 		}
 	}
 
-	return fmt.Errorf("ffmpeg not found — please install ffmpeg and add it to PATH, or set ffmpeg_path in the config file")
+	return i18n.Errorf("ffmpeg not found — please install ffmpeg and add it to PATH, or set ffmpeg_path in the config file")
 }
 
 func openREFORGEDFolders(touchedDrives map[string]bool, outputDriveOverride string) {
@@ -1470,9 +1480,13 @@ func openREFORGEDFolders(touchedDrives map[string]bool, outputDriveOverride stri
 	}
 }
 
-// ExitWithPause pauses before exit so users can read the last output.
-func ExitWithPause(code int) {
-	fmt.Fprintln(os.Stderr, "\nPress Enter to exit...")
+// ExitWithPause exits with code. If pause is set, it first waits for Enter, so
+// that a window opened by a double click does not close at once.
+func ExitWithPause(code int, pause bool) {
+	if !pause {
+		os.Exit(code)
+	}
+	fmt.Fprintln(os.Stderr, i18n.T("\nPress Enter to exit..."))
 	bufio.NewReader(os.Stdin).ReadBytes('\n') //nolint:errcheck
 	os.Exit(code)
 }

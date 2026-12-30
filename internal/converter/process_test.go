@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -32,13 +31,70 @@ type procEnv struct {
 	log       string // one line appended per fake ffmpeg invocation
 }
 
-// newProcEnv builds a Converter wired to a fake ffmpeg shell script. body is
-// the script text; it may use $MARKER and $LOG, and "$last" (the output path).
-func newProcEnv(t *testing.T, encoderName, body string) *procEnv {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("uses a POSIX shell script as fake ffmpeg")
+// The modes select what the test binary does when it runs as FFmpeg.
+const (
+	fakeEnv    = "REFORGE_FAKE_FFMPEG"
+	fakeMarker = "REFORGE_FAKE_MARKER"
+	fakeLog    = "REFORGE_FAKE_LOG"
+
+	fakeHang     = "hang"      // starts writing, then never ends
+	fakeFail     = "fail"      // exits with code 3
+	fakeGPUHang  = "gpu-hang"  // reports a GPU error, then never ends
+	fakeGPUFails = "gpu-fails" // fails with NVENC, works with other encoders
+)
+
+// TestMain lets the test binary act as FFmpeg, which works on every system.
+func TestMain(m *testing.M) {
+	if mode := os.Getenv(fakeEnv); mode != "" {
+		os.Exit(runFakeFFmpeg(mode, os.Args[1:]))
 	}
+	os.Exit(m.Run())
+}
+
+func runFakeFFmpeg(mode string, args []string) int {
+	line := strings.Join(args, " ")
+	if len(args) == 0 || strings.Contains(line, "-h full") {
+		return 0
+	}
+	output := args[len(args)-1]
+	write := func(path, text string) {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(99)
+		}
+	}
+	log, err := os.OpenFile(os.Getenv(fakeLog), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 99
+	}
+	fmt.Fprintln(log, line)
+	log.Close()
+
+	switch mode {
+	case fakeFail:
+		write(output, "partial")
+		return 3
+	case fakeHang, fakeGPUHang:
+		if mode == fakeGPUHang {
+			fmt.Fprintln(os.Stderr, "OpenEncodeSessionEx failed")
+		} else {
+			write(output, "partial")
+		}
+		write(os.Getenv(fakeMarker), "started")
+		time.Sleep(30 * time.Second)
+	case fakeGPUFails:
+		if strings.Contains(line, "hevc_nvenc") {
+			fmt.Fprintln(os.Stderr, "[hevc_nvenc @ 0x1] EncodePicture failed!: device not exist (4)")
+			return 1
+		}
+		write(output, "smalldata")
+	}
+	return 0
+}
+
+// newProcEnv builds a Converter whose FFmpeg is this test binary in fakeMode.
+func newProcEnv(t *testing.T, encoderName, fakeMode string) *procEnv {
+	t.Helper()
 	root := t.TempDir()
 	env := &procEnv{
 		driveRoot: filepath.Join(root, "drive"),
@@ -52,11 +108,13 @@ func newProcEnv(t *testing.T, encoderName, body string) *procEnv {
 		}
 	}
 
-	script := filepath.Join(root, "ffmpeg")
-	full := fmt.Sprintf("#!/bin/sh\nMARKER=%q\nLOG=%q\nfor a; do last=$a; done\n%s\n", env.marker, env.log, body)
-	if err := os.WriteFile(script, []byte(full), 0755); err != nil {
+	self, err := os.Executable()
+	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv(fakeEnv, fakeMode)
+	t.Setenv(fakeMarker, env.marker)
+	t.Setenv(fakeLog, env.log)
 
 	log := logrus.New()
 	log.SetOutput(io.Discard)
@@ -77,11 +135,11 @@ func newProcEnv(t *testing.T, encoderName, body string) *procEnv {
 	env.store = store
 
 	env.c = &Converter{
-		Config:          &types.Config{FFmpegPath: script, VideoEncoder: encoderName, QualityPreset: "balanced"},
+		Config:          &types.Config{FFmpegPath: self, VideoEncoder: encoderName, QualityPreset: "balanced"},
 		ExecDir:         root,
 		SelectedEncoder: sel,
 		EncoderRegistry: reg,
-		FallbackManager: fallback.NewFallbackManager(false, strings.NewReader(""), log),
+		FallbackManager: fallback.NewFallbackManager(log),
 		DB:              store,
 		UI:              tui.NewPlain(io.Discard),
 		Stats:           &types.Stats{TouchedDrives: map[string]bool{}},
@@ -176,9 +234,7 @@ const hashB = "bbbbbbbb22222222"
 
 // A user-requested stop kills FFmpeg; that is not a conversion failure.
 func TestProcess_CancelIsNotAnError(t *testing.T) {
-	env := newProcEnv(t, "libx265", `echo partial > "$last"
-echo started > "$MARKER"
-exec sleep 30`)
+	env := newProcEnv(t, "libx265", fakeHang)
 
 	env.runAndCancel(t, env.job("a.mkv", hashA))
 
@@ -201,8 +257,7 @@ exec sleep 30`)
 
 // Control: a genuine FFmpeg failure is still recorded and counted.
 func TestProcess_RealFailureStillRecorded(t *testing.T) {
-	env := newProcEnv(t, "libx265", `echo partial > "$last"
-exit 3`)
+	env := newProcEnv(t, "libx265", fakeFail)
 
 	env.c.Process(context.Background(), env.job("a.mkv", hashA), false)
 
@@ -221,10 +276,7 @@ exit 3`)
 // Cancelling while FFmpeg is reporting a GPU error must NOT trigger the
 // GPU->CPU fallback (no second encode, no sticky CPU decision).
 func TestProcess_CancelDoesNotTriggerGPUFallback(t *testing.T) {
-	env := newProcEnv(t, "hevc_nvenc", `echo run >> "$LOG"
-echo "OpenEncodeSessionEx failed" >&2
-echo started > "$MARKER"
-exec sleep 30`)
+	env := newProcEnv(t, "hevc_nvenc", fakeGPUHang)
 
 	env.runAndCancel(t, env.job("a.mkv", hashA))
 
@@ -245,12 +297,7 @@ exec sleep 30`)
 // Control for the test above, and coverage of the sticky fallback: without a
 // cancel the GPU error falls back to CPU once, and later files go straight to CPU.
 func TestProcess_GPUFailureFallsBackOnceThenStaysOnCPU(t *testing.T) {
-	env := newProcEnv(t, "hevc_nvenc", `echo "$*" >> "$LOG"
-case "$*" in
-  *hevc_nvenc*) echo "OpenEncodeSessionEx failed" >&2; exit 1;;
-esac
-echo smalldata > "$last"
-exit 0`)
+	env := newProcEnv(t, "hevc_nvenc", fakeGPUFails)
 
 	env.c.Process(context.Background(), env.job("a.mkv", hashA), false)
 
@@ -275,8 +322,7 @@ exit 0`)
 // Cancelling while queued for a GPU slot returns without running FFmpeg or
 // leaving any record.
 func TestProcess_CancelWhileWaitingForGPUSlot(t *testing.T) {
-	env := newProcEnv(t, "hevc_nvenc", `echo run >> "$LOG"
-exit 0`)
+	env := newProcEnv(t, "hevc_nvenc", fakeGPUFails)
 	slots := pipeline.NewGPUSlots([]int{0}, 1)
 	env.c.GPUSlots = slots
 

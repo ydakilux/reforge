@@ -74,6 +74,9 @@ testdata/
 .sisyphus/
 reforge
 
+# Generated license notices of the release archives
+THIRD_PARTY_LICENSES.txt
+
 # Generated Windows resource files
 rsrc_windows_*.syso
 

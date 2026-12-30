@@ -75,9 +75,9 @@ func TestServer_StatusSSEControlAndAuth(t *testing.T) {
 			}
 			return nil
 		},
-		OnStartRun: func(req webui.StartRunRequest) error {
+		OnStartRun: func(req webui.StartRunRequest) (*webui.QueuedBatch, error) {
 			startedPaths.Store(req.Paths)
-			return nil
+			return nil, nil
 		},
 		Logger: quietLogger(),
 	})

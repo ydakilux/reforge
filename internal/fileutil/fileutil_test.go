@@ -91,42 +91,6 @@ func TestGetParentFolderName(t *testing.T) {
 	}
 }
 
-func TestGetRelativePath(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		tests := []struct {
-			filePath  string
-			driveRoot string
-			want      string
-		}{
-			{`C:\Videos\foo.mp4`, `C:\`, "Videos"},
-			{`C:\foo.mp4`, `C:\`, "ROOT"},
-			{`C:\A\B\foo.mp4`, `C:\`, `A\B`},
-		}
-		for _, tc := range tests {
-			got := fileutil.GetRelativePath(tc.filePath, tc.driveRoot)
-			if got != tc.want {
-				t.Errorf("GetRelativePath(%q, %q) = %q, want %q", tc.filePath, tc.driveRoot, got, tc.want)
-			}
-		}
-	} else {
-		tests := []struct {
-			filePath  string
-			driveRoot string
-			want      string
-		}{
-			{"/mnt/videos/foo.mp4", "/mnt/videos", "ROOT"},
-			{"/mnt/videos/sub/foo.mp4", "/mnt/videos", "sub"},
-			{"/home/user/a/b/foo.mp4", "/home/user", filepath.Join("a", "b")},
-		}
-		for _, tc := range tests {
-			got := fileutil.GetRelativePath(tc.filePath, tc.driveRoot)
-			if got != tc.want {
-				t.Errorf("GetRelativePath(%q, %q) = %q, want %q", tc.filePath, tc.driveRoot, got, tc.want)
-			}
-		}
-	}
-}
-
 func TestSanitizeFolderName(t *testing.T) {
 	tests := []struct {
 		input string

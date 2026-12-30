@@ -98,17 +98,3 @@ func TestQueryGPUs_ReturnsEmptySliceWhenUnavailable(t *testing.T) {
 		t.Errorf("got %d GPUs, want 0 when nvidia-smi absent", len(gpus))
 	}
 }
-
-func TestQuerySessionCount_ReturnsZeroWhenUnavailable(t *testing.T) {
-	if IsAvailable() {
-		t.Skip("nvidia-smi is available; this test checks behavior when absent")
-	}
-	logger := testLogger()
-	count, err := QuerySessionCount(0, logger)
-	if err != nil {
-		t.Fatalf("QuerySessionCount returned error: %v", err)
-	}
-	if count != 0 {
-		t.Errorf("got count %d, want 0 when nvidia-smi absent", count)
-	}
-}

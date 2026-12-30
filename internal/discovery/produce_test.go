@@ -10,6 +10,7 @@ import (
 
 	"github.com/ydakilux/reforge/internal/database"
 	"github.com/ydakilux/reforge/internal/discovery"
+	"github.com/ydakilux/reforge/internal/encoder"
 	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/pipeline"
 	"github.com/ydakilux/reforge/internal/types"
@@ -84,6 +85,11 @@ func (e *produceEnv) seed(t *testing.T, rec types.Record) {
 // jobs that reached the pipeline.
 func (e *produceEnv) produce(t *testing.T, bypass, forceHevc bool) []types.Job {
 	t.Helper()
+	return e.produceFor(t, bypass, forceHevc, encoder.CodecHEVC)
+}
+
+func (e *produceEnv) produceFor(t *testing.T, bypass, forceHevc bool, target encoder.CodecFamily) []types.Job {
+	t.Helper()
 	pipe := pipeline.NewPipeline(context.Background(), 1, 4)
 	var (
 		mu   sync.Mutex
@@ -106,6 +112,8 @@ func (e *produceEnv) produce(t *testing.T, bypass, forceHevc bool) []types.Job {
 			DB:     e.store,
 			Stats:  e.stats,
 			Log:    newTestLogger(),
+
+			TargetCodec: target,
 		})
 
 	mu.Lock()

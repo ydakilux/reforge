@@ -14,7 +14,6 @@ func TestConfigJSONRoundTrip(t *testing.T) {
 		},
 		UsePartialHash:     true,
 		MaxQueueSize:       3,
-		MediaInfoPath:      "MediaInfo.exe",
 		FFmpegPath:         "ffmpeg.exe",
 		FFprobePath:        "ffprobe.exe",
 		TempDirectory:      "C:\\Temp",
@@ -52,9 +51,6 @@ func TestConfigJSONRoundTrip(t *testing.T) {
 	}
 	if decoded.MaxQueueSize != original.MaxQueueSize {
 		t.Errorf("MaxQueueSize: got %d, want %d", decoded.MaxQueueSize, original.MaxQueueSize)
-	}
-	if decoded.MediaInfoPath != original.MediaInfoPath {
-		t.Errorf("MediaInfoPath: got %q, want %q", decoded.MediaInfoPath, original.MediaInfoPath)
 	}
 	if decoded.FFmpegPath != original.FFmpegPath {
 		t.Errorf("FFmpegPath: got %q, want %q", decoded.FFmpegPath, original.FFmpegPath)
@@ -115,7 +111,7 @@ func TestConfigJSONFieldNames(t *testing.T) {
 
 	expectedKeys := []string{
 		"seq", "use_partial_hash", "max_queue_size",
-		"mediainfo_path", "ffmpeg_path", "ffprobe_path", "temp_directory",
+		"ffmpeg_path", "ffprobe_path", "temp_directory",
 		"video_encoder", "quality_preset", "file_extensions", "log_level",
 	}
 	for _, key := range expectedKeys {

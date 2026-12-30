@@ -38,6 +38,21 @@ type SeqHook struct {
 
 const seqMaxFailures = 5
 
+// FileOnlyPrefix marks a message that belongs in the log file but not on the
+// TUI screen. The TUI writer drops marked lines, and the marker itself is
+// removed from everything that is stored.
+const FileOnlyPrefix = "\x00FILEONLY\x00"
+
+// markerStripper removes FileOnlyPrefix from what it forwards.
+type markerStripper struct{ w io.Writer }
+
+func (s markerStripper) Write(p []byte) (int, error) {
+	if _, err := s.w.Write(bytes.ReplaceAll(p, []byte(FileOnlyPrefix), nil)); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
 // NewSeqHook creates a new Seq hook
 func NewSeqHook(serverURL, apiKey string) *SeqHook {
 	return &SeqHook{
@@ -53,7 +68,7 @@ func (hook *SeqHook) Levels() []logrus.Level {
 }
 
 // Fire sends the log entry to Seq. After seqMaxFailures consecutive delivery
-// failures the hook disables itself and logs a single warning to stderr so that
+// failures the hook disables itself and logs a single warning so that
 // a misconfigured Seq URL does not degrade encoding performance.
 func (hook *SeqHook) Fire(entry *logrus.Entry) error {
 	hook.mu.Lock()
@@ -66,7 +81,7 @@ func (hook *SeqHook) Fire(entry *logrus.Entry) error {
 	// Build Seq event
 	event := map[string]interface{}{
 		"@t":  entry.Time.Format(time.RFC3339Nano),
-		"@mt": entry.Message,
+		"@mt": strings.ReplaceAll(entry.Message, FileOnlyPrefix, ""),
 		"@l":  entry.Level.String(),
 	}
 
@@ -98,7 +113,12 @@ func (hook *SeqHook) Fire(entry *logrus.Entry) error {
 		if hook.failures >= seqMaxFailures {
 			hook.disabled = true
 			hook.mu.Unlock()
-			fmt.Fprintf(os.Stderr, "WARNING: Seq logging disabled after %d consecutive failures (last error: %v)\n", seqMaxFailures, err)
+			// Use the logger's own destination: the TUI may own the terminal.
+			dest := io.Writer(os.Stderr)
+			if entry.Logger != nil && entry.Logger.Out != nil {
+				dest = entry.Logger.Out
+			}
+			fmt.Fprintf(dest, "WARNING: Seq logging disabled after %d consecutive failures (last error: %v)\n", seqMaxFailures, err)
 		} else {
 			hook.mu.Unlock()
 		}
@@ -145,6 +165,12 @@ func (b *bufferWriter) Flush(dst io.Writer) error {
 // It returns the logger and a cleanup function that closes the log file.
 func SetupLogging(serverURL, apiKey, logLevel, execDir string, seqEnabled bool, consoleWriter io.Writer) (*logrus.Logger, func()) {
 	logger := logrus.New()
+	return logger, configureLogger(logger, serverURL, apiKey, logLevel, execDir, seqEnabled, consoleWriter)
+}
+
+// configureLogger applies the settings described at SetupLogging to logger and
+// returns the cleanup function.
+func configureLogger(logger *logrus.Logger, serverURL, apiKey, logLevel, execDir string, seqEnabled bool, consoleWriter io.Writer) func() {
 	cleanup := func() {} // no-op default
 
 	if consoleWriter == nil {
@@ -163,7 +189,7 @@ func SetupLogging(serverURL, apiKey, logLevel, execDir string, seqEnabled bool, 
 		fmt.Fprintf(os.Stderr, "Failed to open log file: %v\n", err)
 		logger.SetOutput(consoleWriter)
 	} else {
-		mw := io.MultiWriter(consoleWriter, logFile)
+		mw := io.MultiWriter(consoleWriter, markerStripper{logFile})
 		logger.SetOutput(mw)
 		fmt.Fprintf(consoleWriter, "Logging to: %s\n", logFilePath)
 		cleanup = func() {
@@ -184,16 +210,51 @@ func SetupLogging(serverURL, apiKey, logLevel, execDir string, seqEnabled bool, 
 		logger.Debug("Seq logging hook enabled")
 	}
 
-	return logger, cleanup
+	return cleanup
+}
+
+// ConsoleGate forwards writes to a terminal until it is closed, then drops them.
+type ConsoleGate struct {
+	mu     sync.Mutex
+	w      io.Writer
+	closed bool
+}
+
+// NewConsoleGate returns an open gate in front of w.
+func NewConsoleGate(w io.Writer) *ConsoleGate {
+	return &ConsoleGate{w: w}
+}
+
+// Write implements io.Writer. Dropped writes report success.
+func (g *ConsoleGate) Write(p []byte) (int, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed {
+		return len(p), nil
+	}
+	return g.w.Write(p)
+}
+
+// Close stops forwarding. It returns once any write in progress has finished.
+func (g *ConsoleGate) Close() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.closed = true
 }
 
 // SetupEarlyLogging creates a logger that buffers all output in memory until
 // the TUI is ready. Call the returned flush function once with the real writer
 // (e.g. tui.UI.Writer()) to open the log file and replay buffered content.
+// Flush redirects the same logger, so the parts of the program that already
+// hold it keep logging.
 //
 // This avoids the "double log file" problem that arises when SetupLogging is
 // called twice: once before the TUI starts (plain stdout) and once after.
-func SetupEarlyLogging(logLevel string, execDir ...string) (*logrus.Logger, func(serverURL, apiKey, execDir string, seqEnabled bool, consoleWriter io.Writer) (*logrus.Logger, func())) {
+//
+// console also receives the messages as they come. The caller must close it
+// before the TUI starts drawing: anything written to the terminal after that
+// stays on screen as a stray line.
+func SetupEarlyLogging(logLevel string, console *ConsoleGate, execDir ...string) (*logrus.Logger, func(serverURL, apiKey, execDir string, seqEnabled bool, consoleWriter io.Writer) (*logrus.Logger, func())) {
 	buf := &bufferWriter{}
 	early := logrus.New()
 
@@ -214,9 +275,9 @@ func SetupEarlyLogging(logLevel string, execDir ...string) (*logrus.Logger, func
 	}
 
 	var writers []io.Writer
-	writers = append(writers, os.Stderr, buf)
+	writers = append(writers, console, buf)
 	if earlyLogFile != nil {
-		writers = append(writers, earlyLogFile)
+		writers = append(writers, markerStripper{earlyLogFile})
 	}
 
 	early.SetOutput(io.MultiWriter(writers...))
@@ -233,15 +294,13 @@ func SetupEarlyLogging(logLevel string, execDir ...string) (*logrus.Logger, func
 			earlyLogFile.Close()
 		}
 
-		real, cleanup := SetupLogging(serverURL, apiKey, logLevel, execDir, seqEnabled, consoleWriter)
+		cleanup := configureLogger(early, serverURL, apiKey, logLevel, execDir, seqEnabled, consoleWriter)
 
-		if mw, ok := real.Out.(io.Writer); ok {
-			if err := buf.Flush(mw); err != nil {
-				real.Warnf("Failed to flush early log buffer: %v", err)
-			}
+		if err := buf.Flush(early.Out); err != nil {
+			early.Warnf("Failed to flush early log buffer: %v", err)
 		}
 
-		return real, cleanup
+		return early, cleanup
 	}
 
 	return early, flush

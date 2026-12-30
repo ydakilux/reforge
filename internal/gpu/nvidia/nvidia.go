@@ -55,37 +55,6 @@ func QueryGPUs(logger *logrus.Logger) ([]NvidiaGPU, error) {
 	return parseGPUList(strings.TrimSpace(string(output)))
 }
 
-// QuerySessionCount queries the active NVENC encoder session count for a specific GPU.
-// Returns 0 (not an error) when nvidia-smi is absent or fails.
-func QuerySessionCount(gpuIndex int, logger *logrus.Logger) (int, error) {
-	if !IsAvailable() {
-		logger.Debug("nvidia-smi not found in PATH, returning session count 0")
-		return 0, nil
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
-	cmd := exec.CommandContext(ctx, "nvidia-smi",
-		"--query-gpu=encoder.stats.sessionCount",
-		"--format=csv,noheader,nounits",
-		"-i", strconv.Itoa(gpuIndex),
-	)
-	output, err := cmd.Output()
-	if err != nil {
-		logger.Warnf("nvidia-smi session count query failed for GPU %d: %v", gpuIndex, err)
-		return 0, nil
-	}
-
-	countStr := strings.TrimSpace(string(output))
-	count, err := strconv.Atoi(countStr)
-	if err != nil {
-		return 0, fmt.Errorf("failed to parse session count %q: %w", countStr, err)
-	}
-
-	return count, nil
-}
-
 // parseGPUList parses multi-line CSV output from nvidia-smi into NvidiaGPU structs.
 func parseGPUList(output string) ([]NvidiaGPU, error) {
 	if output == "" {

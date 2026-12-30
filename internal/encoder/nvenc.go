@@ -1,6 +1,7 @@
 package encoder
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -97,7 +98,8 @@ func (e *NvencEncoder) ParseError(stderr string) (bool, string) {
 
 func parseNvencStderr(stderr string) (bool, string) {
 	lower := strings.ToLower(stderr)
-	if strings.Contains(lower, "no capable devices found") {
+	if containsAny(lower, "no capable devices found", "no cuda capable devices found",
+		"cuda_error_no_device", "no cuda-capable device") {
 		return true, "NVENC: no capable GPU devices"
 	}
 	if strings.Contains(lower, "openencodesessionex failed") {
@@ -106,13 +108,23 @@ func parseNvencStderr(stderr string) (bool, string) {
 	if strings.Contains(lower, "initializeencoder failed") {
 		return true, "NVENC: encoder initialization failed"
 	}
-	if strings.Contains(lower, "does not support the required nvenc api version") ||
-		strings.Contains(lower, "nvenc sdk version") ||
-		strings.Contains(lower, "minimum required nvidia driver") ||
-		strings.Contains(lower, "error while opening encoder") {
+	if containsAny(lower, "encodepicture failed", "failed locking bitstream buffer", "failed locking nvenc input buffer") {
+		return true, "NVENC: the GPU stopped during the encode"
+	}
+	if containsAny(lower, "does not support the required nvenc api version", "nvenc sdk version", "minimum required nvidia driver") {
 		return true, "NVENC: driver too old — update NVIDIA driver to ≥ 610 to use GPU encoding with FFmpeg 9"
 	}
+	if containsAny(lower, "cannot load nvcuda", "cannot load libcuda", "cannot load nvencodeapi", "cannot load libnvidia-encode") {
+		return true, "NVENC: NVIDIA driver not found"
+	}
+	if strings.Contains(lower, "error while opening encoder") {
+		return true, "NVENC: the encoder could not start"
+	}
 	return false, ""
+}
+
+func containsAny(s string, parts ...string) bool {
+	return slices.ContainsFunc(parts, func(part string) bool { return strings.Contains(s, part) })
 }
 
 func nvencPreset(preset string) string {

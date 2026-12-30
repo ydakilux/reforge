@@ -69,9 +69,21 @@ func SupportsApplyCropping(ffmpegExe string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, ffmpegExe, "-hide_banner", "-h", "full").CombinedOutput()
-	supported := err == nil && strings.Contains(string(out), "-apply_cropping")
+	supported := err == nil && hasSourceCroppingOption(string(out))
 	applyCroppingCache.Store(ffmpegExe, supported)
 	return supported
+}
+
+// hasSourceCroppingOption looks for the ffmpeg tool option that accepts
+// "codec" (FFmpeg 7.1+) in `ffmpeg -h full` output. Older versions only list a
+// decoder option of the same name that takes a boolean and rejects "codec".
+func hasSourceCroppingOption(help string) bool {
+	for _, line := range strings.Split(help, "\n") {
+		if strings.Contains(line, "-apply_cropping") && !strings.Contains(line, "<boolean>") {
+			return true
+		}
+	}
+	return false
 }
 
 func registerActivePID(pid int) func() {

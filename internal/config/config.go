@@ -188,7 +188,6 @@ func CreateDefaultConfig(path string) (types.Config, error) {
 		MaxParallelJobs:    1,
 		ExpressSetup:       true,
 		DefaultOutputDrive: "",
-		MediaInfoPath:      defaultMediaInfoPath(),
 		FFmpegPath:         defaultFFmpegPath(),
 		FFprobePath:        "",
 		TempDirectory:      "",
@@ -211,15 +210,6 @@ func CreateDefaultConfig(path string) (types.Config, error) {
 	return cfg, nil
 }
 
-// defaultMediaInfoPath returns the platform-appropriate default MediaInfo path.
-// Returns an empty string on non-Windows so the tool falls back to PATH lookup.
-func defaultMediaInfoPath() string {
-	if runtime.GOOS == "windows" {
-		return `MediaInfo_CLI_24.04_Windows_x64\MediaInfo.exe`
-	}
-	return "" // rely on PATH: mediainfo
-}
-
 // defaultFFmpegPath returns the platform-appropriate default ffmpeg path.
 // Returns an empty string on non-Windows so the tool falls back to PATH lookup.
 func defaultFFmpegPath() string {
@@ -229,19 +219,36 @@ func defaultFFmpegPath() string {
 	return "" // rely on PATH: ffmpeg
 }
 
+// SavedLanguage returns the language setting of the config file at path, or ""
+// when there is none. Unlike LoadConfig, it never creates or changes the file.
+func SavedLanguage(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var cfg struct {
+		Language string `json:"language"`
+	}
+	if json.Unmarshal(data, &cfg) != nil {
+		return ""
+	}
+	return cfg.Language
+}
+
 // SaveConfig serialises cfg to path atomically (write to .tmp then rename).
 func SaveConfig(path string, cfg types.Config) error {
 	return writeConfig(path, cfg)
 }
 
 // writeConfig serialises cfg to path atomically (write to .tmp then rename).
+// Only the owner may read the file: it can hold the web token and the Seq API key.
 func writeConfig(path string, cfg types.Config) error {
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0644); err != nil {
+	if err := os.WriteFile(tmp, data, 0600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)
@@ -296,7 +303,8 @@ func ApplyGPUDefaults(cfg *types.Config) {
 }
 
 // DefaultWebListenAddr is the default TCP bind address for the remote Web UI server.
-const DefaultWebListenAddr = "0.0.0.0:8300"
+// It is reachable from this machine only; use 0.0.0.0 to open it to the network.
+const DefaultWebListenAddr = "127.0.0.1:8300"
 
 // ApplyWebDefaults ensures Web.ListenAddr has a valid default when empty.
 func ApplyWebDefaults(cfg *types.Config) {

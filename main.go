@@ -9,6 +9,7 @@ import (
 
 	"github.com/ydakilux/reforge/internal/app"
 	"github.com/ydakilux/reforge/internal/ffmpeg"
+	"github.com/ydakilux/reforge/internal/i18n"
 )
 
 var (
@@ -25,6 +26,7 @@ func main() {
 	// Propagate the build-time version to the app package so TUI components
 	// can render it without needing it threaded through every call site.
 	app.AppVersion = version
+	app.InitLanguage()
 
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
@@ -83,16 +85,17 @@ func main() {
 		noVerifyFlag   = flag.Bool("no-verify", false, "Skip post-encode VMAF/SSIM quality verification")
 		filmGrainFlag  = flag.Int("film-grain", -1, "SVT-AV1 film grain synthesis level 0–50 (0 = disabled, 6 = light, 10 = strong)")
 		parallelJobs   = flag.Int("jobs", 0, "Number of parallel conversion jobs (0 = use benchmark recommendation)")
-		nonInteractive = flag.Bool("non-interactive", false, "Disable interactive prompts for GPU fallback")
+		nonInteractive = flag.Bool("non-interactive", false, "Ask nothing: use the saved settings, write to the source drive unless default_output_drive is set, and exit at the end")
 		rebenchmark    = flag.Bool("rebenchmark", false, "Force GPU benchmark even if cache exists")
 		dbPath         = flag.String("db-path", "", "Path to SQLite database (default: conversions.db next to executable)")
 		webFlag        = flag.Bool("web", false, "Enable embedded HTTP/SSE remote control server during conversion")
 		noWebFlag      = flag.Bool("no-web", false, "Disable embedded HTTP/SSE remote control server for this run")
-		webAddrFlag    = flag.String("web-addr", "", "Listen address for the embedded Web UI (default: 0.0.0.0:8300)")
-		webTokenFlag   = flag.String("web-token", "", "Optional PIN or Bearer token required to access the Web UI")
+		webAddrFlag    = flag.String("web-addr", "", "Listen address for the embedded Web UI (default: 127.0.0.1:8300, this machine only; 0.0.0.0:8300 opens it to the network with a PIN)")
+		webTokenFlag   = flag.String("web-token", "", "PIN or Bearer token required to access the Web UI (created and saved automatically when the address is open to the network)")
 		activityFlag   = flag.String("activity-mode", "", "Behaviour when the PC is in use: eco (low priority, 1 job), pause (suspend), off (always 100%). Default: config / eco")
 		idleFlag       = flag.Int("idle-minutes", 0, "Minutes of keyboard/mouse inactivity before restoring full speed (default: config / 3)")
 	)
+	langFlag := flag.String("lang", "", "Display language: en or fr (default: the language setting, else the system language)")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "Reforge v%s — batch HEVC & AV1 video converter\n\n", version)
 		fmt.Fprintf(os.Stderr, "Usage: %s [subcommand] [flags] [directory]\n\n", os.Args[0])
@@ -154,15 +157,16 @@ func main() {
 		WebToken:          *webTokenFlag,
 		ActivityMode:      *activityFlag,
 		IdleMinutes:       *idleFlag,
+		Language:          *langFlag,
 		Paths:             flag.Args(),
 	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		app.ExitWithPause(1)
+		fmt.Fprint(os.Stderr, i18n.T("Error: %v\n", err))
+		app.ExitWithPause(1, !*nonInteractive)
 	}
 
 	if err := a.Run(); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		app.ExitWithPause(1)
+		fmt.Fprint(os.Stderr, i18n.T("Error: %v\n", err))
+		app.ExitWithPause(1, !*nonInteractive)
 	}
 }

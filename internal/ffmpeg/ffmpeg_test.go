@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 	"time"
 
@@ -62,46 +61,6 @@ func TestIsAV1AndDolbyVision(t *testing.T) {
 	}
 	if IsDolbyVision("hvc1", []string{"Mastering display metadata"}) {
 		t.Error("IsDolbyVision(HDR10 only) = true, want false")
-	}
-}
-
-func assertContainsSequence(t *testing.T, args []string, key, value string) {
-	t.Helper()
-	for i := 0; i < len(args)-1; i++ {
-		if args[i] == key && args[i+1] == value {
-			return
-		}
-	}
-	t.Errorf("args missing consecutive sequence %q %q\nargs: %s", key, value, strings.Join(args, " "))
-}
-
-func assertNotContainsSequence(t *testing.T, args []string, key, value string) {
-	t.Helper()
-	for i := 0; i < len(args)-1; i++ {
-		if args[i] == key && args[i+1] == value {
-			t.Errorf("args should NOT contain consecutive sequence %q %q\nargs: %s", key, value, strings.Join(args, " "))
-			return
-		}
-	}
-}
-
-func assertContains(t *testing.T, args []string, value string) {
-	t.Helper()
-	for _, a := range args {
-		if a == value {
-			return
-		}
-	}
-	t.Errorf("args missing %q\nargs: %s", value, strings.Join(args, " "))
-}
-
-func assertNotContains(t *testing.T, args []string, value string) {
-	t.Helper()
-	for _, a := range args {
-		if a == value {
-			t.Errorf("args should NOT contain %q\nargs: %s", value, strings.Join(args, " "))
-			return
-		}
 	}
 }
 

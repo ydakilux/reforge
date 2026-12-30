@@ -13,8 +13,6 @@ import (
 	"time"
 
 	"github.com/sirupsen/logrus"
-
-	"github.com/ydakilux/reforge/internal/gpu/detect"
 )
 
 const (
@@ -25,17 +23,8 @@ const (
 	totalFrames          = benchmarkDuration * benchmarkRate
 	runTimeout           = 90 * time.Second
 	cacheMaxAge          = 30 * 24 * time.Hour
-	runsPerEncoder       = 3
 	minParallelGainRatio = 1.05
 )
-
-// cpuEncoders lists encoders that should be skipped during GPU benchmarks.
-// Used by RunFullBenchmark which is reserved for future multi-encoder comparison.
-var cpuEncoders = map[string]bool{
-	"libx265":   true,
-	"libx264":   true,
-	"libsvtav1": true,
-}
 
 // BenchmarkResult holds the result of a single-stream benchmark run.
 type BenchmarkResult struct {
@@ -433,70 +422,6 @@ func RunFileParallelSweep(ctx context.Context, opts FileParallelSweepOptions) (*
 		result.BestParallelism = 1
 	}
 	return result, nil
-}
-
-// RunFullBenchmark benchmarks all available GPU encoders with warm-up runs.
-// Reserved for future multi-encoder comparison; currently only exercised by tests.
-func RunFullBenchmark(ffmpegPath string, encoders []detect.GPUInfo, qualityArgs map[string][]string, logger *logrus.Logger) ([]BenchmarkResult, error) {
-	var results []BenchmarkResult
-
-	for _, gpu := range encoders {
-		if cpuEncoders[gpu.Encoder] {
-			logger.Debugf("Skipping CPU encoder %s in benchmark", gpu.Encoder)
-			continue
-		}
-		if !gpu.Available {
-			logger.Debugf("Skipping unavailable encoder %s", gpu.Encoder)
-			continue
-		}
-
-		args := qualityArgs[gpu.Encoder]
-		if args == nil {
-			logger.Debugf("No quality args for %s, skipping", gpu.Encoder)
-			continue
-		}
-
-		var validRuns []BenchmarkResult
-		for i := 0; i < runsPerEncoder; i++ {
-			logger.Infof("Benchmark run %d/%d for %s", i+1, runsPerEncoder, gpu.Encoder)
-			result, err := RunBenchmark(ffmpegPath, gpu.Encoder, gpu.DeviceIndex, args, logger)
-			if err != nil {
-				logger.Errorf("Benchmark run %d failed for %s: %v", i+1, gpu.Encoder, err)
-				return nil, fmt.Errorf("benchmark run %d for %s: %w", i+1, gpu.Encoder, err)
-			}
-
-			// Discard first run (warm-up)
-			if i > 0 {
-				validRuns = append(validRuns, *result)
-			} else {
-				logger.Debugf("Discarding warm-up run for %s (%.1f FPS)", gpu.Encoder, result.FPS)
-			}
-		}
-
-		if len(validRuns) == 0 {
-			continue
-		}
-
-		avgFPS := 0.0
-		avgWallMs := int64(0)
-		for _, r := range validRuns {
-			avgFPS += r.FPS
-			avgWallMs += r.WallClockMs
-		}
-		avgFPS /= float64(len(validRuns))
-		avgWallMs /= int64(len(validRuns))
-
-		results = append(results, BenchmarkResult{
-			Encoder:     gpu.Encoder,
-			GPUIndex:    gpu.DeviceIndex,
-			FPS:         avgFPS,
-			SpeedX:      avgFPS / float64(benchmarkRate),
-			WallClockMs: avgWallMs,
-			Timestamp:   time.Now(),
-		})
-	}
-
-	return results, nil
 }
 
 // LoadCache reads the benchmark cache JSON file from the directory containing

@@ -26,18 +26,20 @@ reforge.exe D:\Movies\ E:\Shows\
 
 > **WSL/Linux**: GPU encoding requires NVIDIA GPU + [CUDA on WSL](https://docs.nvidia.com/cuda/wsl-user-guide/) driver on the Windows host. Without it, the tool falls back to CPU (`libx265`) automatically. AMD/Intel GPU encoding is not available on WSL.
 
-## 🌐 Remote Web UI (`http://<PC-IP>:8300`)
+## 🌐 Remote Web UI (`http://localhost:8300`)
 
-Reforge automatically runs its **Reforge Media-Ops** Web UI on port `8300` during every conversion (and keeps it open on the summary screen until you press `Esc` so you can queue more folders from your browser or phone).
+Reforge automatically runs its **Reforge Media-Ops** Web UI on `http://localhost:8300` during every conversion (and keeps it open on the summary screen until you press `Esc` so you can queue more folders from your browser).
+
+By default only this PC can open it. To use your phone, set `web.listen_addr` to `0.0.0.0:8300` in `reforge.json`: Reforge then creates a PIN and shows it next to the address in the terminal.
 
 You can also run it standalone as a persistent remote server:
 
 ```bash
-# Start persistent Web UI server on port 8300
+# Start persistent Web UI server for this PC
 reforge.exe serve
 
-# With PIN / Bearer token authentication and auto-open in browser
-reforge.exe serve --addr 0.0.0.0:8300 --token 1234 --open
+# Open it to your network, protected by a PIN, and open the browser
+reforge.exe serve --addr 0.0.0.0:8300 --open
 ```
 
 The 5-tab interface (**EN / FR**, hash-routed `#live`, `#launch`, `#runs`, `#dashboard`, `#config`) lets you:
@@ -63,12 +65,12 @@ The 5-tab interface (**EN / FR**, hash-routed `#live`, `#launch`, `#runs`, `#das
 | `--target-vmaf <n>` | `95.0` | Target VMAF score when using `auto_vmaf` |
 | `--min-vmaf <n>` | `92.0` | Minimum acceptable post-encode VMAF floor |
 | `--web` / `--no-web` | `true` | Enable or disable the embedded Web UI on port `8300` |
-| `--web-addr <addr>` | `0.0.0.0:8300` | Listen address for the embedded Web UI |
-| `--web-token <pin>` | `""` | Optional PIN / token required to unlock the Web UI |
+| `--web-addr <addr>` | `127.0.0.1:8300` | Listen address for the embedded Web UI; `0.0.0.0:8300` opens it to your network with a PIN |
+| `--web-token <pin>` | *(config)* | PIN / token required to unlock the Web UI |
 | `--activity-mode <m>` | `eco` | Adaptive PC-in-use mode: `eco` (low priority, 1 job), `pause`, or `off` |
 | `--idle-minutes <n>` | `3` | Minutes of keyboard/mouse inactivity before restoring 100% speed |
 | `--config <path>` | `reforge.json` | Path to config file |
-| `--non-interactive` | off | Skip interactive prompts (useful for scripted runs) |
+| `--non-interactive` | off | Ask nothing: use the saved settings, write to the source drive unless `default_output_drive` is set, and exit at the end |
 | `--rebenchmark` | off | Force GPU benchmark even if a cached result exists |
 | `--db-path <path>` | `conversions.db` (next to exe) | Path to SQLite conversion database |
 
@@ -129,7 +131,7 @@ reforge.exe --config D:\my-settings.json D:\Videos\
 # Re-run benchmark before starting (after driver update, etc.)
 reforge.exe --rebenchmark D:\Videos\
 
-# Fully non-interactive (no GPU fallback prompts; still asks for folder/drive)
+# No questions, for scripts and scheduled tasks
 reforge.exe --non-interactive D:\Videos\
 ```
 

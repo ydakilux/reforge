@@ -200,6 +200,7 @@ func IsDiscardNote(note string) bool {
 type Store interface {
 	GetRecord(ctx context.Context, driveRoot, fileHash string) (*types.Record, error)
 	UpdateRecord(ctx context.Context, driveRoot, fileHash string, rec types.Record) error
+	WasTriedWithCodec(ctx context.Context, driveRoot, fileHash, targetCodec string) (bool, error)
 	Close() error
 	GetStats(ctx context.Context, driveRoot string) (*Stats, error)
 	GetErrors(ctx context.Context, driveRoot, pathFilter string) ([]ErrorRecord, error)

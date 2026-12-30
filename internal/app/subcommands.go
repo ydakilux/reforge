@@ -15,6 +15,7 @@ import (
 	"github.com/ydakilux/reforge/internal/dashboard"
 	"github.com/ydakilux/reforge/internal/database"
 	"github.com/ydakilux/reforge/internal/fileutil"
+	"github.com/ydakilux/reforge/internal/i18n"
 )
 
 func defaultDBPath() string {
@@ -34,7 +35,7 @@ func subcommandLogger() *logrus.Logger {
 func openStore(dbPath string) (database.Store, func()) {
 	store, err := database.NewSQLiteStore(dbPath, subcommandLogger())
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error opening database %s: %v\n", dbPath, err)
+		fmt.Fprint(os.Stderr, i18n.T("Error opening database %s: %v\n", dbPath, err))
 		os.Exit(1)
 	}
 	return store, func() { store.Close() }
@@ -84,32 +85,32 @@ func RenderStats(ctx context.Context, w io.Writer, store database.Store, drive s
 		savedPct = float64(savedBytes) / float64(origBase) * 100
 	}
 
-	fmt.Fprintln(w, "Conversion Statistics")
+	fmt.Fprintln(w, i18n.T("Conversion Statistics"))
 	fmt.Fprintln(w, "─────────────────────────────────")
-	fmt.Fprintf(w, "Total files:      %d\n", st.TotalFiles)
+	fmt.Fprint(w, i18n.T("Total files:      %d\n", st.TotalFiles))
 	if st.KeptAV1 > 0 || st.KeptHEVC > 0 {
-		fmt.Fprintf(w, "  Successful:     %d  (HEVC: %d, AV1: %d)\n", st.SuccessCount, st.KeptHEVC, st.KeptAV1)
+		fmt.Fprint(w, i18n.T("  Successful:     %d  (HEVC: %d, AV1: %d)\n", st.SuccessCount, st.KeptHEVC, st.KeptAV1))
 	} else {
-		fmt.Fprintf(w, "  Successful:     %d\n", st.SuccessCount)
+		fmt.Fprint(w, i18n.T("  Successful:     %d\n", st.SuccessCount))
 	}
-	fmt.Fprintf(w, "  Errors:         %d\n", st.ErrorCount)
-	fmt.Fprintf(w, "  Not beneficial: %d\n", st.NotBeneficial)
+	fmt.Fprint(w, i18n.T("  Errors:         %d\n", st.ErrorCount))
+	fmt.Fprint(w, i18n.T("  Not beneficial: %d\n", st.NotBeneficial))
 	if st.LowQuality > 0 {
-		fmt.Fprintf(w, "  Low VMAF:       %d\n", st.LowQuality)
+		fmt.Fprint(w, i18n.T("  Low VMAF:       %d\n", st.LowQuality))
 	}
-	fmt.Fprintf(w, "  Already HEVC:   %d\n", st.AlreadyHEVC)
+	fmt.Fprint(w, i18n.T("  Already HEVC:   %d\n", st.AlreadyHEVC))
 	if st.AlreadyAV1 > 0 {
-		fmt.Fprintf(w, "  Already AV1:    %d\n", st.AlreadyAV1)
+		fmt.Fprint(w, i18n.T("  Already AV1:    %d\n", st.AlreadyAV1))
 	}
 	if st.SkippedDolbyVision > 0 {
-		fmt.Fprintf(w, "  Dolby Vision:   %d\n", st.SkippedDolbyVision)
+		fmt.Fprint(w, i18n.T("  Dolby Vision:   %d\n", st.SkippedDolbyVision))
 	}
 	fmt.Fprintln(w, "─────────────────────────────────")
-	fmt.Fprintf(w, "Kept original:    %s\n", formatBytes(origBase))
-	fmt.Fprintf(w, "Kept converted:   %s\n", formatBytes(convBase))
-	fmt.Fprintf(w, "Space saved:      %s (%.1f%%)\n", formatBytes(savedBytes), savedPct)
+	fmt.Fprint(w, i18n.T("Kept original:    %s\n", formatBytes(origBase)))
+	fmt.Fprint(w, i18n.T("Kept converted:   %s\n", formatBytes(convBase)))
+	fmt.Fprint(w, i18n.T("Space saved:      %s (%.1f%%)\n", formatBytes(savedBytes), savedPct))
 	if st.VMAFCount > 0 {
-		fmt.Fprintf(w, "Quality (VMAF):   avg %.1f  (min %.1f across %d file(s))\n", st.AvgVMAF, st.MinVMAF, st.VMAFCount)
+		fmt.Fprint(w, i18n.T("Quality (VMAF):   avg %.1f  (min %.1f across %d file(s))\n", st.AvgVMAF, st.MinVMAF, st.VMAFCount))
 	}
 	return nil
 }
@@ -121,11 +122,11 @@ func RenderErrors(ctx context.Context, w io.Writer, store database.Store, drive,
 		return err
 	}
 	if len(records) == 0 {
-		fmt.Fprintln(w, "No errors found.")
+		fmt.Fprintln(w, i18n.T("No errors found."))
 		return nil
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(tw, "Hash\tDrive\tSource Path\tSize\tError\tDate\n")
+	fmt.Fprint(tw, i18n.T("Hash\tDrive\tSource Path\tSize\tError\tDate\n"))
 	fmt.Fprintf(tw, "────\t─────\t───────────\t────\t─────\t────\n")
 	for _, r := range records {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
@@ -144,7 +145,7 @@ func RenderRecent(ctx context.Context, w io.Writer, store database.Store, limit 
 		return err
 	}
 	if len(records) == 0 {
-		fmt.Fprintln(w, "No data found.")
+		fmt.Fprintln(w, i18n.T("No data found."))
 		return nil
 	}
 
@@ -170,7 +171,7 @@ func RenderRecent(ctx context.Context, w io.Writer, store database.Store, limit 
 		}
 	}
 
-	fmt.Fprintf(w, "Recent conversions (%d)\n", len(records))
+	fmt.Fprint(w, i18n.T("Recent conversions (%d)\n", len(records)))
 	fmt.Fprintln(w, "─────────────────────────────────────────────────────────────")
 
 	writeRootList := func(label string, set map[string]bool) {
@@ -191,8 +192,8 @@ func RenderRecent(ctx context.Context, w io.Writer, store database.Store, limit 
 			fmt.Fprintf(w, "  • %s\n", r)
 		}
 	}
-	writeRootList("Source drive", sourceRoots)
-	writeRootList("Destination", destRoots)
+	writeRootList(i18n.T("Source drive"), sourceRoots)
+	writeRootList(i18n.T("Destination"), destRoots)
 
 	saved := totalOriginal - totalConverted
 	savedPct := 0.0
@@ -200,23 +201,23 @@ func RenderRecent(ctx context.Context, w io.Writer, store database.Store, limit 
 		savedPct = float64(saved) / float64(totalOriginal) * 100
 	}
 	fmt.Fprintln(w, "")
-	fmt.Fprintf(w, "Totals across %d record(s), %d with a converted output:\n", len(records), convertedCount)
-	fmt.Fprintf(w, "  Original:    %s\n", formatBytes(totalOriginal))
-	fmt.Fprintf(w, "  Converted:   %s\n", formatBytes(totalConverted))
+	fmt.Fprint(w, i18n.T("Totals across %d record(s), %d with a converted output:\n", len(records), convertedCount))
+	fmt.Fprint(w, i18n.T("  Original:    %s\n", formatBytes(totalOriginal)))
+	fmt.Fprint(w, i18n.T("  Converted:   %s\n", formatBytes(totalConverted)))
 	if totalOriginal > 0 {
-		fmt.Fprintf(w, "  Space saved: %s  (%.1f%% reduction)\n", formatBytes(saved), savedPct)
+		fmt.Fprint(w, i18n.T("  Space saved: %s  (%.1f%% reduction)\n", formatBytes(saved), savedPct))
 	}
 	fmt.Fprintln(w, "─────────────────────────────────────────────────────────────")
 	fmt.Fprintln(w, "")
 
 	// ── Table: per-record details ───────────────────────────────────────────
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(tw, "Drive\tSource Path\tOriginal\tConverted\tNote/Error\tCodec\tCRF\tQuality\tDate\n")
+	fmt.Fprint(tw, i18n.T("Drive\tSource Path\tOriginal\tConverted\tNote/Error\tCodec\tCRF\tQuality\tDate\n"))
 	fmt.Fprintf(tw, "─────\t───────────\t────────\t─────────\t──────────\t─────\t───\t───────\t────\n")
 	for _, r := range records {
 		noteOrErr := r.Note
 		if r.Error != "" {
-			noteOrErr = "ERR: " + r.Error
+			noteOrErr = i18n.T("ERR: %s", r.Error)
 		}
 		codecCol := r.SourceCodec
 		if r.TargetCodec != "" {
@@ -253,11 +254,11 @@ func RenderNotBeneficial(ctx context.Context, w io.Writer, store database.Store,
 		return err
 	}
 	if len(records) == 0 {
-		fmt.Fprintln(w, "No not-beneficial conversions found.")
+		fmt.Fprintln(w, i18n.T("No not-beneficial conversions found."))
 		return nil
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(tw, "Drive\tSource Path\tOriginal\tConverted\tIncrease %%\n")
+	fmt.Fprint(tw, i18n.T("Drive\tSource Path\tOriginal\tConverted\tIncrease %%\n"))
 	fmt.Fprintf(tw, "─────\t───────────\t────────\t─────────\t──────────\n")
 	for _, r := range records {
 		increase := 0.0
@@ -279,11 +280,11 @@ func RenderFormats(ctx context.Context, w io.Writer, store database.Store, drive
 		return err
 	}
 	if len(records) == 0 {
-		fmt.Fprintln(w, "No data found.")
+		fmt.Fprintln(w, i18n.T("No data found."))
 		return nil
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(tw, "Codec\tContainer\tCount\tTotal Original\tTotal Converted\n")
+	fmt.Fprint(tw, i18n.T("Codec\tContainer\tCount\tTotal Original\tTotal Converted\n"))
 	fmt.Fprintf(tw, "─────\t─────────\t─────\t──────────────\t───────────────\n")
 	for _, r := range records {
 		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\n",
@@ -293,16 +294,23 @@ func RenderFormats(ctx context.Context, w io.Writer, store database.Store, drive
 	return tw.Flush()
 }
 
+// periodLabels names the periods of the space-saved report.
+var periodLabels = map[string]string{
+	"week":  i18n.N("last 7 days"),
+	"month": i18n.N("last 30 days"),
+	"total": i18n.N("all time"),
+}
+
 // RenderSpaceSaved writes the space-saved report for the given period.
 func RenderSpaceSaved(ctx context.Context, w io.Writer, store database.Store, period string) error {
 	result, err := store.GetSpaceSaved(ctx, period)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(w, "Space Saved (%s)\n", result.Period)
+	fmt.Fprint(w, i18n.T("Space Saved (%s)\n", i18n.T(periodLabels[result.Period])))
 	fmt.Fprintln(w, "─────────────────────────────────")
-	fmt.Fprintf(w, "Files:      %d\n", result.FileCount)
-	fmt.Fprintf(w, "Saved:      %s\n", formatBytes(result.BytesSaved))
+	fmt.Fprint(w, i18n.T("Files:      %d\n", result.FileCount))
+	fmt.Fprint(w, i18n.T("Saved:      %s\n", formatBytes(result.BytesSaved)))
 	return nil
 }
 
@@ -320,7 +328,7 @@ func RunStats(args []string) {
 	defer cleanup()
 
 	if err := RenderStats(context.Background(), os.Stdout, store, *drive); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		fmt.Fprint(os.Stderr, i18n.T("Error: %v\n", err))
 		os.Exit(1)
 	}
 }
@@ -336,7 +344,7 @@ func RunErrors(args []string) {
 	defer cleanup()
 
 	if err := RenderErrors(context.Background(), os.Stdout, store, *drive, *pathFilter); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		fmt.Fprint(os.Stderr, i18n.T("Error: %v\n", err))
 		os.Exit(1)
 	}
 }
@@ -351,7 +359,7 @@ func RunRecent(args []string) {
 	defer cleanup()
 
 	if err := RenderRecent(context.Background(), os.Stdout, store, *limit); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		fmt.Fprint(os.Stderr, i18n.T("Error: %v\n", err))
 		os.Exit(1)
 	}
 }
@@ -366,7 +374,7 @@ func RunNotBeneficial(args []string) {
 	defer cleanup()
 
 	if err := RenderNotBeneficial(context.Background(), os.Stdout, store, *drive); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		fmt.Fprint(os.Stderr, i18n.T("Error: %v\n", err))
 		os.Exit(1)
 	}
 }
@@ -381,7 +389,7 @@ func RunFormats(args []string) {
 	defer cleanup()
 
 	if err := RenderFormats(context.Background(), os.Stdout, store, *drive); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		fmt.Fprint(os.Stderr, i18n.T("Error: %v\n", err))
 		os.Exit(1)
 	}
 }
@@ -396,7 +404,7 @@ func RunSpaceSaved(args []string) {
 	defer cleanup()
 
 	if err := RenderSpaceSaved(context.Background(), os.Stdout, store, *period); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		fmt.Fprint(os.Stderr, i18n.T("Error: %v\n", err))
 		os.Exit(1)
 	}
 }
@@ -413,15 +421,15 @@ func RunDashboard(args []string) {
 
 	outPath, err := dashboard.Generate(context.Background(), store, *output)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating dashboard: %v\n", err)
+		fmt.Fprint(os.Stderr, i18n.T("Error generating dashboard: %v\n", err))
 		os.Exit(1)
 	}
 
-	fmt.Printf("Dashboard generated: %s\n", outPath)
+	fmt.Print(i18n.T("Dashboard generated: %s\n", outPath))
 
 	if !*noBrowser {
 		if err := openURL(outPath); err != nil {
-			fmt.Fprintf(os.Stderr, "Could not open browser: %v\n", err)
+			fmt.Fprint(os.Stderr, i18n.T("Could not open browser: %v\n", err))
 		}
 	}
 }

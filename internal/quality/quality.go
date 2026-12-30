@@ -101,11 +101,6 @@ func VerifyWindows(totalDuration float64) []Window {
 	return buildWindows(totalDuration, clipLen, fracs)
 }
 
-// CalibrateWindows returns 1–3 short sample windows (4s each) for pre-encode Auto-CRF search.
-func CalibrateWindows(totalDuration float64) []Window {
-	return CalibrateWindowsForWidth(totalDuration, 1920)
-}
-
 // CalibrateWindowsForWidth returns short sample windows (4s each) for Auto-CRF search.
 // On UHD/4K sources (width > 1920), 2 windows (8s total, ~240–480 frames) are used
 // instead of 3 to avoid multi-minute 4K VMAF calibration passes while still sampling

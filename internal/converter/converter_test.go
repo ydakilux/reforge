@@ -54,7 +54,7 @@ func assertNotContainsSequence(t *testing.T, args []string, key, value string) {
 // ── BuildConversionArgs tests ───────────────────────────────────────────────
 
 func TestBuildConversionArgs_BasicMP4_NilVideoInfo(t *testing.T) {
-	args := BuildConversionArgs("input.mp4", "output.mp4", ".mp4", "libx265", []string{"-crf", "28"}, nil, nil)
+	args := buildArgs("input.mp4", "output.mp4", ".mp4", "libx265", []string{"-crf", "28"}, nil, nil)
 
 	assertContainsSequence(t, args, "-i", "input.mp4")
 	assertContainsSequence(t, args, "-c:v", "libx265")
@@ -68,8 +68,8 @@ func TestBuildConversionArgs_BasicMP4_NilVideoInfo(t *testing.T) {
 	}
 }
 
-func TestBuildConversionArgsFull_ApplyCroppingCodecBeforeInput(t *testing.T) {
-	args := BuildConversionArgsFull("clip.mov", "out.mp4", ".mp4", "hevc_nvenc", []string{"-cq", "28"}, nil, nil, true, true)
+func TestBuildConversionArgs_ApplyCroppingCodecBeforeInput(t *testing.T) {
+	args := BuildConversionArgs("clip.mov", "out.mp4", ".mp4", "hevc_nvenc", []string{"-cq", "28"}, nil, nil, true, true)
 	cropIdx := -1
 	inIdx := -1
 	for i := 0; i < len(args)-1; i++ {
@@ -86,7 +86,7 @@ func TestBuildConversionArgsFull_ApplyCroppingCodecBeforeInput(t *testing.T) {
 }
 
 func TestBuildConversionArgs_MKV(t *testing.T) {
-	args := BuildConversionArgs("input.mkv", "output.mkv", ".mkv", "libx265", []string{"-crf", "22"}, nil, nil)
+	args := buildArgs("input.mkv", "output.mkv", ".mkv", "libx265", []string{"-crf", "22"}, nil, nil)
 
 	assertContainsSequence(t, args, "-map", "0")
 	assertContainsSequence(t, args, "-c:a", "copy")
@@ -113,10 +113,10 @@ func TestBuildConversionArgs_MP4CompatibleAudio(t *testing.T) {
 					{CodecName: tt.codec, Channels: 2},
 				},
 			}
-			args := BuildConversionArgs("in.mp4", "out.mp4", ".mp4", "libx265", nil, nil, vi)
+			args := buildArgs("in.mp4", "out.mp4", ".mp4", "libx265", nil, nil, vi)
 
 			assertContainsSequence(t, args, "-map", "0:a:0")
-			assertContainsSequence(t, args, "-c:a", "copy")
+			assertContainsSequence(t, args, "-c:a:0", "copy")
 			assertNotContainsSequence(t, args, "-c:a:0", "aac")
 		})
 	}
@@ -128,11 +128,11 @@ func TestBuildConversionArgs_MP4IncompatibleAudio_DTS(t *testing.T) {
 			{CodecName: "dts", Channels: 6},
 		},
 	}
-	args := BuildConversionArgs("in.mp4", "out.mp4", ".mp4", "libx265", nil, nil, vi)
+	args := buildArgs("in.mp4", "out.mp4", ".mp4", "libx265", nil, nil, vi)
 
 	assertContainsSequence(t, args, "-map", "0:a:0")
 	assertContainsSequence(t, args, "-c:a:0", "aac")
-	assertContainsSequence(t, args, "-c:a", "aac")
+	assertContainsSequence(t, args, "-c:a:0", "aac")
 }
 
 func TestBuildConversionArgs_MP4MixedAudio(t *testing.T) {
@@ -142,9 +142,9 @@ func TestBuildConversionArgs_MP4MixedAudio(t *testing.T) {
 			{CodecName: "dts", Channels: 6},
 		},
 	}
-	args := BuildConversionArgs("in.mp4", "out.mp4", ".mp4", "libx265", nil, nil, vi)
+	args := buildArgs("in.mp4", "out.mp4", ".mp4", "libx265", nil, nil, vi)
 
-	assertContainsSequence(t, args, "-c:a", "copy")
+	assertContainsSequence(t, args, "-c:a:0", "copy")
 	assertContainsSequence(t, args, "-c:a:1", "aac")
 	assertContainsSequence(t, args, "-movflags", "+faststart")
 }
@@ -158,7 +158,7 @@ func TestBuildConversionArgs_MP4CompatibleSubtitles(t *testing.T) {
 			{CodecName: "subrip"},
 		},
 	}
-	args := BuildConversionArgs("in.mp4", "out.mp4", ".mp4", "libx265", nil, nil, vi)
+	args := buildArgs("in.mp4", "out.mp4", ".mp4", "libx265", nil, nil, vi)
 
 	assertContainsSequence(t, args, "-map", "0:s:0")
 	assertContainsSequence(t, args, "-c:s", "mov_text")
@@ -173,7 +173,7 @@ func TestBuildConversionArgs_MP4ImageSubtitlesDropped(t *testing.T) {
 			{CodecName: "pgssub"},
 		},
 	}
-	args := BuildConversionArgs("in.mp4", "out.mp4", ".mp4", "libx265", nil, nil, vi)
+	args := buildArgs("in.mp4", "out.mp4", ".mp4", "libx265", nil, nil, vi)
 
 	assertNotContainsSequence(t, args, "-map", "0:s:0")
 	assertContainsSequence(t, args, "-c:s", "mov_text")
@@ -190,7 +190,7 @@ func TestBuildConversionArgs_HDRContent(t *testing.T) {
 			ColorSpace:     "bt2020nc",
 		},
 	}
-	args := BuildConversionArgs("in.mp4", "out.mp4", ".mp4", "hevc_nvenc", nil, nil, vi)
+	args := buildArgs("in.mp4", "out.mp4", ".mp4", "hevc_nvenc", nil, nil, vi)
 
 	assertContainsSequence(t, args, "-color_primaries", "bt2020")
 	assertContainsSequence(t, args, "-color_trc", "smpte2084")
@@ -208,7 +208,7 @@ func TestBuildConversionArgs_NonHDRContent(t *testing.T) {
 			ColorSpace:     "bt709",
 		},
 	}
-	args := BuildConversionArgs("in.mp4", "out.mp4", ".mp4", "libx265", nil, nil, vi)
+	args := buildArgs("in.mp4", "out.mp4", ".mp4", "libx265", nil, nil, vi)
 
 	assertNotContains(t, args, "-color_primaries")
 	assertNotContains(t, args, "-color_trc")
@@ -217,7 +217,7 @@ func TestBuildConversionArgs_NonHDRContent(t *testing.T) {
 
 func TestBuildConversionArgs_WithDeviceArgs(t *testing.T) {
 	deviceArgs := []string{"-gpu", "1", "-init_hw_device", "cuda=cu:1"}
-	args := BuildConversionArgs("in.mp4", "out.mp4", ".mp4", "hevc_nvenc", nil, deviceArgs, nil)
+	args := buildArgs("in.mp4", "out.mp4", ".mp4", "hevc_nvenc", nil, deviceArgs, nil)
 
 	assertContains(t, args, "-gpu")
 	assertContainsSequence(t, args, "-gpu", "1")
@@ -240,7 +240,7 @@ func TestBuildConversionArgs_WithDeviceArgs(t *testing.T) {
 
 func TestBuildConversionArgs_WithQualityArgs(t *testing.T) {
 	qualityArgs := []string{"-crf", "23", "-preset", "slow"}
-	args := BuildConversionArgs("in.mp4", "out.mp4", ".mp4", "libx265", qualityArgs, nil, nil)
+	args := buildArgs("in.mp4", "out.mp4", ".mp4", "libx265", qualityArgs, nil, nil)
 
 	assertContainsSequence(t, args, "-crf", "23")
 	assertContainsSequence(t, args, "-preset", "slow")
@@ -261,7 +261,7 @@ func TestBuildConversionArgs_WithQualityArgs(t *testing.T) {
 }
 
 func TestBuildConversionArgs_CommonPrefixArgs(t *testing.T) {
-	args := BuildConversionArgs("in.mp4", "out.mp4", ".mp4", "libx265", nil, nil, nil)
+	args := buildArgs("in.mp4", "out.mp4", ".mp4", "libx265", nil, nil, nil)
 
 	assertContains(t, args, "-hide_banner")
 	assertContains(t, args, "-y")
@@ -269,7 +269,7 @@ func TestBuildConversionArgs_CommonPrefixArgs(t *testing.T) {
 	assertContainsSequence(t, args, "-progress", "pipe:1")
 	assertContainsSequence(t, args, "-hwaccel", "auto")
 
-	noHW := BuildConversionArgsWithOptions("in.mp4", "out.mp4", ".mp4", "libx265", nil, nil, nil, false)
+	noHW := BuildConversionArgs("in.mp4", "out.mp4", ".mp4", "libx265", nil, nil, nil, false, false)
 	assertNotContains(t, noHW, "-hwaccel")
 }
 
@@ -412,7 +412,7 @@ func TestBuildConversionArgs_MPEGTSInput_ForcesAACReencode(t *testing.T) {
 					{CodecName: "aac", Channels: 2}, // would normally be copied
 				},
 			}
-			args := BuildConversionArgs(tt.in, "out.mp4", ".mp4", "libx265", nil, nil, vi)
+			args := buildArgs(tt.in, "out.mp4", ".mp4", "libx265", nil, nil, vi)
 
 			assertContainsSequence(t, args, "-map", "0:a:0")
 			assertContainsSequence(t, args, "-c:a", "aac")
@@ -423,7 +423,7 @@ func TestBuildConversionArgs_MPEGTSInput_ForcesAACReencode(t *testing.T) {
 
 func TestBuildConversionArgs_MPEGTSInput_NilVideoInfo(t *testing.T) {
 	// Without probed audio info we still must avoid -c:a copy for TS inputs.
-	args := BuildConversionArgs("input.ts", "out.mp4", ".mp4", "libx265", nil, nil, nil)
+	args := buildArgs("input.ts", "out.mp4", ".mp4", "libx265", nil, nil, nil)
 
 	assertContainsSequence(t, args, "-map", "0:a?")
 	assertContainsSequence(t, args, "-c:a", "aac")
@@ -437,7 +437,7 @@ func TestBuildConversionArgs_MPEGTSInput_MultipleAACStreams(t *testing.T) {
 			{CodecName: "aac", Channels: 6},
 		},
 	}
-	args := BuildConversionArgs("input.ts", "out.mp4", ".mp4", "libx265", nil, nil, vi)
+	args := buildArgs("input.ts", "out.mp4", ".mp4", "libx265", nil, nil, vi)
 
 	assertContainsSequence(t, args, "-map", "0:a:0")
 	assertContainsSequence(t, args, "-map", "0:a:1")
@@ -453,9 +453,9 @@ func TestBuildConversionArgs_NonTSInput_StillCopiesAAC(t *testing.T) {
 			{CodecName: "aac", Channels: 2},
 		},
 	}
-	args := BuildConversionArgs("input.mkv", "out.mp4", ".mp4", "libx265", nil, nil, vi)
+	args := buildArgs("input.mkv", "out.mp4", ".mp4", "libx265", nil, nil, vi)
 
-	assertContainsSequence(t, args, "-c:a", "copy")
+	assertContainsSequence(t, args, "-c:a:0", "copy")
 	assertContainsSequence(t, args, "-err_detect", "explode")
 }
 
@@ -469,7 +469,7 @@ func TestBuildConversionArgs_MPEGTSContainerWithMP4Extension(t *testing.T) {
 			{CodecName: "aac", Channels: 2},
 		},
 	}
-	args := BuildConversionArgs("stream.mp4", "out.mp4", ".mp4", "av1_nvenc", nil, nil, vi)
+	args := buildArgs("stream.mp4", "out.mp4", ".mp4", "av1_nvenc", nil, nil, vi)
 
 	assertContainsSequence(t, args, "-map", "0:a:0")
 	assertContainsSequence(t, args, "-c:a", "aac")
@@ -493,4 +493,10 @@ func TestUniqueFinalPath(t *testing.T) {
 	if filepath.Base(p3) != "a__deadbeef_2.mp4" {
 		t.Fatalf("p3 = %s (must never reuse an existing name)", p3)
 	}
+}
+
+// buildArgs builds the arguments with hardware decoding and without the
+// cropping option.
+func buildArgs(inputPath, outputPath, outputExt, encoderName string, qualityArgs, deviceArgs []string, videoInfo *types.VideoInfo) []string {
+	return BuildConversionArgs(inputPath, outputPath, outputExt, encoderName, qualityArgs, deviceArgs, videoInfo, true, false)
 }

@@ -9,8 +9,6 @@ import (
 	"time"
 
 	"github.com/sirupsen/logrus"
-
-	"github.com/ydakilux/reforge/internal/gpu/detect"
 )
 
 func TestCacheKeyDeterministic(t *testing.T) {
@@ -367,31 +365,6 @@ func TestRunParallelSweepIntegration(t *testing.T) {
 	}
 	if len(result.Runs) == 0 {
 		t.Error("Runs should not be empty")
-	}
-}
-
-func TestRunFullBenchmarkSkipsCPU(t *testing.T) {
-	ffmpegPath, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		t.Skip("ffmpeg not in PATH, skipping integration test")
-	}
-
-	logger := logrus.New()
-	logger.SetLevel(logrus.DebugLevel)
-
-	encoders := []detect.GPUInfo{
-		{Name: "CPU x265", Encoder: "libx265", DeviceIndex: -1, Available: true},
-	}
-	qualityArgs := map[string][]string{
-		"libx265": {"-crf", "28", "-preset", "ultrafast"},
-	}
-
-	results, err := RunFullBenchmark(ffmpegPath, encoders, qualityArgs, logger)
-	if err != nil {
-		t.Fatalf("RunFullBenchmark failed: %v", err)
-	}
-	if len(results) != 0 {
-		t.Errorf("Expected 0 results for CPU-only encoders, got %d", len(results))
 	}
 }
 

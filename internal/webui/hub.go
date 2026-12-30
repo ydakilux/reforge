@@ -11,6 +11,8 @@ import (
 	"github.com/ydakilux/reforge/internal/activity"
 	"github.com/ydakilux/reforge/internal/database"
 	"github.com/ydakilux/reforge/internal/fileutil"
+	"github.com/ydakilux/reforge/internal/i18n"
+	"github.com/ydakilux/reforge/internal/progress"
 	"github.com/ydakilux/reforge/internal/tui"
 	"github.com/ydakilux/reforge/internal/types"
 )
@@ -120,6 +122,7 @@ type LogEntry struct {
 // Snapshot is the complete real-time state payload sent over GET /api/status and SSE.
 type Snapshot struct {
 	Version       string                       `json:"version"`
+	Language      string                       `json:"language"`
 	Mode          string                       `json:"mode"` // "companion" or "serve"
 	State         RunState                     `json:"state"`
 	CanControl    bool                         `json:"canControl"`
@@ -185,7 +188,7 @@ type Hub struct {
 	doneFiles     int
 	totalBytes    int64
 	doneBytes     int64
-	firstDoneTime time.Time
+	firstJobStart time.Time
 
 	jobs          []*liveJob
 	jobIndex      map[uint64]*liveJob
@@ -312,11 +315,11 @@ func (h *Hub) SetActivityStatus(st activity.Status) {
 		if prevEff != "" && prevEff != st.Effective {
 			switch st.Effective {
 			case "eco_throttled":
-				h.appendLogLocked("🌙 Activité PC détectée — passage en mode Eco discret (priorité basse, 1 job)", "info")
+				h.appendLogLocked(i18n.T("🌙 PC in use — switching to quiet Eco mode (low priority, 1 job)"), "info")
 			case "auto_paused":
-				h.appendLogLocked(fmt.Sprintf("⏸ Activité PC détectée — mise en pause auto (reprise après %dm d'inactivité)", st.IdleMinutes), "info")
+				h.appendLogLocked(i18n.T("⏸ PC in use — paused automatically (resumes after %dm idle)", st.IdleMinutes), "info")
 			case "full":
-				h.appendLogLocked("⚡ PC inactif — reprise de l'encodage à 100% pleine puissance", "info")
+				h.appendLogLocked(i18n.T("⚡ PC idle — encoding again at full power"), "info")
 			}
 		}
 		h.recordConcurrencyLocked(false)
@@ -345,7 +348,7 @@ func (h *Hub) BeginRun(meta RunMeta, stats *types.Stats) {
 	h.doneFiles = 0
 	h.totalBytes = 0
 	h.doneBytes = 0
-	h.firstDoneTime = time.Time{}
+	h.firstJobStart = time.Time{}
 	h.jobs = nil
 	h.jobIndex = make(map[uint64]*liveJob)
 	h.fileQueue = nil
@@ -431,7 +434,7 @@ func (h *Hub) RemoveQueueFile(fileNum int) []int {
 			if h.totalBytes < h.doneBytes {
 				h.totalBytes = h.doneBytes
 			}
-			h.appendLogLocked(fmt.Sprintf("🗑 Removed from queue: %s", removedName), "info")
+			h.appendLogLocked(i18n.T("🗑 Removed from queue: %s", removedName), "info")
 		}
 	}
 	h.mu.Unlock()
@@ -466,9 +469,9 @@ func (h *Hub) RemoveQueueFolder(folder string) []int {
 		}
 		label := folder
 		if label == "" {
-			label = "(Root)"
+			label = i18n.T("(Root)")
 		}
-		h.appendLogLocked(fmt.Sprintf("🗑 Removed folder from queue: %s (%d file(s))", label, len(removed)), "info")
+		h.appendLogLocked(i18n.T("🗑 Removed folder from queue: %s (%d file(s))", label, len(removed)), "info")
 	}
 	h.mu.Unlock()
 	if len(removed) > 0 {
@@ -487,7 +490,7 @@ func (h *Hub) EnqueueBatch(req StartRunRequest) QueuedBatch {
 		Request: req,
 	}
 	h.queuedBatches = append(h.queuedBatches, b)
-	h.appendLogLocked(fmt.Sprintf("⏳ Batch #%d queued (%d folder/file path(s), encoder=%s)", b.ID, len(req.Paths), req.Encoder), "info")
+	h.appendLogLocked(i18n.T("⏳ Batch #%d queued (%d folder/file path(s), encoder=%s)", b.ID, len(req.Paths), req.Encoder), "info")
 	h.mu.Unlock()
 	h.notifySubscribers()
 	return b
@@ -635,9 +638,15 @@ func (h *Hub) OnFileFinished(sizeBytes int64) {
 	h.mu.Lock()
 	h.doneFiles++
 	h.doneBytes += sizeBytes
-	if h.firstDoneTime.IsZero() {
-		h.firstDoneTime = time.Now()
-	}
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
+// OnFileSkipped takes a file that needs no encoding out of the progress.
+func (h *Hub) OnFileSkipped(sizeBytes int64) {
+	h.mu.Lock()
+	h.totalFiles = max(h.doneFiles, h.totalFiles-1)
+	h.totalBytes = max(h.doneBytes, h.totalBytes-sizeBytes)
 	h.mu.Unlock()
 	h.notifySubscribers()
 }
@@ -646,6 +655,9 @@ func (h *Hub) OnJobStart(id uint64, label string, fileNum, totalFiles, heightP i
 	h.mu.Lock()
 	if h.state == StateSetup || h.state == StateIdle {
 		h.state = StateRunning
+	}
+	if h.firstJobStart.IsZero() {
+		h.firstJobStart = time.Now()
 	}
 	lj := &liveJob{
 		id:           id,
@@ -830,7 +842,6 @@ func (h *Hub) Snapshot() Snapshot {
 	doneFiles := h.doneFiles
 	totalBytes := h.totalBytes
 	doneBytes := h.doneBytes
-	firstDone := h.firstDoneTime
 	hasCtrl := h.hasCtrlHook
 	hasStart := h.hasStartHook
 
@@ -842,9 +853,7 @@ func (h *Hub) Snapshot() Snapshot {
 	elapsed := h.activeDurationLocked(h.timerStart, endRef)
 
 	jobsOut := make([]JobSnapshot, 0, len(h.jobs))
-	var maxJobRem float64
-	var sumSecsPerPct float64
-	var activeWithPct int
+	active := make([]progress.Job, 0, len(h.jobs))
 
 	for _, j := range h.jobs {
 		jElapsed := h.activeDurationLocked(j.startedAt, now)
@@ -852,13 +861,8 @@ func (h *Hub) Snapshot() Snapshot {
 		if j.pct > 0 && jElapsed > 0 {
 			rem := time.Duration(float64(jElapsed) * float64(100-j.pct) / float64(j.pct))
 			etaTxt = "~" + fmtShortDuration(rem.Round(time.Second))
-			remSec := rem.Seconds()
-			if remSec > maxJobRem {
-				maxJobRem = remSec
-			}
-			sumSecsPerPct += jElapsed.Seconds() / float64(j.pct)
-			activeWithPct++
 		}
+		active = append(active, progress.Job{Pct: j.pct, Elapsed: jElapsed})
 		jobsOut = append(jobsOut, JobSnapshot{
 			ID:          j.id,
 			Label:       j.label,
@@ -873,37 +877,17 @@ func (h *Hub) Snapshot() Snapshot {
 	}
 
 	var globalETA string
-	if (state == StateRunning || state == StatePaused) && totalFiles > 0 {
-		remSecs := maxJobRem
-		queued := totalFiles - doneFiles - len(h.jobs)
-		if queued < 0 {
-			queued = 0
+	if (state == StateRunning || state == StatePaused) && totalFiles > 0 && !h.firstJobStart.IsZero() {
+		run := progress.Run{
+			Elapsed:    h.activeDurationLocked(h.firstJobStart, now),
+			TotalFiles: totalFiles,
+			DoneFiles:  doneFiles,
+			TotalBytes: totalBytes,
+			DoneBytes:  doneBytes,
+			Active:     active,
 		}
-		parallel := len(h.jobs)
-		if parallel < 1 {
-			parallel = 1
-		}
-		if queued > 0 && activeWithPct > 0 {
-			avgSPP := sumSecsPerPct / float64(activeWithPct)
-			remSecs += avgSPP * 100.0 * float64(queued) / float64(parallel)
-		}
-		if doneFiles > 0 && !firstDone.IsZero() {
-			sinceFirst := h.activeDurationLocked(firstDone, now).Seconds()
-			if sinceFirst > 0 && totalBytes > 0 && doneBytes > 0 {
-				bps := float64(doneBytes) / sinceFirst
-				remB := float64(totalBytes - doneBytes)
-				if remB < 0 {
-					remB = 0
-				}
-				if bps > 0 {
-					compRem := remB / bps
-					w := float64(doneFiles) / float64(doneFiles+len(h.jobs)+1)
-					remSecs = remSecs*(1-w) + compRem*w
-				}
-			}
-		}
-		if remSecs > 0 {
-			globalETA = "~" + fmtShortDuration((time.Duration(remSecs * float64(time.Second))).Round(time.Second))
+		if rem, ok := progress.Remaining(run); ok && rem > 0 {
+			globalETA = "~" + fmtShortDuration(rem.Round(time.Second))
 		}
 	}
 
@@ -968,6 +952,7 @@ func (h *Hub) Snapshot() Snapshot {
 	elapsedRounded := elapsed.Round(time.Second)
 	return Snapshot{
 		Version:       version,
+		Language:      i18n.Current(),
 		Mode:          mode,
 		State:         state,
 		CanControl:    canControl,

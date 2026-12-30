@@ -64,9 +64,9 @@ func TestVerifyAndCalibrateWindows(t *testing.T) {
 		t.Errorf("last window end = %.1f, expected <= 6624s (92%%)", last.StartSec+last.DurationSec)
 	}
 
-	cal := CalibrateWindows(7200)
+	cal := CalibrateWindowsForWidth(7200, 1920)
 	if len(cal) != 3 {
-		t.Fatalf("CalibrateWindows(7200) len = %d, want 3", len(cal))
+		t.Fatalf("CalibrateWindowsForWidth(7200, 1920) len = %d, want 3", len(cal))
 	}
 	cal4K := CalibrateWindowsForWidth(7200, 3840)
 	if len(cal4K) != 2 || cal4K[0].DurationSec != 4.0 {

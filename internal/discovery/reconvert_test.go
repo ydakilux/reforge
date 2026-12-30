@@ -1,0 +1,69 @@
+package discovery_test
+
+import (
+	"context"
+	"testing"
+
+	"github.com/ydakilux/reforge/internal/database"
+	"github.com/ydakilux/reforge/internal/encoder"
+	"github.com/ydakilux/reforge/internal/types"
+)
+
+// An earlier conversion blocks a new one, unless the new codec is more
+// efficient and was not tried yet.
+func TestProduce_ReconvertsOnlyToBetterCodec(t *testing.T) {
+	kept := func(codec string) types.Record {
+		return types.Record{Output: "/out/movie.mkv", ConvertedSize: 9, TargetCodec: codec}
+	}
+	discarded := func(codec, note string) types.Record {
+		return types.Record{Note: note, ConvertedSize: 30, TargetCodec: codec}
+	}
+	for _, tc := range []struct {
+		name    string
+		history []types.Record // one run each, oldest first
+		target  encoder.CodecFamily
+		want    int
+	}{
+		{"HEVC then AV1", []types.Record{kept("hevc")}, encoder.CodecAV1, 1},
+		{"HEVC then HEVC", []types.Record{kept("hevc")}, encoder.CodecHEVC, 0},
+		{"AV1 then HEVC", []types.Record{kept("av1")}, encoder.CodecHEVC, 0},
+		{"AV1 then AV1", []types.Record{kept("av1")}, encoder.CodecAV1, 0},
+		{"before AV1 support, then AV1", []types.Record{kept("")}, encoder.CodecAV1, 1},
+		{"HEVC not beneficial, then AV1", []types.Record{discarded("hevc", "not_beneficial")}, encoder.CodecAV1, 1},
+		{"AV1 discarded, then AV1", []types.Record{discarded("av1", "low_quality")}, encoder.CodecAV1, 0},
+		{"HEVC kept, AV1 discarded, then AV1", []types.Record{kept("hevc"), discarded("av1", "not_beneficial")}, encoder.CodecAV1, 0},
+		{"HEVC kept, AV1 failed, then AV1", []types.Record{kept("hevc"), {Error: "rc_1", TargetCodec: "av1"}}, encoder.CodecAV1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newProduceEnv(t)
+			for _, rec := range tc.history {
+				id, err := e.store.CreateRun(context.Background(), database.RunInfo{StartedAt: "2026-01-01T10:00:00Z"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				rec.RunID = id
+				e.seed(t, rec)
+			}
+			if jobs := e.produceFor(t, false, true, tc.target); len(jobs) != tc.want {
+				t.Errorf("got %d jobs, want %d", len(jobs), tc.want)
+			}
+			if tc.history[0].Output != "" {
+				if rec := e.record(t); rec.Output == "" {
+					t.Errorf("link to the existing output lost: %+v", rec)
+				}
+			}
+		})
+	}
+}
+
+// Skipping a source must not erase the record of its kept output either.
+func TestProduce_SkipKeepsRecordOfOutput(t *testing.T) {
+	e := newProduceEnv(t) // the test source is HEVC
+	e.seed(t, types.Record{Output: "/out/movie.mkv", ConvertedSize: 9, TargetCodec: "hevc"})
+	if jobs := e.produceFor(t, false, false, encoder.CodecAV1); len(jobs) != 0 {
+		t.Fatalf("got %d jobs, want 0 (HEVC source, not forced)", len(jobs))
+	}
+	if rec := e.record(t); rec.Output != "/out/movie.mkv" {
+		t.Errorf("record = %+v, want the kept output", rec)
+	}
+}

@@ -15,9 +15,15 @@ BENCHMARK_LINUX  := benchmark-linux
 BENCHMARK_DARWIN := benchmark-darwin
 # VERSION can be overridden on the command line: make build VERSION=1.2.3
 # Falls back to the current release tag. No sed/date required (Windows-compatible).
-VERSION          := $(shell git describe --tags --abbrev=0 2>nul || echo 0.12.5)
+# The shell differs per OS: "2>nul" would create a file named "nul" on Linux.
+ifeq ($(OS),Windows_NT)
+  NULL := nul
+else
+  NULL := /dev/null
+endif
+VERSION          := $(shell git describe --tags --abbrev=0 2>$(NULL) || echo 0.12.5)
 VERSION          := $(patsubst v%,%,$(VERSION))
-COMMIT           := $(shell git rev-parse --short HEAD 2>nul || echo none)
+COMMIT           := $(shell git rev-parse --short HEAD 2>$(NULL) || echo none)
 VERSION_LDFLAGS  := -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 LDFLAGS          := -s -w $(VERSION_LDFLAGS)
 COVERAGE         := coverage.out
@@ -177,6 +183,7 @@ clean:  ## Remove build artifacts and coverage files
 	rm -f $(BENCHMARK_WIN) $(BENCHMARK_LINUX) $(BENCHMARK_DARWIN)
 	rm -f $(COVERAGE)
 	rm -f rsrc_windows_*.syso
+	rm -f THIRD_PARTY_LICENSES.txt
 
 # ──────────────────────────────────────────────────────────────────
 # Sample video download (Big Buck Bunny)

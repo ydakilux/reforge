@@ -139,7 +139,7 @@ func TestNvencParseError(t *testing.T) {
 			"error_while_opening_encoder",
 			"[vost#0:0] [enc:hevc_nvenc] Error while opening encoder – maybe incorrect parameters such as bit_rate, rate, width or height",
 			true,
-			"NVENC: driver too old — update NVIDIA driver to ≥ 610 to use GPU encoding with FFmpeg 9",
+			"NVENC: the encoder could not start",
 		},
 		// FFmpeg 9: NVENC SDK version mismatch (SDK < 11.1 not supported)
 		{
@@ -154,6 +154,30 @@ func TestNvencParseError(t *testing.T) {
 			"[hevc_nvenc @ 0000018943135f00] Driver does not support the required nvenc API version. Required: 13.1 Found: 13.0\n[hevc_nvenc @ 0000018943135f00] The minimum required Nvidia driver for nvenc is 610.00 or newer",
 			true,
 			"NVENC: driver too old — update NVIDIA driver to ≥ 610 to use GPU encoding with FFmpeg 9",
+		},
+		{
+			"gpu_not_visible",
+			"[hevc_nvenc @ 0x1] dl_fn->cuda_dl->cuInit(0) failed -> CUDA_ERROR_NO_DEVICE: no CUDA-capable device is detected\n[vost#0:0/hevc_nvenc @ 0x2] Error while opening encoder - maybe incorrect parameters",
+			true,
+			"NVENC: no capable GPU devices",
+		},
+		{
+			"driver_missing",
+			"[hevc_nvenc @ 0x1] Cannot load libcuda.so.1\n[vost#0:0/hevc_nvenc @ 0x2] Error while opening encoder - maybe incorrect parameters",
+			true,
+			"NVENC: NVIDIA driver not found",
+		},
+		{
+			"lost_while_encoding",
+			"[hevc_nvenc @ 0x1] EncodePicture failed!: device not exist (4)",
+			true,
+			"NVENC: the GPU stopped during the encode",
+		},
+		{
+			"lost_while_reading_output",
+			"[hevc_nvenc @ 0x1] Failed locking bitstream buffer: generic error (20)",
+			true,
+			"NVENC: the GPU stopped during the encode",
 		},
 		{
 			"normal_output",

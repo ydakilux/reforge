@@ -4,7 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strconv"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 
@@ -69,9 +70,6 @@ func TestBackwardCompatConfig(t *testing.T) {
 	if cfg.MaxQueueSize != 5 {
 		t.Errorf("MaxQueueSize = %d, want 5", cfg.MaxQueueSize)
 	}
-	if cfg.MediaInfoPath != "MediaInfo\\MediaInfo.exe" {
-		t.Errorf("MediaInfoPath = %q, want %q", cfg.MediaInfoPath, "MediaInfo\\MediaInfo.exe")
-	}
 	if cfg.FFmpegPath != "ffmpeg\\bin\\ffmpeg.exe" {
 		t.Errorf("FFmpegPath = %q, want %q", cfg.FFmpegPath, "ffmpeg\\bin\\ffmpeg.exe")
 	}
@@ -97,9 +95,6 @@ func TestBackwardCompatConfig(t *testing.T) {
 	}
 	if cfg.NonInteractive {
 		t.Error("NonInteractive should be false")
-	}
-	if cfg.GPUPreset != "" {
-		t.Errorf("GPUPreset = %q, want empty", cfg.GPUPreset)
 	}
 	if cfg.Rebenchmark {
 		t.Error("Rebenchmark should be false")
@@ -225,7 +220,7 @@ func TestMoveFileMissingSrc(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestBuildConversionArgsLibx265MP4(t *testing.T) {
-	args := converter.BuildConversionArgs(
+	args := buildArgs(
 		`C:\input.mp4`, `C:\output.mp4`, ".mp4", "libx265",
 		[]string{"-crf", "28", "-preset", "medium"}, nil, nil,
 	)
@@ -248,7 +243,7 @@ func TestBuildConversionArgsLibx265MP4(t *testing.T) {
 }
 
 func TestBuildConversionArgsWithDeviceArgs(t *testing.T) {
-	args := converter.BuildConversionArgs(
+	args := buildArgs(
 		`C:\input.mp4`, `C:\output.mp4`, ".mp4", "hevc_nvenc",
 		[]string{"-cq", "28", "-preset", "p5"}, []string{"-gpu", "0"}, nil,
 	)
@@ -265,7 +260,7 @@ func TestBuildConversionArgsWithDeviceArgs(t *testing.T) {
 }
 
 func TestBuildConversionArgsMKV(t *testing.T) {
-	args := converter.BuildConversionArgs(
+	args := buildArgs(
 		`C:\input.mkv`, `C:\output.mkv`, ".mkv", "libx265",
 		[]string{"-crf", "28", "-preset", "medium"}, nil, nil,
 	)
@@ -285,12 +280,12 @@ func TestBuildConversionArgsMP4WithAACAudio(t *testing.T) {
 			{CodecName: "aac", Channels: 2},
 		},
 	}
-	args := converter.BuildConversionArgs(
+	args := buildArgs(
 		`C:\input.mp4`, `C:\output.mp4`, ".mp4", "libx265",
 		[]string{"-crf", "28"}, nil, vi,
 	)
 	// AAC is MP4-compatible: should be copied, not transcoded.
-	assertContainsSeqStr(t, args, "-c:a", "copy")
+	assertContainsSeqStr(t, args, "-c:a:0", "copy")
 	assertContainsSeqStr(t, args, "-map", "0:a:0")
 	assertContainsSeqStr(t, args, "-movflags", "+faststart")
 }
@@ -301,18 +296,45 @@ func TestBuildConversionArgsMP4WithDTSAudio(t *testing.T) {
 			{CodecName: "dts", Channels: 6},
 		},
 	}
-	args := converter.BuildConversionArgs(
+	args := buildArgs(
 		`C:\input.mp4`, `C:\output.mp4`, ".mp4", "libx265",
 		[]string{"-crf", "28"}, nil, vi,
 	)
 	// DTS is not MP4-compatible: must be transcoded to AAC.
-	assertContainsStr(t, args, "aac")
+	assertContainsSeqStr(t, args, "-c:a:0", "aac")
 	assertContainsSeqStr(t, args, "-movflags", "+faststart")
-	// Should NOT contain a bare -c:a copy (only per-stream spec allowed).
-	for i := 0; i < len(args)-1; i++ {
-		if args[i] == "-c:a" && args[i+1] == "copy" {
-			t.Errorf("DTS audio should not produce -c:a copy\nargs: %s", strings.Join(args, " "))
+	assertNotContainsSeqStr(t, args, "-c:a", "copy")
+}
+
+// Each codec option must address the output track that its -map creates, in
+// source order, whatever the mix of compatible and incompatible tracks.
+func TestBuildConversionArgsMP4WithMixedAudio(t *testing.T) {
+	vi := &types.VideoInfo{
+		AudioStreams: []types.AudioStream{
+			{CodecName: "dts", Channels: 6},
+			{CodecName: "aac", Channels: 2},
+			{CodecName: "truehd", Channels: 8},
+		},
+	}
+	args := buildArgs(
+		`C:\input.mp4`, `C:\output.mp4`, ".mp4", "libx265",
+		[]string{"-crf", "28"}, nil, vi,
+	)
+	var got []string
+	for i, a := range args {
+		if a == "-map" && strings.HasPrefix(args[i+1], "0:a") || strings.HasPrefix(a, "-c:a") {
+			got = append(got, a+" "+args[i+1])
 		}
+	}
+	want := []string{
+		"-map 0:a:0", "-c:a:0 aac",
+		"-map 0:a:1", "-c:a:1 copy",
+		"-map 0:a:2", "-c:a:2 aac",
+	}
+	sort.Strings(got)
+	sort.Strings(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("audio options = %v, want %v", got, want)
 	}
 }
 
@@ -322,7 +344,7 @@ func TestBuildConversionArgsMP4WithMovTextSubtitle(t *testing.T) {
 			{CodecName: "mov_text"},
 		},
 	}
-	args := converter.BuildConversionArgs(
+	args := buildArgs(
 		`C:\input.mp4`, `C:\output.mp4`, ".mp4", "libx265",
 		[]string{"-crf", "28"}, nil, vi,
 	)
@@ -337,7 +359,7 @@ func TestBuildConversionArgsMP4DropsPGS(t *testing.T) {
 			{CodecName: "pgssub"},
 		},
 	}
-	args := converter.BuildConversionArgs(
+	args := buildArgs(
 		`C:\input.mp4`, `C:\output.mp4`, ".mp4", "libx265",
 		[]string{"-crf", "28"}, nil, vi,
 	)
@@ -353,7 +375,7 @@ func TestBuildConversionArgsMP4HDRPassthrough(t *testing.T) {
 			ColorSpace:     "bt2020nc",
 		},
 	}
-	args := converter.BuildConversionArgs(
+	args := buildArgs(
 		`C:\input.mp4`, `C:\output.mp4`, ".mp4", "libx265",
 		[]string{"-crf", "28"}, nil, vi,
 	)
@@ -370,7 +392,7 @@ func TestBuildConversionArgsMP4NoHDRForSDR(t *testing.T) {
 			ColorSpace:     "bt709",
 		},
 	}
-	args := converter.BuildConversionArgs(
+	args := buildArgs(
 		`C:\input.mp4`, `C:\output.mp4`, ".mp4", "libx265",
 		[]string{"-crf", "28"}, nil, vi,
 	)
@@ -383,36 +405,6 @@ func TestBuildConversionArgsMP4NoHDRForSDR(t *testing.T) {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-func extractArgValue(args []string, flag string) string {
-	for i, a := range args {
-		if a == flag && i+1 < len(args) {
-			return args[i+1]
-		}
-	}
-	return ""
-}
-
-func removeArgPair(args []string, flag string) []string {
-	var result []string
-	skip := false
-	for _, a := range args {
-		if skip {
-			skip = false
-			continue
-		}
-		if a == flag {
-			skip = true
-			continue
-		}
-		result = append(result, a)
-	}
-	return result
-}
-
-func itoa(n int) string {
-	return strconv.Itoa(n)
-}
 
 func assertContainsStr(t *testing.T, args []string, value string) {
 	t.Helper()
@@ -461,4 +453,10 @@ func indexStr(args []string, value string) int {
 		}
 	}
 	return -1
+}
+
+// buildArgs builds the arguments with hardware decoding and without the
+// cropping option.
+func buildArgs(inputPath, outputPath, outputExt, encoderName string, qualityArgs, deviceArgs []string, videoInfo *types.VideoInfo) []string {
+	return converter.BuildConversionArgs(inputPath, outputPath, outputExt, encoderName, qualityArgs, deviceArgs, videoInfo, true, false)
 }

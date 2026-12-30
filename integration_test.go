@@ -282,13 +282,12 @@ func TestIntegrationConfigBackwardCompat(t *testing.T) {
 	t.Log("Old-style config loaded and GPU defaults applied successfully")
 }
 
-// --- Test 4: FallbackManager non-interactive mode ---
+// --- Test 4: FallbackManager with a GPU error ---
 
-func TestIntegrationFallbackManagerNonInteractive(t *testing.T) {
+func TestIntegrationFallbackManagerGPUError(t *testing.T) {
 	logger := testLogger()
 
-	// Create FallbackManager with interactive=false
-	fm := fallback.NewFallbackManager(false, strings.NewReader(""), logger)
+	fm := fallback.NewFallbackManager(logger)
 
 	// Create a mock GPU encoder that always reports GPU errors
 	mockEnc := &mockGPUEncoder{name: "hevc_nvenc"}
@@ -296,16 +295,13 @@ func TestIntegrationFallbackManagerNonInteractive(t *testing.T) {
 	// Create a mock job stringer
 	job := &mockJobStringer{name: "test_video.mp4"}
 
-	// HandleGPUError should return shouldFallback=true without reading stdin
-	shouldFallback, err := fm.HandleGPUError("No capable devices found", mockEnc, job)
-	if err != nil {
-		t.Fatalf("HandleGPUError returned error: %v", err)
-	}
+	// HandleGPUError should return shouldFallback=true
+	shouldFallback := fm.HandleGPUError("No capable devices found", mockEnc, job)
 	if !shouldFallback {
-		t.Error("HandleGPUError should return true for non-interactive mode with GPU error")
+		t.Error("HandleGPUError should return true for a GPU error")
 	}
 
-	t.Log("FallbackManager correctly auto-fell back in non-interactive mode")
+	t.Log("FallbackManager correctly fell back to the CPU")
 }
 
 // --- Test 5: Benchmark cache round-trip ---
@@ -408,17 +404,14 @@ func TestIntegrationBenchmarkCacheRoundTrip(t *testing.T) {
 func TestIntegrationFallbackManagerNonGPUError(t *testing.T) {
 	logger := testLogger()
 
-	fm := fallback.NewFallbackManager(false, strings.NewReader(""), logger)
+	fm := fallback.NewFallbackManager(logger)
 
 	// Use a real libx265 encoder — its ParseError always returns (false, "")
 	cpuEnc := encoder.NewLibx265Encoder()
 	job := &mockJobStringer{name: "test_video.mp4"}
 
 	// For a CPU encoder, HandleGPUError should return false (not a GPU error)
-	shouldFallback, err := fm.HandleGPUError("some random ffmpeg error", cpuEnc, job)
-	if err != nil {
-		t.Fatalf("HandleGPUError returned error: %v", err)
-	}
+	shouldFallback := fm.HandleGPUError("some random ffmpeg error", cpuEnc, job)
 	if shouldFallback {
 		t.Error("HandleGPUError should return false for CPU encoder (non-GPU error)")
 	}
@@ -589,7 +582,7 @@ func TestIntegrationAV1EndToEndWithVMAF(t *testing.T) {
 		ExecDir:             tmp,
 		SelectedEncoder:     svt,
 		EncoderRegistry:     reg,
-		FallbackManager:     fallback.NewFallbackManager(false, strings.NewReader(""), testLogger()),
+		FallbackManager:     fallback.NewFallbackManager(testLogger()),
 		DB:                  store,
 		UI:                  tui.NewPlain(io.Discard),
 		Stats:               &stats,

@@ -8,6 +8,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **The whole display is available in English and French**: the web pages, the terminal, the reports, the messages of a run and the HTML dashboard. The language follows the system; change it with the EN / FR buttons of the Web UI, **Language** in the main menu, `--lang` or the `language` setting. It is one choice for the whole program, and it applies at once. The command-line help and the technical start-up log stay in English.
+- **License**: Reforge is released under the GNU GPL, version 3. The downloads include the license texts of the libraries it uses (`THIRD_PARTY_LICENSES.txt`).
+
+### Changed
+- **The Web UI answers on this machine only by default** (`127.0.0.1:8300`). A saved `web.listen_addr` is kept. When the address is open to the network and no token is set, Reforge creates a PIN, saves it and shows it in the terminal header.
+- **A GPU encoding failure switches the run to the CPU automatically**, with one log message. The former question froze the terminal UI, because the answer could never reach it.
+- **Files already converted to HEVC are converted again when you choose AV1**, from the original. The HEVC copy is kept. AV1 to HEVC is skipped, and so is a codec that was already tried.
+- **`--non-interactive` asks nothing**: it writes to the source drive unless `default_output_drive` is set, and exits at the end instead of waiting for a key.
+- **Progress leaves out files that need no conversion**, so a re-run starts near 0% and covers only the files to encode. Reforge now analyses the files without waiting for the encoder, to know this early.
+
+### Fixed
+- **A GPU that stops during an encode now switches the run to the CPU**; before, every file failed. The warning about the switch, and other messages from parts started before the conversion screen, now reach the screen and the log.
+- A PC without a visible NVIDIA GPU or driver is reported as such, no longer as "driver too old".
+- `--non-interactive` no longer opens the output folders at the end.
+- The run history of the Web UI shows local time.
+- The log files no longer contain an internal marker.
+- **Truncated and damaged sources are no longer kept as good conversions**: an output that lacks footage fails with `incomplete` and the original is left untouched.
+- **MP4 audio tracks**: with several tracks, each one now gets its own codec option in source order. Previously a file with a DTS track before an AAC track had its tracks swapped.
+- **Web UI batches are never lost** when several are started at the same moment.
+- **The total remaining time** no longer counts skipped files as finished work, which made it far too short on re-runs.
+- **Stray log lines** no longer appear below the terminal UI.
+- **FFmpeg 6** works again: `-apply_cropping` is only used when FFmpeg offers it as a file option (7.1 and later).
+
+### Security
+- The Web UI refuses requests sent by other web sites and, without a token, unknown host names; it locks addresses that guess PINs, no longer runs script hidden in folder names, and keeps the token out of the log. `reforge.json` is readable by its owner only.
+
+### Removed
+- Unused code and the unused settings `mediainfo_path` and `gpu_preset`. Existing config files still load. MediaInfo is not needed.
+
+### Developer
+- User texts go through `internal/i18n` (Go) or the `I18N` dictionaries (Web UI). Tests fail when one language is missing.
+- `Test` workflow, started by hand from the GitHub Actions page.
+
 ---
 
 ## [0.12.5] - 2026-12-23

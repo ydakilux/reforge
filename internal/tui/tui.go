@@ -33,6 +33,10 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"golang.org/x/term"
+
+	"github.com/ydakilux/reforge/internal/i18n"
+	"github.com/ydakilux/reforge/internal/logging"
+	"github.com/ydakilux/reforge/internal/progress"
 )
 
 // ── Styles ────────────────────────────────────────────────────────────────────
@@ -148,10 +152,14 @@ type msgSetConversionStats struct {
 	totalBytes int64 // sum of sizes of all files that will be processed
 }
 
-// msgFileFinished is sent each time a file finishes (converted, skipped, or errored)
-// so the global ETA can be updated from real throughput.
+// msgFileFinished is sent each time an encode ends, whatever its result.
 type msgFileFinished struct {
-	sizeBytes int64 // original file size (0 if unknown)
+	sizeBytes int64 // original size
+}
+
+// msgFileSkipped is sent each time a file turns out not to need encoding.
+type msgFileSkipped struct {
+	sizeBytes int64 // original size
 }
 
 // msgControlState updates the displayed control state (paused / stopping).
@@ -299,11 +307,11 @@ type model struct {
 	onReady func()
 
 	// global ETA tracking
-	etaTotalFiles    int       // total files to process (0 = unknown)
-	etaTotalBytes    int64     // total bytes across all files (0 = unknown)
-	etaDoneFiles     int       // files completed (converted + skipped + errored)
-	etaDoneBytes     int64     // bytes of completed files
-	etaFirstDoneTime time.Time // wall time of first file completion
+	etaTotalFiles int       // files to encode, without skipped ones (0 = unknown)
+	etaTotalBytes int64     // total bytes across all files (0 = unknown)
+	etaDoneFiles  int       // files encoded (or failed while encoding)
+	etaDoneBytes  int64     // bytes of completed files
+	firstJobStart time.Time // when the first encode started
 }
 
 type controlAction int
@@ -441,25 +449,25 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg.String() {
 		case "up", "k":
 			if m.vpReady {
-				m.vp.LineUp(1)
+				m.vp.ScrollUp(1)
 				m.userScrolled = !m.vp.AtBottom()
 			}
 			return m, nil
 		case "down", "j":
 			if m.vpReady {
-				m.vp.LineDown(1)
+				m.vp.ScrollDown(1)
 				m.userScrolled = !m.vp.AtBottom()
 			}
 			return m, nil
 		case "pgup", "b":
 			if m.vpReady {
-				m.vp.HalfViewUp()
+				m.vp.HalfPageUp()
 				m.userScrolled = !m.vp.AtBottom()
 			}
 			return m, nil
 		case "pgdown", "f", " ":
 			if m.vpReady {
-				m.vp.HalfViewDown()
+				m.vp.HalfPageDown()
 				m.userScrolled = !m.vp.AtBottom()
 			}
 			return m, nil
@@ -560,6 +568,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case msgJobStart:
+		if m.firstJobStart.IsZero() {
+			m.firstJobStart = time.Now()
+		}
 		js := &jobState{
 			id:           msg.id,
 			label:        msg.label,
@@ -660,9 +671,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case msgFileFinished:
 		m.etaDoneFiles++
 		m.etaDoneBytes += msg.sizeBytes
-		if m.etaFirstDoneTime.IsZero() {
-			m.etaFirstDoneTime = time.Now()
-		}
+		return m, nil
+
+	case msgFileSkipped:
+		m.etaTotalFiles = max(0, m.etaTotalFiles-1)
+		m.etaTotalBytes = max(0, m.etaTotalBytes-msg.sizeBytes)
 		return m, nil
 	}
 
@@ -676,154 +689,29 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-// globalETA returns the estimated total duration for all files ("~X:XX") or
-// "" when there is not enough data yet.
-//
-// Strategy:
-//  1. If active jobs have meaningful progress (pct > 0), estimate each job's
-//     remaining seconds from its own elapsed/pct ratio, then project queued
-//     files using the average per-job speed and current parallelism.
-//  2. Once files start completing, blend in throughput from completed files
-//     (bytes or count based) for the queued portion — this becomes the dominant
-//     signal as more files finish.
+// globalETA returns the estimated total duration of the run ("~X:XX") or ""
+// when there is not enough data yet.
 func (m model) globalETA() string {
-	if !m.timerActive {
+	if !m.timerActive || m.firstJobStart.IsZero() {
 		return ""
 	}
-
 	now := time.Now()
-	totalElapsed := m.activeDuration(m.timerStart, now)
-
-	// ── gather per-job remaining seconds from active jobs ──────────────────
-	// Only use jobs that have made measurable progress.
-	var totalJobRemainingSeconds float64
-	var validJobs int
-	var avgSecsPerPct float64 // averaged over all active valid jobs
-
+	run := progress.Run{
+		Elapsed:    m.activeDuration(m.firstJobStart, now),
+		TotalFiles: m.etaTotalFiles,
+		DoneFiles:  m.etaDoneFiles,
+		TotalBytes: m.etaTotalBytes,
+		DoneBytes:  m.etaDoneBytes,
+	}
 	for _, js := range m.jobs {
-		if js.pct <= 0 {
-			continue
-		}
-		jobElapsed := m.activeDuration(js.startedAt, now).Seconds()
-		if jobElapsed <= 0 {
-			continue
-		}
-		secsPerPct := jobElapsed / float64(js.pct)
-		remaining := secsPerPct * float64(100-js.pct)
-		totalJobRemainingSeconds += remaining
-		avgSecsPerPct += secsPerPct
-		validJobs++
+		run.Active = append(run.Active, progress.Job{Pct: js.pct, Elapsed: m.activeDuration(js.startedAt, now)})
 	}
-
-	// Not enough data at all.
-	if validJobs == 0 && m.etaDoneFiles == 0 {
+	remaining, ok := progress.Remaining(run)
+	if !ok {
 		return ""
 	}
-
-	parallelism := len(m.jobs)
-	if parallelism < 1 {
-		parallelism = 1
-	}
-
-	if validJobs > 0 {
-		avgSecsPerPct /= float64(validJobs)
-	}
-
-	// ── compute queued files count ─────────────────────────────────────────
-	// etaTotalFiles comes from SetConversionStats. Fallback: use totalFiles
-	// field on any active job (it's the grand total, not per-folder).
-	totalFiles := m.etaTotalFiles
-	if totalFiles == 0 {
-		for _, js := range m.jobs {
-			if js.totalFiles > 0 {
-				totalFiles = js.totalFiles
-				break
-			}
-		}
-	}
-
-	doneFiles := m.etaDoneFiles // fully completed
-	activeFiles := len(m.jobs)  // currently converting
-	queuedFiles := 0
-	if totalFiles > 0 {
-		queuedFiles = totalFiles - doneFiles - activeFiles
-		if queuedFiles < 0 {
-			queuedFiles = 0
-		}
-	}
-
-	// ── remaining time estimate ────────────────────────────────────────────
-	var remainingSecs float64
-
-	if validJobs > 0 {
-		// Active jobs: use their individual ETA (max of active jobs, since they
-		// run in parallel — the slowest one dictates when the batch finishes).
-		maxJobRemaining := 0.0
-		for _, js := range m.jobs {
-			if js.pct <= 0 {
-				continue
-			}
-			jobElapsed := m.activeDuration(js.startedAt, now).Seconds()
-			if jobElapsed <= 0 {
-				continue
-			}
-			r := (jobElapsed / float64(js.pct)) * float64(100-js.pct)
-			if r > maxJobRemaining {
-				maxJobRemaining = r
-			}
-		}
-		remainingSecs = maxJobRemaining
-
-		// Queued files: use avg speed from active jobs.
-		if queuedFiles > 0 && avgSecsPerPct > 0 {
-			secsPerFile := avgSecsPerPct * 100.0
-			queuedSecs := secsPerFile * float64(queuedFiles) / float64(parallelism)
-			remainingSecs += queuedSecs
-		}
-	}
-
-	// ── blend with completion-based throughput once files start finishing ──
-	if m.etaDoneFiles > 0 && !m.etaFirstDoneTime.IsZero() {
-		sinceFirstDone := m.activeDuration(m.etaFirstDoneTime, now).Seconds()
-		if sinceFirstDone > 0 {
-			var completionBasedRemaining float64
-			if m.etaTotalBytes > 0 && m.etaDoneBytes > 0 {
-				bytesPerSec := float64(m.etaDoneBytes) / sinceFirstDone
-				remainingBytes := float64(m.etaTotalBytes - m.etaDoneBytes)
-				// Subtract bytes currently being processed (rough approximation).
-				for _, js := range m.jobs {
-					if js.pct > 0 && m.etaTotalBytes > 0 && totalFiles > 0 {
-						approxJobBytes := float64(m.etaTotalBytes) / float64(totalFiles)
-						remainingBytes -= approxJobBytes * float64(js.pct) / 100.0
-					}
-				}
-				if remainingBytes < 0 {
-					remainingBytes = 0
-				}
-				if bytesPerSec > 0 {
-					completionBasedRemaining = remainingBytes / bytesPerSec
-				}
-			} else if totalFiles > 0 {
-				secPerFile := sinceFirstDone / float64(m.etaDoneFiles)
-				completionBasedRemaining = secPerFile * float64(queuedFiles+activeFiles) / float64(parallelism)
-			}
-
-			// Weight: completion-based grows in influence as more files finish.
-			weight := float64(m.etaDoneFiles) / float64(m.etaDoneFiles+activeFiles+1)
-			remainingSecs = remainingSecs*(1-weight) + completionBasedRemaining*weight
-		}
-	}
-
-	if remainingSecs < 0 {
-		remainingSecs = 0
-	}
-
-	totalEstimate := totalElapsed + time.Duration(remainingSecs*float64(time.Second))
-	if totalEstimate <= 0 {
-		return ""
-	}
-
-	return "~" + fmtDuration(totalEstimate.Round(time.Second))
+	total := m.activeDuration(m.timerStart, now) + remaining
+	return "~" + fmtDuration(total.Round(time.Second))
 }
 
 func (m model) View() string {
@@ -876,9 +764,9 @@ func (m model) renderInner() string {
 	var logLabel string
 	if m.userScrolled && m.vpReady {
 		pct := m.vp.ScrollPercent()
-		logLabel = fmt.Sprintf("Log  %d%%", int(pct*100))
+		logLabel = i18n.T("Log  %d%%", int(pct*100))
 	} else {
-		logLabel = "Log"
+		logLabel = i18n.T("Log")
 	}
 	sep := m.renderSectionSep(logLabel, w)
 	b.WriteString(sep + "\n")
@@ -915,24 +803,24 @@ func (m model) renderControlBar(w int) string {
 	switch {
 	case m.summaryReady:
 		if m.webURL != "" {
-			status = styleLogOK.Render("✓ Done — Web UI still active (add batches in browser) · [Esc/q] Exit")
+			status = styleLogOK.Render(i18n.T("✓ Done — Web UI still active (add batches in browser) · [Esc/q] Exit"))
 		} else {
-			status = styleLogOK.Render("✓ Conversion complete — [Esc/Enter/q] Exit  ↑↓/PgUp/PgDn scroll")
+			status = styleLogOK.Render(i18n.T("✓ Conversion complete — [Esc/Enter/q] Exit  ↑↓/PgUp/PgDn scroll"))
 		}
 	case m.confirmQuit:
-		status = styleLogErr.Render("⚠  Cancel all conversions now?  [y] yes, cancel   [any other key] keep going")
+		status = styleLogErr.Render(i18n.T("⚠  Cancel all conversions now?  [y] yes, cancel   [any other key] keep going"))
 	case m.stopKind == StopKindNow:
-		status = styleLogErr.Render("⛔ Cancelling — waiting for FFmpeg to stop…")
+		status = styleLogErr.Render(i18n.T("⛔ Cancelling — waiting for FFmpeg to stop…"))
 	case m.stopKind == StopKindAfterCurrent:
-		status = styleLogDiscard.Render("⏹  Finishing current files, then stopping…  [q] cancel now")
+		status = styleLogDiscard.Render(i18n.T("⏹  Finishing current files, then stopping…  [q] cancel now"))
 	case m.paused:
-		status = styleTimer.Render("⏸  Paused — [p] resume  [e] " + actHint + "  [s] finish current  [q] cancel")
+		status = styleTimer.Render(i18n.T("⏸  Paused — [p] resume  [e] %s  [s] finish current  [q] cancel", actHint))
 	case m.autoPaused:
-		status = styleLogDiscard.Render(fmt.Sprintf("⏸  Auto-paused (PC in use, resumes after %dm idle) — [p] resume  [e] %s  [q] cancel", mins, actHint))
+		status = styleLogDiscard.Render(i18n.T("⏸  Auto-paused (PC in use, resumes after %dm idle) — [p] resume  [e] %s  [q] cancel", mins, actHint))
 	case m.userScrolled:
-		status = styleMuted.Render("[p] pause  [e] " + actHint + "  [s] finish  [q] cancel  ↑↓ scroll  [G] follow")
+		status = styleMuted.Render(i18n.T("[p] pause  [e] %s  [s] finish  [q] cancel  ↑↓ scroll  [G] follow", actHint))
 	default:
-		status = styleMuted.Render("[p] pause  [e] " + actHint + "  [s] finish current  [q] cancel now  ↑↓ scroll")
+		status = styleMuted.Render(i18n.T("[p] pause  [e] %s  [s] finish current  [q] cancel now  ↑↓ scroll", actHint))
 	}
 	// Pad/truncate to width
 	sw := lipgloss.Width(status)
@@ -972,7 +860,7 @@ func (m model) renderJob(js *jobState, w int) string {
 	// Build the right-hand side first so we can measure its true rendered
 	// width and give the bar exactly the remaining columns.
 	pctStr := stylePct.Render(fmt.Sprintf("%d%%", js.pct))
-	elapsedStr := styleElapsed.Render("elapsed " + fmtDuration(m.jobElapsed(js)))
+	elapsedStr := styleElapsed.Render(i18n.T("elapsed %s", fmtDuration(m.jobElapsed(js))))
 	etaStr := styleETA.Render("ETA " + m.jobETA(js))
 	right := pctStr + "  " + elapsedStr + "  " + etaStr
 	const sep = "  " // gap between bar and right side
@@ -1162,6 +1050,7 @@ type Observer interface {
 	OnStartTimer()
 	OnConversionStats(totalFiles int, totalBytes int64)
 	OnFileFinished(sizeBytes int64)
+	OnFileSkipped(sizeBytes int64)
 	OnJobStart(id uint64, label string, fileNum, totalFiles, heightP int, totalSeconds float64)
 	OnJobProgress(id uint64, pct int)
 	OnJobStage(id uint64, stage string, resetStart bool)
@@ -1360,12 +1249,13 @@ func (u *UI) Wait() {
 
 // ShowSummary appends the summary lines to the TUI log viewport, switches the
 // control bar to "press Enter to exit" mode, and blocks until the user quits
-// (Enter / q / ctrl+c) or the program exits for any other reason.
+// (Enter / q / ctrl+c) or the program exits for any other reason. Without
+// waitForUser it closes the screen at once, for runs started by a script.
 //
 // Call this instead of Wait() when you want the user to read the summary before
 // the alt-screen is torn down.  After ShowSummary returns the alt-screen has
 // been restored and it is safe to print to stdout normally.
-func (u *UI) ShowSummary(lines []string) {
+func (u *UI) ShowSummary(lines []string, waitForUser bool) {
 	u.notify(func(o Observer) { o.OnSummary(lines) })
 	if u.plain {
 		// Plain mode: just print the lines directly.
@@ -1375,6 +1265,9 @@ func (u *UI) ShowSummary(lines []string) {
 		return
 	}
 	u.prog.Send(msgShowSummary{lines: lines})
+	if !waitForUser {
+		u.prog.Quit()
+	}
 	// prog.Run() returns when the program quits (user pressed Enter/q or
 	// tea.Quit was sent).  We already launched it in a goroutine in New(), so
 	// we just wait for that goroutine via the program's built-in wait.
@@ -1401,8 +1294,18 @@ func (u *UI) SetConversionStats(totalFiles int, totalBytes int64) {
 	u.prog.Send(msgSetConversionStats{totalFiles: totalFiles, totalBytes: totalBytes})
 }
 
-// FileFinished notifies the TUI that one file has finished processing
-// (converted, skipped, or errored), updating the global ETA.
+// FileSkipped takes one file that needs no encoding out of the progress and of
+// the global ETA. sizeBytes is its size (0 if unknown).
+func (u *UI) FileSkipped(sizeBytes int64) {
+	u.notify(func(o Observer) { o.OnFileSkipped(sizeBytes) })
+	if u.plain {
+		return
+	}
+	u.prog.Send(msgFileSkipped{sizeBytes: sizeBytes})
+}
+
+// FileFinished notifies the TUI that the encode of one file ended, updating the
+// global ETA.
 // sizeBytes should be the original file size (0 if unknown).
 func (u *UI) FileFinished(sizeBytes int64) {
 	u.notify(func(o Observer) { o.OnFileFinished(sizeBytes) })
@@ -1429,7 +1332,7 @@ func (u *UI) StartJob(label string, fileNum, totalFiles, heightP int, totalSecon
 	id := u.nextID.Add(1)
 	u.notify(func(o Observer) { o.OnJobStart(id, label, fileNum, totalFiles, heightP, totalSeconds) })
 	if u.plain {
-		fmt.Fprintf(u.plainW, "[%d/%d] Converting: %s (%dp)\n", fileNum, totalFiles, label, heightP)
+		fmt.Fprint(u.plainW, i18n.T("[%d/%d] Converting: %s (%dp)\n", fileNum, totalFiles, label, heightP))
 		return id
 	}
 	u.prog.Send(msgJobStart{
@@ -1489,16 +1392,6 @@ func (u *UI) CompleteError(id uint64, summary string) {
 	u.CompleteJob(id, summary, kindError)
 }
 
-// Log appends an informational line to the log area.
-func (u *UI) Log(text string) {
-	u.notify(func(o Observer) { o.OnLog(text) })
-	if u.plain {
-		fmt.Fprintln(u.plainW, text)
-		return
-	}
-	u.prog.Send(msgLog{text: text})
-}
-
 // Writer returns an io.Writer that routes lines into the TUI log panel.
 // Suitable for use as the logrus output writer.
 func (u *UI) Writer() io.Writer {
@@ -1526,16 +1419,8 @@ type tuiWriter struct {
 	plainW io.Writer
 }
 
-// fileOnlyPrefix is a sentinel prepended to log messages that should be written
-// to the log file but NOT displayed in the TUI viewport.  tuiWriter strips the
-// prefix before forwarding and silently drops the line from the TUI.
-const fileOnlyPrefix = "\x00FILEONLY\x00"
-
-// FileOnlyPrefix is the exported sentinel for use by other packages.
-// Prepend it to a logrus message to have it written to the log file only,
-// bypassing the TUI viewport.
-const FileOnlyPrefix = fileOnlyPrefix
-
+// Write implements io.Writer. Lines marked with logging.FileOnlyPrefix are
+// dropped from the screen.
 func (w *tuiWriter) Write(p []byte) (n int, err error) {
 	w.mu.Lock()
 	var emitted []string
@@ -1549,12 +1434,12 @@ func (w *tuiWriter) Write(p []byte) (n int, err error) {
 		line := strings.TrimRight(s[:idx], "\r")
 		w.buf.Reset()
 		w.buf.WriteString(s[idx+1:])
-		if line != "" && !strings.Contains(line, fileOnlyPrefix) {
+		if line != "" && !strings.Contains(line, logging.FileOnlyPrefix) {
 			emitted = append(emitted, line)
 		}
 	}
 	if w.plain {
-		out := strings.ReplaceAll(string(p), fileOnlyPrefix, "")
+		out := strings.ReplaceAll(string(p), logging.FileOnlyPrefix, "")
 		if out != "" && out != "\n" {
 			_, err = w.plainW.Write([]byte(out))
 		}
