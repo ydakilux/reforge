@@ -41,6 +41,7 @@ const (
 	fakeFail     = "fail"      // exits with code 3
 	fakeGPUHang  = "gpu-hang"  // reports a GPU error, then never ends
 	fakeGPUFails = "gpu-fails" // fails with NVENC, works with other encoders
+	fakeCropped  = "cropped"   // the picture is too large when frames stay on the GPU
 )
 
 // TestMain lets the test binary act as FFmpeg, which works on every system.
@@ -70,7 +71,22 @@ func runFakeFFmpeg(mode string, args []string) int {
 	fmt.Fprintln(log, line)
 	log.Close()
 
+	if strings.Contains(line, "-show_streams") { // called as FFprobe
+		width := 1920
+		if data, err := os.ReadFile(output); err == nil && string(data) == "cuda" {
+			width = 1936
+		}
+		fmt.Printf(`{"streams":[{"codec_type":"video","codec_name":"hevc","width":%d,"height":1080}]}`, width)
+		return 0
+	}
+
 	switch mode {
+	case fakeCropped:
+		if strings.Contains(line, "-hwaccel cuda") {
+			write(output, "cuda")
+		} else {
+			write(output, "auto")
+		}
 	case fakeFail:
 		write(output, "partial")
 		return 3

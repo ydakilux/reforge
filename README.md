@@ -602,7 +602,8 @@ After processing, you'll see a comprehensive summary:
 - **Encoder-Specific Quality** - Each encoder gets its own quality normalization (CRF, CQ, QP, global_quality)
 - **Fallback Manager** - GPU error recovery with automatic CPU fallback, kept for the rest of the run
 - **Producer-Consumer Pipeline** - Concurrent file processing with configurable queue size
-- **BLAKE3 Hashing** - Fast file identification (partial or full hash)
+- **BLAKE3 Hashing** - Fast file identification (partial or full hash), saved so that unchanged files are not read again
+- **Frames Kept on the GPU** - NVENC encodes of common sources decode with NVDEC and never copy frames to system memory
 - **SQLite Database** - Centralized conversion cache (`conversions.db` next to executable) with WAL mode
 - **Run History** - Each invocation is a row in `runs`; `run_files` keeps the files each run handled, so older runs keep their file list when a file is processed again
 - **Atomic File Operations** - Safe writes with temp files and rename

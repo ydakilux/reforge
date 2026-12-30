@@ -219,6 +219,8 @@ var french = map[string]string{
 	"Encoder: %s  —  fast encoding, universal compatibility":     "Encodeur : %s  —  rapide, compatible partout",
 	"Encoder: %s  —  maximum space savings at identical quality": "Encodeur : %s  —  gain de place maximal à qualité identique",
 
+	"Encoding %s again without keeping the frames on the GPU: %s": "Nouvel encodage de %s sans garder les images sur le GPU : %s",
+
 	"Ended:    ":                                          "Fin:      ",
 	"Error":                                               "Erreur",
 	"Error generating dashboard: %v\n":                    "Création du tableau de bord impossible : %v\n",

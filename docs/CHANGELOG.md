@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- **Faster NVIDIA encodes**: the decoded frames stay on the GPU instead of passing through system memory. On an RTX 5070 Laptop, a 4K HDR HEVC video took 28% less time, a 4K H.264 video 6% less, and the video, audio and subtitles were identical. Applies to H.264, HEVC and VP9 sources in 4:2:0. Other files, such as rotated ones, are decoded as before, and a file that does not work this way is encoded again the usual way.
+- **Faster re-runs**: the hash of each file is saved with its size and dates, so unchanged files are no longer read again. A changed file is still detected, even if its size and modification date are the same. The first run after the update reads every file once more. Drives without a change time (FAT, exFAT) are read as before.
+
+---
+
+## [0.13.0] - 2026-12-30
+
 ### Added
 - **The whole display is available in English and French**: the web pages, the terminal, the reports, the messages of a run and the HTML dashboard. The language follows the system; change it with the EN / FR buttons of the Web UI, **Language** in the main menu, `--lang` or the `language` setting. It is one choice for the whole program, and it applies at once. The command-line help and the technical start-up log stay in English.
 - **License**: Reforge is released under the GNU GPL, version 3. The downloads include the license texts of the libraries it uses (`THIRD_PARTY_LICENSES.txt`).

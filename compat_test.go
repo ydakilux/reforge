@@ -458,5 +458,5 @@ func indexStr(args []string, value string) int {
 // buildArgs builds the arguments with hardware decoding and without the
 // cropping option.
 func buildArgs(inputPath, outputPath, outputExt, encoderName string, qualityArgs, deviceArgs []string, videoInfo *types.VideoInfo) []string {
-	return converter.BuildConversionArgs(inputPath, outputPath, outputExt, encoderName, qualityArgs, deviceArgs, videoInfo, true, false)
+	return converter.BuildConversionArgs(inputPath, outputPath, outputExt, encoderName, qualityArgs, deviceArgs, videoInfo, converter.DecodeAuto, false)
 }

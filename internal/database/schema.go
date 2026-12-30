@@ -91,3 +91,17 @@ CREATE TABLE IF NOT EXISTS run_concurrency_samples (
 );
 CREATE INDEX IF NOT EXISTS idx_run_concurrency_run_ts ON run_concurrency_samples(run_id, ts);
 `
+
+// createFileHashesSQL remembers the hash of each file with the size and times it
+// had, so that an unchanged file is not read again.
+const createFileHashesSQL = `
+CREATE TABLE IF NOT EXISTS file_hashes (
+    path        TEXT    NOT NULL,
+    partial     INTEGER NOT NULL,
+    size        INTEGER NOT NULL,
+    mod_time    INTEGER NOT NULL,
+    change_time INTEGER NOT NULL,
+    file_hash   TEXT    NOT NULL,
+    PRIMARY KEY (path, partial)
+);
+`

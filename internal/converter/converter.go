@@ -298,10 +298,35 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 	}
 
 	useCodecCrop := ffmpeg.SupportsApplyCropping(ffmpegExe)
-	args := BuildConversionArgs(job.FilePath, tempPath, outputExt, encoderName, qualityArgs, deviceArgs, job.VideoInfo, !c.Config.DisableHWDecode, useCodecCrop)
+	decoding := DecodeAuto
+	if c.Config.DisableHWDecode {
+		decoding = DecodeCPU
+	}
+	runFFmpeg := func(encName string, qArgs, devArgs []string, dec Decoding) (int, string) {
+		args := BuildConversionArgs(job.FilePath, tempPath, outputExt, encName, qArgs, devArgs, job.VideoInfo, dec, useCodecCrop)
+		return ffmpeg.Run(ctx, ffmpegExe, args, job.FilePath, job.DurationSeconds, c.Log, onProgress, registerSuspend)
+	}
 
-	// Run FFmpeg
-	rc, stderrOut := ffmpeg.Run(ctx, ffmpegExe, args, job.FilePath, job.DurationSeconds, c.Log, onProgress, registerSuspend)
+	// Run FFmpeg, with the frames kept on the GPU when possible. If that does not
+	// work, the usual way decides whether the file or the GPU has a problem.
+	var (
+		rc        int
+		stderrOut string
+	)
+	ffprobeExe := config.ResolveExecutable(c.Config.FFprobePath, config.ExeName("ffprobe"), c.ExecDir)
+	keepOnGPU := decoding == DecodeAuto && ffprobeExe != "" && canKeepFramesOnGPU(encoderName, job.VideoInfo, job.FilePath)
+	if keepOnGPU {
+		rc, stderrOut = runFFmpeg(encoderName, qualityArgs, deviceArgs, DecodeKeepOnGPU)
+		if ctx.Err() == nil {
+			if problem := gpuFramesProblem(rc, stderrOut, tempPath, ffprobeExe, job.VideoInfo); problem != "" {
+				c.Log.Info(i18n.T("Encoding %s again without keeping the frames on the GPU: %s", fileName, problem))
+				keepOnGPU = false
+			}
+		}
+	}
+	if !keepOnGPU {
+		rc, stderrOut = runFFmpeg(encoderName, qualityArgs, deviceArgs, decoding)
+	}
 
 	// User-requested stop: FFmpeg was killed, which is not a conversion failure.
 	// Clean up and leave no error record or error count behind.
@@ -339,8 +364,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 				if effectiveCRF > 0 {
 					c.UI.SetJobStage(jobID, fmt.Sprintf("%s q=%d", strings.ToUpper(targetCodec), effectiveCRF), true)
 				}
-				cpuArgs := BuildConversionArgs(job.FilePath, tempPath, outputExt, fbName, cpuQualityArgs, nil, job.VideoInfo, !c.Config.DisableHWDecode, useCodecCrop)
-				rc, stderrOut = ffmpeg.Run(ctx, ffmpegExe, cpuArgs, job.FilePath, job.DurationSeconds, c.Log, onProgress, registerSuspend)
+				rc, stderrOut = runFFmpeg(fbName, cpuQualityArgs, nil, decoding)
 			}
 		}
 	}
@@ -440,7 +464,6 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		// Guard against unexpected container-level cropping (e.g. QuickTime clap):
 		// verify output dimensions match source dimensions when ffprobe is available.
 		if job.Width > 0 && job.Height > 0 {
-			ffprobeExe := config.ResolveExecutable(c.Config.FFprobePath, config.ExeName("ffprobe"), c.ExecDir)
 			if ffprobeExe != "" {
 				if outVI, probeErr := ffmpeg.GetMediaInfo(tempPath, ffprobeExe); probeErr == nil && outVI != nil && outVI.Width > 0 && outVI.Height > 0 {
 					if outVI.Width != job.Width || outVI.Height != job.Height {
@@ -451,7 +474,6 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 			}
 		}
 
-		ffprobeExe := config.ResolveExecutable(c.Config.FFprobePath, config.ExeName("ffprobe"), c.ExecDir)
 		if problem := checkComplete(ctx, job, tempPath, ffprobeExe, stderrOut); problem != "" && ctx.Err() == nil {
 			c.Log.Error(i18n.T("%sRejected output for %s: %s", logging.FileOnlyPrefix, job.FilePath, problem))
 			c.removeTemp(tempPath)
@@ -769,16 +791,17 @@ var hdrColorTransfers = map[string]bool{
 // videoInfo may be nil (e.g. when called from the GPU-fallback path where info
 // is already available on the Job); the function degrades gracefully.
 //
-// hwDecode enables hardware input decoding (-hwaccel auto). applyCroppingCodec
+// decoding selects how the input is decoded. applyCroppingCodec
 // adds `-apply_cropping codec`, which prevents QuickTime clap container
 // cropping on FFmpeg 7.1 and later.
-func BuildConversionArgs(inputPath, outputPath, outputExt, encoderName string, qualityArgs, deviceArgs []string, videoInfo *types.VideoInfo, hwDecode, applyCroppingCodec bool) []string {
+func BuildConversionArgs(inputPath, outputPath, outputExt, encoderName string, qualityArgs, deviceArgs []string, videoInfo *types.VideoInfo, decoding Decoding, applyCroppingCodec bool) []string {
 	args := []string{
 		"-hide_banner", "-y", "-nostats",
 		"-progress", "pipe:1",
 	}
-	if hwDecode {
-		args = append(args, "-hwaccel", "auto")
+	args = append(args, inputDecodingArgs(decoding, deviceArgs)...)
+	if decoding == DecodeKeepOnGPU {
+		qualityArgs = convertOnGPU(qualityArgs)
 	}
 	if applyCroppingCodec {
 		args = append(args, "-apply_cropping", "codec")

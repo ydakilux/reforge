@@ -263,7 +263,7 @@ scan:
 			driveRoot := fileutil.GetDriveRoot(filePath)
 			cfg.Stats.AddTouchedDrive(driveRoot)
 
-			fileHash, err := fileutil.GetFileHash(filePath, cfg.Config.UsePartialHash)
+			fileHash, err := fileHashOf(filePath, cfg)
 			if err != nil {
 				cfg.Log.Warn(i18n.T("Failed to hash %s: %v", filePath, err))
 				cfg.Stats.IncrFilesErrored()
@@ -454,6 +454,37 @@ func alreadyConverted(rec *types.Record, driveRoot, fileHash string, cfg Produce
 		cfg.Log.Warn(i18n.T("Failed to check the history of %s: %v", rec.SourcePath, err))
 	}
 	return tried
+}
+
+// fileHashOf returns the hash of a file, without reading the file when it has
+// not changed since its hash was saved.
+func fileHashOf(filePath string, cfg ProducerConfig) (string, error) {
+	partial := cfg.Config.UsePartialHash
+	if cfg.DB == nil {
+		return fileutil.GetFileHash(filePath, partial)
+	}
+	ctx := context.Background()
+	stamp, reliable := fileutil.GetStamp(filePath)
+	if reliable {
+		known, err := cfg.DB.KnownHash(ctx, filePath, partial, stamp)
+		if err != nil {
+			cfg.Log.Debugf("No saved hash for %s: %v", filePath, err)
+		}
+		if known != "" {
+			return known, nil
+		}
+	}
+	hash, err := fileutil.GetFileHash(filePath, partial)
+	if err != nil || !reliable {
+		return hash, err
+	}
+	// Save the hash only if the file did not change while it was read.
+	if after, ok := fileutil.GetStamp(filePath); ok && after == stamp {
+		if err := cfg.DB.SaveHash(ctx, filePath, partial, stamp, hash); err != nil {
+			cfg.Log.Debugf("Hash of %s not saved: %v", filePath, err)
+		}
+	}
+	return hash, nil
 }
 
 // resolveFFprobeExe finds the ffprobe executable from config or by locating it
