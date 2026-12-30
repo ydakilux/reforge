@@ -1398,8 +1398,8 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
           <input type="number" id="defIdleMinutes" min="1" max="120" value="3">
         </div>
         <div class="field">
-          <label data-i18n="cfg_listen_addr">Adresse / port d'écoute Web (défaut 0.0.0.0:8300)</label>
-          <input type="text" id="defWebListenAddr" placeholder="0.0.0.0:8300">
+          <label data-i18n="cfg_listen_addr">Adresse / port d'écoute Web (défaut 127.0.0.1:8300, 0.0.0.0:8300 = réseau local avec PIN)</label>
+          <input type="text" id="defWebListenAddr" placeholder="127.0.0.1:8300">
         </div>
         <div class="field">
           <label><span data-i18n="cfg_pin_lbl">Code PIN / Token d'accès</span> <span class="muted" id="defAuthStatus"></span></label>
@@ -1609,7 +1609,9 @@ const I18N = {
     cfg_sec3_title: '3. Activité PC & Serveur Web',
     cfg_act_mode: 'Mode d\'activité PC par défaut',
     cfg_idle_mins: 'Délai d\'inactivité avant reprise 100% (min)',
-    cfg_listen_addr: 'Adresse / port d\'écoute Web (défaut 0.0.0.0:8300)',
+    login_wrong: 'Code PIN / Token invalide',
+    login_locked: 'Trop d\'essais incorrects, réessayez plus tard',
+    cfg_listen_addr: 'Adresse / port d\'écoute Web (défaut 127.0.0.1:8300, 0.0.0.0:8300 = réseau local avec PIN)',
     cfg_pin_lbl: 'Code PIN / Token d\'accès',
     cfg_pin_ph: 'Laisser vide pour conserver l\'actuel',
     cfg_web_en: 'Activer le serveur Web automatiquement',
@@ -1772,7 +1774,9 @@ const I18N = {
     cfg_sec3_title: '3. PC Activity & Web Server',
     cfg_act_mode: 'Default PC activity mode',
     cfg_idle_mins: 'Idle delay before resuming 100% (min)',
-    cfg_listen_addr: 'Web listen address / port (default 0.0.0.0:8300)',
+    login_wrong: 'Wrong PIN / token',
+    login_locked: 'Too many wrong attempts, try again later',
+    cfg_listen_addr: 'Web listen address / port (default 127.0.0.1:8300, 0.0.0.0:8300 = local network with PIN)',
     cfg_pin_lbl: 'Access PIN / Token',
     cfg_pin_ph: 'Leave empty to keep current',
     cfg_web_en: 'Enable Web server automatically',
@@ -1939,7 +1943,7 @@ async function submitLogin() {
     body: JSON.stringify({token})
   });
   if (!r.ok) {
-    showToast('Code PIN / Token invalide');
+    showToast(t(r.status === 429 ? 'login_locked' : 'login_wrong'));
     return;
   }
   document.getElementById('authModal').classList.remove('open');
@@ -2309,12 +2313,11 @@ function renderQueueFilesTable(qFiles, totalWaiting) {
 
   const html = groups.map(g => {
     const isCollapsed = collapsedQueueFolders.has(g.folder);
-    const folderArg = JSON.stringify(g.folder).replace(/"/g, '&quot;');
     const activePill = g.activeCount > 0
       ? '<span class="badge b-av1" style="margin-left:0.35rem;">' + esc(t('status_active')) + ' ×' + g.activeCount + '</span>'
       : '';
     const removeFolderBtn = g.waitingCount > 0
-      ? '<button type="button" class="btn btn-sm btn-danger" onclick="event.stopPropagation(); removeQueueFolder(' + folderArg + ')">' + esc(t('btn_remove_folder')) + '</button>'
+      ? '<button type="button" class="btn btn-sm btn-danger" data-qfolder="' + esc(g.folder) + '" onclick="event.stopPropagation(); removeQueueFolder(this.dataset.qfolder)">' + esc(t('btn_remove_folder')) + '</button>'
       : '';
 
     const rows = g.files.map(f => {
@@ -2343,7 +2346,7 @@ function renderQueueFilesTable(qFiles, totalWaiting) {
     }).join('');
 
     return '<div class="rf-folder-card' + (isCollapsed ? ' collapsed' : '') + '" data-qfolder="' + esc(g.folder) + '">' +
-      '<div class="rf-folder-hdr" onclick="toggleQueueFolder(' + folderArg + ')">' +
+      '<div class="rf-folder-hdr" onclick="toggleQueueFolder(this.parentElement.dataset.qfolder)">' +
         '<div class="rf-folder-row1">' +
           '<div class="rf-folder-title"><span class="run-folder-caret">▾</span>' + folderSVG +
             '<span class="rf-folder-name">' + esc(g.label) + '</span>' +
@@ -2636,7 +2639,7 @@ async function loadDefaultConfig(prefillLaunchOnly) {
     document.getElementById('defActivityMode').value = c.activityMode || 'eco';
     document.getElementById('defIdleMinutes').value = c.idleMinutes || 3;
     document.getElementById('defWebEnabled').checked = !!c.webEnabled;
-    document.getElementById('defWebListenAddr').value = c.webListenAddr || '0.0.0.0:8300';
+    document.getElementById('defWebListenAddr').value = c.webListenAddr || '127.0.0.1:8300';
     document.getElementById('defNewAuthToken').value = '';
     document.getElementById('defClearAuthToken').checked = false;
     document.getElementById('defAuthStatus').textContent = c.hasAuthToken ? '(PIN configuré)' : '(aucun PIN)';
@@ -2773,9 +2776,9 @@ async function browsePath(path) {
       box.innerHTML = '<div class="muted" style="padding:0.6rem;">' + esc(t('no_subdirs')) + '</div>';
     } else {
       box.innerHTML = d.subdirs.map(sub =>
-        '<div class="dir-item" onclick="browsePath(' + JSON.stringify(sub.path).replace(/"/g, '&quot;') + ')">' +
+        '<div class="dir-item" data-path="' + esc(sub.path) + '" onclick="browsePath(this.dataset.path)">' +
           '<span>📁 ' + esc(sub.name) + '</span>' +
-          '<button class="btn btn-sm" onclick="event.stopPropagation(); addPath(' + JSON.stringify(sub.path).replace(/"/g, '&quot;') + ')">+ ' + esc(t('btn_add')) + '</button>' +
+          '<button class="btn btn-sm" data-path="' + esc(sub.path) + '" onclick="event.stopPropagation(); addPath(this.dataset.path)">+ ' + esc(t('btn_add')) + '</button>' +
         '</div>'
       ).join('');
     }

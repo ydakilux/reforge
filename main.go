@@ -88,7 +88,7 @@ func main() {
 		dbPath         = flag.String("db-path", "", "Path to SQLite database (default: conversions.db next to executable)")
 		webFlag        = flag.Bool("web", false, "Enable embedded HTTP/SSE remote control server during conversion")
 		noWebFlag      = flag.Bool("no-web", false, "Disable embedded HTTP/SSE remote control server for this run")
-		webAddrFlag    = flag.String("web-addr", "", "Listen address for the embedded Web UI (default: 0.0.0.0:8300)")
+		webAddrFlag    = flag.String("web-addr", "", "Listen address for the embedded Web UI (default: 127.0.0.1:8300, this machine only; 0.0.0.0:8300 opens it to the network with a PIN)")
 		webTokenFlag   = flag.String("web-token", "", "Optional PIN or Bearer token required to access the Web UI")
 		activityFlag   = flag.String("activity-mode", "", "Behaviour when the PC is in use: eco (low priority, 1 job), pause (suspend), off (always 100%). Default: config / eco")
 		idleFlag       = flag.Int("idle-minutes", 0, "Minutes of keyboard/mouse inactivity before restoring full speed (default: config / 3)")

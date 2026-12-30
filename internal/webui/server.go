@@ -3,7 +3,6 @@ package webui
 import (
 	"compress/gzip"
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -123,20 +122,22 @@ func ConfigToDTO(cfg types.Config) ConfigDTO {
 
 // ServerConfig configures the embedded Web UI HTTP/SSE server.
 type ServerConfig struct {
-	ListenAddr       string
-	AuthToken        string
-	Hub              *Hub
-	StoreProvider    func() (database.Store, func(), error)
-	DrivesProvider   func() []DriveEntry
-	VideoExtensions  []string
-	OnControl          func(action string) error
-	OnStartRun         func(req StartRunRequest) error
+	ListenAddr      string
+	AuthToken       string
+	Hub             *Hub
+	StoreProvider   func() (database.Store, func(), error)
+	DrivesProvider  func() []DriveEntry
+	VideoExtensions []string
+	OnControl       func(action string) error
+	// OnStartRun starts req, or queues it behind the active run and returns the
+	// queued batch.
+	OnStartRun         func(req StartRunRequest) (*QueuedBatch, error)
 	OnRemoveQueueItems func(fileNums []int)
 	OnActivityConfig   func(mode string, idleMinutes int) (activity.Status, error)
-	OnGetConfig      func() (types.Config, error)
-	OnSaveConfig     func(dto ConfigDTO) (types.Config, bool, error)
-	OnRunAdvisor     func(ctx context.Context) (*AdvisorReport, error)
-	Logger           *logrus.Logger
+	OnGetConfig        func() (types.Config, error)
+	OnSaveConfig       func(dto ConfigDTO) (types.Config, bool, error)
+	OnRunAdvisor       func(ctx context.Context) (*AdvisorReport, error)
+	Logger             *logrus.Logger
 }
 
 // Server hosts the embedded HTTP + SSE remote monitoring and control interface.
@@ -145,6 +146,7 @@ type Server struct {
 	listener net.Listener
 	httpSrv  *http.Server
 	extMap   map[string]bool
+	limiter  *loginLimiter
 }
 
 // NewServer constructs and binds a new Web UI Server on cfg.ListenAddr.
@@ -152,7 +154,7 @@ type Server struct {
 func NewServer(cfg ServerConfig) (*Server, error) {
 	addr := strings.TrimSpace(cfg.ListenAddr)
 	if addr == "" {
-		addr = "0.0.0.0:8300"
+		addr = cfgpkg.DefaultWebListenAddr
 	}
 	cfg.ListenAddr = addr
 
@@ -175,6 +177,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		cfg:      cfg,
 		listener: ln,
 		extMap:   extMap,
+		limiter:  newLoginLimiter(),
 	}
 
 	mux := http.NewServeMux()
@@ -200,7 +203,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	mux.HandleFunc("/api/fs/list", s.requireAuth(s.handleFSList))
 
 	s.httpSrv = &http.Server{
-		Handler:           s.securityHeaders(s.timingMiddleware(gzipMiddleware(mux))),
+		Handler:           s.securityHeaders(s.checkHost(http.NewCrossOriginProtection().Handler(s.timingMiddleware(gzipMiddleware(mux))))),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -288,36 +291,10 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) isAuthenticated(r *http.Request) bool {
-	expected := s.cfg.AuthToken
-	if expected == "" {
-		return true
-	}
-	check := func(candidate string) bool {
-		if len(candidate) != len(expected) {
-			return false
-		}
-		return subtle.ConstantTimeCompare([]byte(candidate), []byte(expected)) == 1
-	}
-
-	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
-		if check(strings.TrimPrefix(auth, "Bearer ")) {
-			return true
-		}
-	}
-	if c, err := r.Cookie(authCookieName); err == nil && check(c.Value) {
-		return true
-	}
-	if q := r.URL.Query().Get("token"); q != "" && check(q) {
-		return true
-	}
-	return false
-}
-
 func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.isAuthenticated(r) {
-			writeJSONError(w, http.StatusUnauthorized, "authentication required")
+			s.refuseUnauthenticated(w, r, "authentication required")
 			return
 		}
 		next(w, r)
@@ -343,12 +320,9 @@ func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	if s.cfg.AuthToken != "" {
-		if len(body.Token) != len(s.cfg.AuthToken) ||
-			subtle.ConstantTimeCompare([]byte(body.Token), []byte(s.cfg.AuthToken)) != 1 {
-			writeJSONError(w, http.StatusUnauthorized, "invalid token or PIN")
-			return
-		}
+	if s.cfg.AuthToken != "" && (s.limiter.locked(clientIP(r)) || !s.tokenMatches(r, body.Token)) {
+		s.refuseUnauthenticated(w, r, "invalid token or PIN")
+		return
 	}
 	isHTTPS := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 	http.SetCookie(w, &http.Cookie{
@@ -765,23 +739,16 @@ func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if s.cfg.Hub != nil && s.cfg.Hub.IsBusy() {
-		b := s.cfg.Hub.EnqueueBatch(req)
-		writeJSON(w, http.StatusAccepted, map[string]interface{}{
-			"ok":      true,
-			"queued":  true,
-			"batchId": b.ID,
-		})
-		return
-	}
-	if err := s.cfg.OnStartRun(req); err != nil {
+	queued, err := s.cfg.OnStartRun(req)
+	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]interface{}{
-		"ok":     true,
-		"queued": false,
-	})
+	resp := map[string]interface{}{"ok": true, "queued": queued != nil}
+	if queued != nil {
+		resp["batchId"] = queued.ID
+	}
+	writeJSON(w, http.StatusAccepted, resp)
 }
 
 func (s *Server) withStore(w http.ResponseWriter, r *http.Request, fn func(store database.Store)) {
@@ -1023,10 +990,10 @@ func (s *Server) timingMiddleware(next http.Handler) http.Handler {
 		}
 		if dur >= 250*time.Millisecond {
 			s.cfg.Logger.Warnf("WEB SLOW: %s %s -> %d (%d B) in %v [remote=%s]",
-				r.Method, r.URL.RequestURI(), sw.status, sw.bytes, dur.Round(time.Millisecond), r.RemoteAddr)
+				r.Method, r.URL.Path, sw.status, sw.bytes, dur.Round(time.Millisecond), r.RemoteAddr)
 		} else {
 			s.cfg.Logger.Debugf("WEB HTTP: %s %s -> %d (%d B) in %v",
-				r.Method, r.URL.RequestURI(), sw.status, sw.bytes, dur.Round(time.Millisecond))
+				r.Method, r.URL.Path, sw.status, sw.bytes, dur.Round(time.Millisecond))
 		}
 	})
 }

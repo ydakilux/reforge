@@ -235,13 +235,14 @@ func SaveConfig(path string, cfg types.Config) error {
 }
 
 // writeConfig serialises cfg to path atomically (write to .tmp then rename).
+// Only the owner may read the file: it can hold the web token and the Seq API key.
 func writeConfig(path string, cfg types.Config) error {
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0644); err != nil {
+	if err := os.WriteFile(tmp, data, 0600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)
@@ -296,7 +297,8 @@ func ApplyGPUDefaults(cfg *types.Config) {
 }
 
 // DefaultWebListenAddr is the default TCP bind address for the remote Web UI server.
-const DefaultWebListenAddr = "0.0.0.0:8300"
+// It is reachable from this machine only; use 0.0.0.0 to open it to the network.
+const DefaultWebListenAddr = "127.0.0.1:8300"
 
 // ApplyWebDefaults ensures Web.ListenAddr has a valid default when empty.
 func ApplyWebDefaults(cfg *types.Config) {

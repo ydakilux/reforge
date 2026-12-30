@@ -115,6 +115,7 @@ type App struct {
 	webHub          *webui.Hub
 	webSrv          *webui.Server
 	remoteActive    *activeHeadlessRun
+	mainRunReserved bool // this run holds remoteActive's reservation
 	activity        *activityBridge
 	pipelineMu      sync.RWMutex
 	pipeline        *pipeline.Pipeline // stored so the TUI control callback can call Stop()
@@ -160,6 +161,9 @@ func (a *App) startCompanionWebServer() {
 	if !a.config.Web.Enabled || a.opts.NoWeb {
 		return
 	}
+	if err := ensureWebToken(&a.config, a.configFilePath); err != nil {
+		a.log.Warnf("Could not %v; the Web UI PIN is valid for this run only", err)
+	}
 	a.webHub = webui.NewHub(AppVersion, "companion")
 	a.webHub.SetCapabilities(webui.CapabilitiesInfo{
 		BestHEVC: a.bestHEVCEncoder,
@@ -174,6 +178,8 @@ func (a *App) startCompanionWebServer() {
 	ffmpegExe := cfgpkg.ResolveExecutable(a.config.FFmpegPath, cfgpkg.ExeName("ffmpeg"), a.execDir)
 	cfgStore := newLiveConfigStore(a.configFilePath, a.config, a.activity)
 
+	remoteActive.reserveForMainRun()
+	a.mainRunReserved = true
 	srv, err := startServerWithFallback(webui.ServerConfig{
 		ListenAddr:       a.config.Web.ListenAddr,
 		AuthToken:        a.config.Web.AuthToken,
@@ -214,33 +220,13 @@ func (a *App) startCompanionWebServer() {
 				ctrl.SkipFiles(fileNums)
 			}
 		},
-		OnStartRun: func(req webui.StartRunRequest) error {
+		OnStartRun: func(req webui.StartRunRequest) (*webui.QueuedBatch, error) {
 			if err := cfgpkg.ValidateEncoder(req.Encoder); err != nil {
-				return err
+				return nil, err
 			}
-			remoteActive.mu.Lock()
-			if remoteActive.busy {
-				remoteActive.mu.Unlock()
-				return fmt.Errorf("a remote conversion run is already active")
-			}
-			remoteActive.mu.Unlock()
-			latestCfg, _ := cfgStore.get()
-			go runHeadlessBatch(
-				context.Background(),
-				a.execDir,
-				a.configFilePath,
-				latestCfg,
-				ffmpegExe,
-				a.bestHEVCEncoder,
-				a.bestAV1Encoder,
-				a.qualityCaps,
-				a.borrowStoreForWeb,
-				a.webHub,
-				remoteActive,
-				a.ui.Writer(),
-				req,
-			)
-			return nil
+			return remoteActive.startOrQueue(a.webHub, req, func() {
+				go a.newBatchRunner(cfgStore.get).runAll(req)
+			}), nil
 		},
 		Logger: a.log,
 	}, a.log)
@@ -264,7 +250,39 @@ func (a *App) startCompanionWebServer() {
 	a.log.Infof("Web UI server listening on: %s", strings.Join(srv.DisplayURLs(), ", "))
 }
 
+// newBatchRunner returns a runner for batches requested through the Web UI
+// that accompanies this conversion.
+func (a *App) newBatchRunner(config func() (types.Config, error)) *batchRunner {
+	return &batchRunner{
+		ctx:           context.Background(),
+		execDir:       a.execDir,
+		cfgPath:       a.configFilePath,
+		config:        config,
+		ffmpegExe:     cfgpkg.ResolveExecutable(a.config.FFmpegPath, cfgpkg.ExeName("ffmpeg"), a.execDir),
+		bestHEVC:      a.bestHEVCEncoder,
+		bestAV1:       a.bestAV1Encoder,
+		qCaps:         a.qualityCaps,
+		storeProvider: a.borrowStoreForWeb,
+		hub:           a.webHub,
+		active:        a.remoteActive,
+		logDest:       a.ui.Writer(),
+	}
+}
+
+// finishMainRun ends the terminal run's hold on the converter. With drain, it
+// first runs the batches queued through the Web UI. Later calls do nothing.
+func (a *App) finishMainRun(drain bool) {
+	if !a.mainRunReserved {
+		return
+	}
+	a.mainRunReserved = false
+	if req, ok := a.remoteActive.nextOrRelease(a.webHub, drain); ok {
+		a.newBatchRunner(func() (types.Config, error) { return a.config, nil }).runAll(req)
+	}
+}
+
 func (a *App) stopWebServer() {
+	a.finishMainRun(false)
 	if a.remoteActive != nil {
 		a.remoteActive.mu.Lock()
 		busy := a.remoteActive.busy
@@ -424,7 +442,11 @@ func (a *App) runSetupPhase() (setupResult, error) {
 		a.ui.SetObserver(a.webHub)
 	}
 	if a.webSrv != nil {
-		a.ui.SetWebURL(a.webSrv.PrimaryURL())
+		label := a.webSrv.PrimaryURL()
+		if a.config.Web.AuthToken != "" {
+			label += "  PIN " + a.config.Web.AuthToken
+		}
+		a.ui.SetWebURL(label)
 	}
 	a.activity.setUI(a.ui)
 	a.log.Infof("TUI interface initialized (%v elapsed)", time.Since(tuiInitStart))
@@ -563,6 +585,10 @@ func (a *App) runConversionPhase(sr setupResult) error {
 	a.store = store
 	a.storeMu.Unlock()
 	a.stats.TouchedDrives = make(map[string]bool)
+	defer func() {
+		cancelled := a.pipelineCtrl != nil && a.pipelineCtrl.Mode() == pipeline.StopModeNow
+		a.finishMainRun(!cancelled)
+	}()
 
 	// Create the run row up front so its id can be attached to every
 	// conversion record written by the converter. Failure to create the row
@@ -715,31 +741,6 @@ func (a *App) runConversionPhase(sr setupResult) error {
 	if a.webHub != nil {
 		cancelled := a.pipelineCtrl != nil && a.pipelineCtrl.Mode() == pipeline.StopModeNow
 		a.webHub.FinishRun(cancelled)
-		// If the user queued additional batches via the Web UI while this run was active,
-		// drain them automatically now!
-		if !cancelled && a.webSrv != nil {
-			if nextBatch, ok := a.webHub.PopNextBatch(); ok {
-				ffmpegExe := cfgpkg.ResolveExecutable(a.config.FFmpegPath, cfgpkg.ExeName("ffmpeg"), a.execDir)
-				if a.remoteActive == nil {
-					a.remoteActive = &activeHeadlessRun{}
-				}
-				runHeadlessBatch(
-					context.Background(),
-					a.execDir,
-					a.configFilePath,
-					a.config,
-					ffmpegExe,
-					a.bestHEVCEncoder,
-					a.bestAV1Encoder,
-					a.qualityCaps,
-					a.borrowStoreForWeb,
-					a.webHub,
-					a.remoteActive,
-					a.ui.Writer(),
-					nextBatch.Request,
-				)
-			}
-		}
 	}
 
 	return nil

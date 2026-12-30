@@ -176,4 +176,3 @@ func activityBadge(st activity.Status) string {
 		return "eco"
 	}
 }
-
