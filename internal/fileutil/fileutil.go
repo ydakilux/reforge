@@ -73,26 +73,6 @@ func GetParentFolderName(filePath, driveRoot string) string {
 	return filepath.Base(dir)
 }
 
-// GetRelativePath returns the path from driveRoot to the file's directory.
-// Returns "ROOT" when the file sits directly on the drive.
-// Currently only exercised by tests; kept for potential future use.
-func GetRelativePath(filePath, driveRoot string) string {
-	dir := filepath.Dir(filePath)
-
-	driveRoot = filepath.Clean(driveRoot)
-	dir = filepath.Clean(dir)
-
-	if dir == driveRoot {
-		return "ROOT"
-	}
-
-	relPath, err := filepath.Rel(driveRoot, dir)
-	if err != nil {
-		return filepath.Base(dir)
-	}
-	return filepath.Clean(relPath)
-}
-
 // SanitizeFolderName replaces Windows-invalid characters in each path segment
 // with underscores while preserving path separators.
 func SanitizeFolderName(name string) string {

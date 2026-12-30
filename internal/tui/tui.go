@@ -441,25 +441,25 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg.String() {
 		case "up", "k":
 			if m.vpReady {
-				m.vp.LineUp(1)
+				m.vp.ScrollUp(1)
 				m.userScrolled = !m.vp.AtBottom()
 			}
 			return m, nil
 		case "down", "j":
 			if m.vpReady {
-				m.vp.LineDown(1)
+				m.vp.ScrollDown(1)
 				m.userScrolled = !m.vp.AtBottom()
 			}
 			return m, nil
 		case "pgup", "b":
 			if m.vpReady {
-				m.vp.HalfViewUp()
+				m.vp.HalfPageUp()
 				m.userScrolled = !m.vp.AtBottom()
 			}
 			return m, nil
 		case "pgdown", "f", " ":
 			if m.vpReady {
-				m.vp.HalfViewDown()
+				m.vp.HalfPageDown()
 				m.userScrolled = !m.vp.AtBottom()
 			}
 			return m, nil
@@ -1487,16 +1487,6 @@ func (u *UI) CompleteDiscard(id uint64, summary string) {
 // CompleteError is a helper for errored files.
 func (u *UI) CompleteError(id uint64, summary string) {
 	u.CompleteJob(id, summary, kindError)
-}
-
-// Log appends an informational line to the log area.
-func (u *UI) Log(text string) {
-	u.notify(func(o Observer) { o.OnLog(text) })
-	if u.plain {
-		fmt.Fprintln(u.plainW, text)
-		return
-	}
-	u.prog.Send(msgLog{text: text})
 }
 
 // Writer returns an io.Writer that routes lines into the TUI log panel.

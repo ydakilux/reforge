@@ -188,7 +188,6 @@ func CreateDefaultConfig(path string) (types.Config, error) {
 		MaxParallelJobs:    1,
 		ExpressSetup:       true,
 		DefaultOutputDrive: "",
-		MediaInfoPath:      defaultMediaInfoPath(),
 		FFmpegPath:         defaultFFmpegPath(),
 		FFprobePath:        "",
 		TempDirectory:      "",
@@ -209,15 +208,6 @@ func CreateDefaultConfig(path string) (types.Config, error) {
 		return types.Config{}, err
 	}
 	return cfg, nil
-}
-
-// defaultMediaInfoPath returns the platform-appropriate default MediaInfo path.
-// Returns an empty string on non-Windows so the tool falls back to PATH lookup.
-func defaultMediaInfoPath() string {
-	if runtime.GOOS == "windows" {
-		return `MediaInfo_CLI_24.04_Windows_x64\MediaInfo.exe`
-	}
-	return "" // rely on PATH: mediainfo
 }
 
 // defaultFFmpegPath returns the platform-appropriate default ffmpeg path.

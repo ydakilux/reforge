@@ -273,10 +273,8 @@ func SetupEarlyLogging(logLevel string, console *ConsoleGate, execDir ...string)
 
 		real, cleanup := SetupLogging(serverURL, apiKey, logLevel, execDir, seqEnabled, consoleWriter)
 
-		if mw, ok := real.Out.(io.Writer); ok {
-			if err := buf.Flush(mw); err != nil {
-				real.Warnf("Failed to flush early log buffer: %v", err)
-			}
+		if err := buf.Flush(real.Out); err != nil {
+			real.Warnf("Failed to flush early log buffer: %v", err)
 		}
 
 		return real, cleanup

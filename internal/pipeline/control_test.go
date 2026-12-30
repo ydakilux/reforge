@@ -179,53 +179,53 @@ func TestRegisterMultipleSuspendFns(t *testing.T) {
 	}
 }
 
-// ── CheckPause (blocking) ─────────────────────────────────────────────────────
+// ── AcquireWorkerTurn (blocking) ─────────────────────────────────────────────────────
 
-func TestCheckPauseReturnsTrueWhenNotPaused(t *testing.T) {
+func TestAcquireWorkerTurnReturnsTrueWhenNotPaused(t *testing.T) {
 	c := NewController()
 	done := make(chan bool, 1)
-	go func() { done <- c.CheckPause() }()
+	go func() { done <- c.AcquireWorkerTurn() }()
 	select {
 	case result := <-done:
 		if !result {
-			t.Error("CheckPause should return true when not paused or stopped")
+			t.Error("AcquireWorkerTurn should return true when not paused or stopped")
 		}
 	case <-time.After(500 * time.Millisecond):
-		t.Fatal("CheckPause blocked unexpectedly on non-paused controller")
+		t.Fatal("AcquireWorkerTurn blocked unexpectedly on non-paused controller")
 	}
 }
 
-func TestCheckPauseReturnsFalseAfterStopAfterCurrent(t *testing.T) {
+func TestAcquireWorkerTurnReturnsFalseAfterStopAfterCurrent(t *testing.T) {
 	c := NewController()
 	c.StopAfterCurrent()
 	done := make(chan bool, 1)
-	go func() { done <- c.CheckPause() }()
+	go func() { done <- c.AcquireWorkerTurn() }()
 	select {
 	case result := <-done:
 		if result {
-			t.Error("CheckPause should return false after StopAfterCurrent")
+			t.Error("AcquireWorkerTurn should return false after StopAfterCurrent")
 		}
 	case <-time.After(500 * time.Millisecond):
-		t.Fatal("CheckPause blocked after StopAfterCurrent")
+		t.Fatal("AcquireWorkerTurn blocked after StopAfterCurrent")
 	}
 }
 
-func TestCheckPauseReturnsFalseAfterStopNow(t *testing.T) {
+func TestAcquireWorkerTurnReturnsFalseAfterStopNow(t *testing.T) {
 	c := NewController()
 	c.StopNow()
 	done := make(chan bool, 1)
-	go func() { done <- c.CheckPause() }()
+	go func() { done <- c.AcquireWorkerTurn() }()
 	select {
 	case result := <-done:
 		if result {
-			t.Error("CheckPause should return false after StopNow")
+			t.Error("AcquireWorkerTurn should return false after StopNow")
 		}
 	case <-time.After(500 * time.Millisecond):
-		t.Fatal("CheckPause blocked after StopNow")
+		t.Fatal("AcquireWorkerTurn blocked after StopNow")
 	}
 }
 
-func TestCheckPauseBlocksWhilePaused(t *testing.T) {
+func TestAcquireWorkerTurnBlocksWhilePaused(t *testing.T) {
 	c := NewController()
 	c.Pause()
 
@@ -233,16 +233,16 @@ func TestCheckPauseBlocksWhilePaused(t *testing.T) {
 	done := make(chan bool, 1)
 	go func() {
 		close(started)
-		done <- c.CheckPause()
+		done <- c.AcquireWorkerTurn()
 	}()
 
 	<-started
-	// Give goroutine time to block inside CheckPause
+	// Give goroutine time to block inside AcquireWorkerTurn
 	time.Sleep(60 * time.Millisecond)
 
 	select {
 	case <-done:
-		t.Fatal("CheckPause should still be blocking while paused")
+		t.Fatal("AcquireWorkerTurn should still be blocking while paused")
 	default:
 		// Good — still blocked
 	}
@@ -251,14 +251,14 @@ func TestCheckPauseBlocksWhilePaused(t *testing.T) {
 	select {
 	case result := <-done:
 		if !result {
-			t.Error("CheckPause should return true after Resume")
+			t.Error("AcquireWorkerTurn should return true after Resume")
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("CheckPause did not unblock after Resume")
+		t.Fatal("AcquireWorkerTurn did not unblock after Resume")
 	}
 }
 
-func TestCheckPauseUnblocksOnStopNow(t *testing.T) {
+func TestAcquireWorkerTurnUnblocksOnStopNow(t *testing.T) {
 	c := NewController()
 	c.Pause()
 
@@ -266,7 +266,7 @@ func TestCheckPauseUnblocksOnStopNow(t *testing.T) {
 	done := make(chan bool, 1)
 	go func() {
 		close(started)
-		done <- c.CheckPause()
+		done <- c.AcquireWorkerTurn()
 	}()
 
 	<-started
@@ -276,10 +276,10 @@ func TestCheckPauseUnblocksOnStopNow(t *testing.T) {
 	select {
 	case result := <-done:
 		if result {
-			t.Error("CheckPause should return false after StopNow unblocks it")
+			t.Error("AcquireWorkerTurn should return false after StopNow unblocks it")
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("CheckPause did not unblock after StopNow")
+		t.Fatal("AcquireWorkerTurn did not unblock after StopNow")
 	}
 }
 
@@ -293,18 +293,20 @@ func TestConcurrentPauseResume(t *testing.T) {
 
 	stopFlag := atomic.Bool{}
 
-	// Separate goroutine calling CheckPause in a loop
+	// Separate goroutine calling AcquireWorkerTurn in a loop
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		for !stopFlag.Load() {
-			// non-blocking: only call CheckPause if not stopped
+			// non-blocking: only call AcquireWorkerTurn if not stopped
 			c.mu.Lock()
 			paused := c.paused
 			stopped := c.stopped
 			c.mu.Unlock()
 			if paused && !stopped {
-				c.CheckPause()
+				if c.AcquireWorkerTurn() {
+					c.ReleaseWorkerTurn()
+				}
 			}
 			time.Sleep(time.Microsecond)
 		}
@@ -325,7 +327,7 @@ func TestConcurrentPauseResume(t *testing.T) {
 	opWg.Wait()
 
 	stopFlag.Store(true)
-	// Ensure CheckPause goroutine is not blocked
+	// Ensure AcquireWorkerTurn goroutine is not blocked
 	c.StopNow()
 	wg.Wait()
 }
@@ -350,11 +352,12 @@ func TestConcurrentRegisterUnregister(t *testing.T) {
 
 // ── Benchmark ─────────────────────────────────────────────────────────────────
 
-func BenchmarkCheckPauseUncontested(b *testing.B) {
+func BenchmarkAcquireWorkerTurnUncontested(b *testing.B) {
 	c := NewController()
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
-			c.CheckPause()
+			c.AcquireWorkerTurn()
+			c.ReleaseWorkerTurn()
 		}
 	})
 }
@@ -392,9 +395,9 @@ func TestAutoPausePreservesManualPause(t *testing.T) {
 
 	// 1. Auto-pause suspends active processes.
 	c.SetAutoPaused(true)
-	if !c.IsPaused() || !c.IsAutoPaused() || c.IsManualPaused() {
+	if !c.IsPaused() || !c.autoPaused || c.paused {
 		t.Fatalf("unexpected state after SetAutoPaused(true): paused=%v auto=%v manual=%v",
-			c.IsPaused(), c.IsAutoPaused(), c.IsManualPaused())
+			c.IsPaused(), c.autoPaused, c.paused)
 	}
 	if len(events) != 1 || !events[0] {
 		t.Fatalf("expected suspend(true), got %v", events)
@@ -402,11 +405,11 @@ func TestAutoPausePreservesManualPause(t *testing.T) {
 
 	// 2. Manual pause while already auto-paused must keep manual pause sticky when PC goes idle.
 	c.Pause()
-	if !c.IsManualPaused() {
-		t.Fatal("expected IsManualPaused() == true after Pause()")
+	if !c.paused {
+		t.Fatal("expected a manual pause after Pause()")
 	}
 	c.SetAutoPaused(false)
-	if !c.IsPaused() || !c.IsManualPaused() {
+	if !c.IsPaused() || !c.paused {
 		t.Fatal("clearing auto-pause must NOT clear an explicit manual Pause()")
 	}
 	if len(events) != 1 {
@@ -415,7 +418,7 @@ func TestAutoPausePreservesManualPause(t *testing.T) {
 
 	// 3. Explicit Resume clears manual pause and unsuspends processes.
 	c.Resume()
-	if c.IsPaused() || c.IsManualPaused() || c.IsAutoPaused() {
+	if c.IsPaused() || c.paused || c.autoPaused {
 		t.Fatal("expected controller fully resumed after Resume()")
 	}
 	if len(events) != 2 || events[1] != false {
@@ -426,8 +429,8 @@ func TestAutoPausePreservesManualPause(t *testing.T) {
 func TestEcoThrottledCapsWorkersToOne(t *testing.T) {
 	c := NewController()
 	c.SetEcoThrottled(true)
-	if !c.IsEcoThrottled() {
-		t.Fatal("expected IsEcoThrottled() == true")
+	if !c.ecoThrottled {
+		t.Fatal("expected Eco throttling")
 	}
 
 	// First worker acquires immediately.

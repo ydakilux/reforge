@@ -21,7 +21,6 @@ func TestLoadConfigReadsExistingJSON(t *testing.T) {
 		},
 		UsePartialHash:     false,
 		MaxQueueSize:       5,
-		MediaInfoPath:      "custom\\MediaInfo.exe",
 		FFmpegPath:         "custom\\ffmpeg.exe",
 		FFprobePath:        "custom\\ffprobe.exe",
 		TempDirectory:      "C:\\Temp",
@@ -269,9 +268,6 @@ func TestConfigBackwardCompat(t *testing.T) {
 	}
 	if cfg.NonInteractive {
 		t.Error("NonInteractive should be false")
-	}
-	if cfg.GPUPreset != "" {
-		t.Errorf("GPUPreset = %q, want empty", cfg.GPUPreset)
 	}
 	if cfg.Rebenchmark {
 		t.Error("Rebenchmark should be false")

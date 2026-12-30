@@ -31,7 +31,6 @@ type Config struct {
 	Activity           ActivityConfig `json:"activity"`
 	UsePartialHash     bool           `json:"use_partial_hash"`
 	MaxQueueSize       int            `json:"max_queue_size"`
-	MediaInfoPath      string         `json:"mediainfo_path"`
 	FFmpegPath         string         `json:"ffmpeg_path"`
 	FFprobePath        string         `json:"ffprobe_path"`
 	TempDirectory      string         `json:"temp_directory"`
@@ -44,11 +43,10 @@ type Config struct {
 	FileExtensions     []string       `json:"file_extensions"`
 	LogLevel           string         `json:"log_level"`
 	// GPU-related fields
-	MaxEncodesPerGPU int    `json:"max_encodes_per_gpu,omitempty"`
-	DisableHWDecode  bool   `json:"disable_hw_decode,omitempty"`
-	NonInteractive   bool   `json:"-"` // runtime-only, NOT persisted
-	GPUPreset        string `json:"gpu_preset,omitempty"`
-	Rebenchmark      bool   `json:"-"` // runtime-only, NOT persisted
+	MaxEncodesPerGPU int  `json:"max_encodes_per_gpu,omitempty"`
+	DisableHWDecode  bool `json:"disable_hw_decode,omitempty"`
+	NonInteractive   bool `json:"-"` // runtime-only, NOT persisted
+	Rebenchmark      bool `json:"-"` // runtime-only, NOT persisted
 	// Parallelism & Setup defaults
 	MaxParallelJobs    int    `json:"max_parallel_jobs,omitempty"`
 	ExpressSetup       bool   `json:"express_setup"`

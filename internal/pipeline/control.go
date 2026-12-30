@@ -14,7 +14,7 @@ const (
 // Controller is a thread-safe pause/resume/stop signal shared between the
 // pipeline workers, the FFmpeg runner, and the TUI.
 //
-// Workers call [Controller.CheckPause] at the start of each job — this blocks
+// Workers call [Controller.AcquireWorkerTurn] at the start of each job. It blocks
 // while the controller is paused and returns false when the pipeline should
 // stop entirely.
 //
@@ -51,18 +51,6 @@ func NewController() *Controller {
 
 func (c *Controller) effectivelyPausedLocked() bool {
 	return c.paused || c.autoPaused
-}
-
-// CheckPause is called by a pipeline worker before it starts a new job.
-// It blocks while the controller is paused. It returns false when the worker
-// should stop without processing any more jobs (StopNow or StopAfterCurrent).
-func (c *Controller) CheckPause() (shouldContinue bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for c.effectivelyPausedLocked() && !c.stopped {
-		c.cond.Wait()
-	}
-	return !c.stopped
 }
 
 // AcquireWorkerTurn waits while paused OR while Eco mode caps concurrency to 1
@@ -183,7 +171,7 @@ func (c *Controller) SetEcoThrottled(eco bool) {
 }
 
 // StopNow cancels everything. Workers that are currently blocked in
-// CheckPause will unblock and return false. In-flight FFmpeg processes
+// AcquireWorkerTurn will unblock and return false. In-flight FFmpeg processes
 // will be killed by the pipeline's context cancellation (handled externally).
 func (c *Controller) StopNow() {
 	c.mu.Lock()
@@ -227,27 +215,6 @@ func (c *Controller) IsPaused() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.effectivelyPausedLocked()
-}
-
-// IsManualPaused reports whether the user manually paused processing.
-func (c *Controller) IsManualPaused() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.paused
-}
-
-// IsAutoPaused reports whether processing is currently auto-paused due to PC activity.
-func (c *Controller) IsAutoPaused() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.autoPaused && !c.paused
-}
-
-// IsEcoThrottled reports whether Eco concurrency throttling is currently active.
-func (c *Controller) IsEcoThrottled() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.ecoThrottled
 }
 
 // Mode returns the current stop mode.

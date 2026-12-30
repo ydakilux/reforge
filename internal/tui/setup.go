@@ -6,7 +6,7 @@ package tui
 // Flow:
 //   1. (optional) folder picker  — skipped when path already provided via CLI
 //   2. Series of yes/no and numeric questions
-//   3. msgSetupDone fires → parent model transitions to phaseConverting
+//   3. All answers are collected → parent model transitions to phaseConverting
 //
 // All questions whose answers were already supplied via CLI flags are skipped
 // automatically; the phase is skipped entirely when nothing is needed.
@@ -132,9 +132,6 @@ type SetupAnswers struct {
 	Cancelled       bool   // user pressed Esc/q before completing
 }
 
-// msgSetupDone is sent by the setup sub-model when all answers are collected.
-type msgSetupDone struct{ answers SetupAnswers }
-
 // ── Setup sub-model ───────────────────────────────────────────────────────────
 
 type setupStep int
@@ -177,7 +174,6 @@ type setupModel struct {
 	// folder picker (stepFolder) — multi-select
 	fp            filepicker.Model
 	selectedPaths []string      // ordered list of confirmed selections
-	fpLastDir     string        // last CurrentDirectory shown in the hint bar
 	fpFiles       []os.DirEntry // mirror of fp's private files slice
 	fpCursor      int           // mirror of fp's private selected index
 	fpMin         int           // mirror of fp's private min (first visible index)
