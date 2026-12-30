@@ -5,6 +5,7 @@ package app
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -120,6 +121,7 @@ type App struct {
 	ui              *tui.UI
 	webHub          *webui.Hub
 	webSrv          *webui.Server
+	speedTestVideos []string // videos of this run that the speed test may use
 	machine         *machine // what batches of the Web UI know about this computer
 	remoteActive    *activeHeadlessRun
 	mainRunReserved bool // this run holds remoteActive's reservation
@@ -382,6 +384,7 @@ func (a *App) runSetupPhase() (setupResult, error) {
 		discStart := time.Now()
 		a.log.Infof("Running pre-discovery scan on %d path(s)...", len(a.opts.Paths))
 		preFiles, _ := discovery.DiscoverFiles(a.opts.Paths, a.config.FileExtensions, a.log)
+		a.speedTestVideos = preFiles
 		for _, f := range preFiles {
 			if info, err := os.Stat(f); err == nil {
 				preDiscoveredTotalBytes += info.Size()
@@ -1173,8 +1176,9 @@ func (a *App) benchmarkEncoder(ffmpegExe string, startupCh chan<- string) error 
 	progress := func(msg string) { startupCh <- msg }
 	hw := a.hardware.StampFor(a.config.VideoEncoder)
 
-	qualityArgs := a.selectedEncoder.QualityArgs(a.config.QualityPreset, 1920)
 	cache := loadBenchmarkCache(a.configFilePath)
+	test := a.newSpeedTest(ffmpegExe)
+	defer test.close()
 
 	if gpu, ok := a.selectedEncoder.(encoder.GPUEncoder); ok && len(gpu.Missing()) > 0 {
 		msg := i18n.T("%s works on this GPU without: %s", gpu.Name(), joinOptions(gpu.Missing()))
@@ -1209,16 +1213,18 @@ func (a *App) benchmarkEncoder(ffmpegExe string, startupCh chan<- string) error 
 
 				a.log.Infof("Benchmarking GPU %d (%s, %d MB VRAM)...", gpu.Index, gpu.Name, gpu.VRAMTotalMB)
 				progress(i18n.T("Benchmarking GPU %d/%d (%s)…", i+1, len(gpus), gpu.Name))
-				result, err := benchmark.RunBenchmark(ffmpegExe, a.config.VideoEncoder, gpu.Index, qualityArgs, a.log, deviceArgs)
+				sweep, err := test.measure(deviceArgs, 1)
 				if err != nil {
 					a.log.Warnf("Benchmark failed for GPU %d (%s): %v — skipping this GPU", gpu.Index, gpu.Name, err)
 					continue
 				}
+				result := sweep.Runs[1]
+				result.GPUIndex = gpu.Index
 				a.log.Infof("GPU %d (%s): %.1f FPS (%.2fx realtime)", gpu.Index, gpu.Name, result.FPS, result.SpeedX)
 				progress(i18n.T("GPU %d: %.0f FPS", gpu.Index, result.FPS))
 				result.CacheKey = key
 				result.Hardware = &hw
-				cache.Results[key] = *result
+				cache.Results[key] = result
 				a.gpuBenchmarks[gpu.Index] = result.FPS
 			}
 
@@ -1229,48 +1235,38 @@ func (a *App) benchmarkEncoder(ffmpegExe string, startupCh chan<- string) error 
 		}
 	}
 
-	// Single-GPU / non-NVENC benchmark (also runs when multi-GPU detection found only 1 GPU).
-	singleKey := benchmark.CacheKey(a.config.VideoEncoder, "", "")
+	// Single GPU: one test gives the speed and the best number of parallel jobs.
+	// With several GPUs, the number of jobs follows from the number of GPUs.
 	if a.gpuBenchmarks == nil {
-		if a.config.Rebenchmark || !benchmark.IsCacheValid(cache, singleKey, hw) {
-			a.log.Info("Running GPU benchmark (single stream)...")
+		singleKey := benchmark.CacheKey(a.config.VideoEncoder, "", "")
+		parallelKey := benchmark.ParallelCacheKey(a.config.VideoEncoder)
+		if a.config.Rebenchmark || !benchmark.IsCacheValid(cache, singleKey, hw) || !benchmark.IsParallelCacheValid(cache, parallelKey, hw) {
+			a.log.Info("Running the GPU speed test (1 to 4 parallel jobs)...")
 			progress(i18n.T("Benchmarking GPU speed…"))
-			result, err := benchmark.RunBenchmark(ffmpegExe, a.config.VideoEncoder, 0, qualityArgs, a.log)
+			sweep, err := test.measure(nil, advisorMaxParallel)
+			if errors.Is(err, errNoSpeedClip) {
+				a.log.Warnf("Speed test skipped: %v", err)
+				return nil
+			}
 			if err != nil {
 				return err
 			}
-			a.log.Infof("Benchmark: %s @ %.1f FPS (%.2fx realtime)", a.config.VideoEncoder, result.FPS, result.SpeedX)
-			progress(i18n.T("Benchmark: %.0f FPS (%.1fx realtime)", result.FPS, result.SpeedX))
-			result.CacheKey = singleKey
-			result.Hardware = &hw
-			cache.Results[singleKey] = *result
+			single := sweep.Runs[1]
+			single.CacheKey, single.Hardware = singleKey, &hw
+			sweep.Hardware = &hw
+			cache.Results[singleKey] = single
+			cache.ParallelResults[parallelKey] = *sweep
+			a.config.MaxParallelJobs = sweep.BestParallelism
+			a.log.Infof("Benchmark: %s @ %.1f FPS (%.2fx realtime)", a.config.VideoEncoder, single.FPS, single.SpeedX)
+			a.log.Infof("Auto-configured: %d parallel job(s) gives best throughput (%.1f FPS)", sweep.BestParallelism, sweep.BestFPS)
+			progress(i18n.T("Benchmark: %.0f FPS (%.1fx realtime)", single.FPS, single.SpeedX))
 		} else {
-			cached := cache.Results[singleKey]
+			cached, parallel := cache.Results[singleKey], cache.ParallelResults[parallelKey]
 			a.log.Infof("Using cached benchmark: %.1f FPS for %s", cached.FPS, a.config.VideoEncoder)
+			a.log.Infof("Using cached parallel sweep: best = %d job(s) @ %.1f FPS", parallel.BestParallelism, parallel.BestFPS)
 			progress(i18n.T("Benchmark: %.0f FPS (cached)", cached.FPS))
-		}
-	}
-
-	// Parallel sweep (single-GPU only — multi-GPU uses per-GPU benchmarks for worker count).
-	if a.gpuBenchmarks == nil {
-		parallelKey := benchmark.ParallelCacheKey(a.config.VideoEncoder)
-		if a.config.Rebenchmark || !benchmark.IsParallelCacheValid(cache, parallelKey, hw) {
-			a.log.Info("Running parallel performance sweep (this takes ~2 minutes)...")
-			progress(i18n.T("Parallel sweep (1–4 streams)…"))
-			sweepResult, err := benchmark.RunParallelSweep(ffmpegExe, a.config.VideoEncoder, 4, qualityArgs, a.log)
-			if err != nil {
-				a.log.Warnf("Parallel sweep failed: %v — keeping current parallel setting", err)
-			} else {
-				sweepResult.Hardware = &hw
-				cache.ParallelResults[parallelKey] = *sweepResult
-				a.config.MaxParallelJobs = sweepResult.BestParallelism
-				a.log.Infof("Auto-configured: %d parallel job(s) gives best throughput (%.1f FPS)", sweepResult.BestParallelism, sweepResult.BestFPS)
-			}
-		} else {
-			cached := cache.ParallelResults[parallelKey]
-			a.log.Infof("Using cached parallel sweep: best = %d job(s) @ %.1f FPS", cached.BestParallelism, cached.BestFPS)
 			if a.config.MaxParallelJobs <= 1 {
-				a.config.MaxParallelJobs = cached.BestParallelism
+				a.config.MaxParallelJobs = parallel.BestParallelism
 			}
 		}
 	}

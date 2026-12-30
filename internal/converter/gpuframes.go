@@ -39,6 +39,15 @@ func canKeepFramesOnGPU(encoderName string, videoInfo *types.VideoInfo, inputPat
 		videoInfo.Width > 0 && videoInfo.Height > 0
 }
 
+// KeepOnGPUArgs returns the decoding and quality arguments of a conversion that
+// keeps the frames on the GPU, or false when this input does not allow it.
+func KeepOnGPUArgs(encoderName string, videoInfo *types.VideoInfo, inputPath string, deviceArgs, qualityArgs []string) (decode, quality []string, ok bool) {
+	if !canKeepFramesOnGPU(encoderName, videoInfo, inputPath) {
+		return nil, nil, false
+	}
+	return inputDecodingArgs(DecodeKeepOnGPU, deviceArgs), convertOnGPU(qualityArgs), true
+}
+
 // gpuFramesProblem returns why the result of a DecodeKeepOnGPU conversion must
 // not be used, or "" when it is good. Two cases only show up in the result: a
 // picture cropped at the left or top, which comes out too large, and a picture

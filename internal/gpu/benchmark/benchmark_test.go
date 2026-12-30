@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sirupsen/logrus"
-
 	"github.com/ydakilux/reforge/internal/gpu/hardware"
 )
 
@@ -176,34 +174,6 @@ func TestLoadCacheNoField(t *testing.T) {
 	}
 }
 
-func TestRunBenchmarkIntegration(t *testing.T) {
-	ffmpegPath, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		t.Skip("ffmpeg not in PATH, skipping integration test")
-	}
-
-	logger := logrus.New()
-	logger.SetLevel(logrus.DebugLevel)
-
-	result, err := RunBenchmark(ffmpegPath, "libx265", -1, []string{"-crf", "28", "-preset", "ultrafast"}, logger)
-	if err != nil {
-		t.Fatalf("RunBenchmark failed: %v", err)
-	}
-
-	if result.Encoder != "libx265" {
-		t.Errorf("Encoder mismatch: got %q", result.Encoder)
-	}
-	if result.WallClockMs <= 0 {
-		t.Errorf("WallClockMs should be positive: got %d", result.WallClockMs)
-	}
-	if result.FPS <= 0 {
-		t.Errorf("FPS should be positive: got %f", result.FPS)
-	}
-	if result.SpeedX <= 0 {
-		t.Errorf("SpeedX should be positive: got %f", result.SpeedX)
-	}
-}
-
 func TestParallelCacheKeyDeterministic(t *testing.T) {
 	k1 := ParallelCacheKey("hevc_nvenc")
 	k2 := ParallelCacheKey("hevc_nvenc")
@@ -341,32 +311,6 @@ func TestParallelResultsRoundTrip(t *testing.T) {
 	}
 	if len(r.Runs) != 4 {
 		t.Errorf("Runs count: got %d, want 4", len(r.Runs))
-	}
-}
-
-func TestRunParallelSweepIntegration(t *testing.T) {
-	ffmpegPath, err := exec.LookPath("ffmpeg")
-	if err != nil {
-		t.Skip("ffmpeg not in PATH, skipping integration test")
-	}
-
-	logger := logrus.New()
-	logger.SetLevel(logrus.DebugLevel)
-
-	// Use libx265 ultrafast so the sweep completes quickly in CI
-	result, err := RunParallelSweep(ffmpegPath, "libx265", 2, []string{"-crf", "28", "-preset", "ultrafast"}, logger)
-	if err != nil {
-		t.Fatalf("RunParallelSweep failed: %v", err)
-	}
-
-	if result.BestParallelism < 1 || result.BestParallelism > 2 {
-		t.Errorf("BestParallelism out of range: got %d", result.BestParallelism)
-	}
-	if result.BestFPS <= 0 {
-		t.Errorf("BestFPS should be positive: got %f", result.BestFPS)
-	}
-	if len(result.Runs) == 0 {
-		t.Error("Runs should not be empty")
 	}
 }
 
@@ -625,5 +569,32 @@ func TestRunFileParallelSweepValidation(t *testing.T) {
 	}
 	if _, err := RunFileParallelSweep(t.Context(), FileParallelSweepOptions{FFmpegPath: "ffmpeg", InputPath: "clip.mp4"}); err == nil {
 		t.Error("expected error when FramesPerStream <= 0")
+	}
+}
+
+func TestRunFileParallelSweepIntegration(t *testing.T) {
+	ffmpegPath, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not in PATH")
+	}
+	clip := filepath.Join(t.TempDir(), "clip.mkv")
+	if out, err := exec.Command(ffmpegPath, "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=30:d=1", "-c:v", "mpeg4", clip).CombinedOutput(); err != nil {
+		t.Fatalf("clip: %v: %s", err, out)
+	}
+	opts := FileParallelSweepOptions{
+		FFmpegPath: ffmpegPath, InputPath: clip, InputArgs: []string{"-hwaccel", "auto"},
+		FramesPerStream: 60, StreamLoop: 1, Encoder: "libx265", MaxParallel: 2,
+		QualityArgs: []string{"-crf", "28", "-preset", "ultrafast"},
+	}
+	res, err := RunFileParallelSweep(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Runs[1].FPS <= 0 || res.BestParallelism < 1 {
+		t.Errorf("no measurement: %+v", res)
+	}
+	opts.Encoder = "no_such_encoder"
+	if _, err := RunFileParallelSweep(t.Context(), opts); err == nil {
+		t.Error("an encoder that does not work must be an error")
 	}
 }

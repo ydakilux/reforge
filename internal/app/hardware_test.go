@@ -159,8 +159,8 @@ func TestStartTestsAgainOnlyWhenHardwareChanges(t *testing.T) {
 	}
 }
 
-// speedTest is part of the arguments of the startup speed test only.
-const speedTest = "testsrc=duration"
+// speedTestArg is part of the arguments of the startup speed test only.
+const speedTestArg = "-stream_loop"
 
 func TestCardsThatSupportOnlySomeOptions(t *testing.T) {
 	t.Setenv("PATH", "/usr/bin:/bin")
@@ -262,7 +262,7 @@ func TestFailedSpeedTest(t *testing.T) {
 			pc.become("8", both, tt.works)
 			var rules []string
 			for _, enc := range tt.fails {
-				rules = append(rules, enc+" "+speedTest)
+				rules = append(rules, enc+" "+speedTestArg)
 			}
 			pc.refuse(rules...)
 			for i := 0; i < 2; i++ {

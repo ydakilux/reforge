@@ -51,7 +51,7 @@ The tool automatically detects your GPU and picks the fastest available encoder:
 
 1. **Probes hardware** at startup for NVIDIA NVENC, AMD AMF, and Intel QSV support
 2. **Trial-encodes a short 1080p clip** with the settings of a real conversion. If the GPU refuses some of them (10-bit, temporal AQ, look-ahead, B-frame references), it is used without those
-3. **Benchmarks GPU speed** and caches results so future runs start instantly. A GPU that fails this test is not used for the run
+3. **Benchmarks GPU speed** by converting 10 seconds of one of your 1080p videos, or a generated video when none fits, and caches results so future runs start instantly. A GPU that fails this test is not used for the run
 4. **Falls back to CPU** (`libx265` for HEVC, `libsvtav1` for AV1) if no working GPU encoder is found
 
 You don't need to configure anything. In interactive mode, the setup wizard lets you choose between **HEVC / H.265** and **AV1**, select a quality preset (including **Auto-VMAF 95**), and optionally enable **SVT-AV1 Film Grain Synthesis**. If you want a specific encoder on the CLI, use `--encoder` to override.
