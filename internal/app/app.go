@@ -24,7 +24,7 @@ import (
 	"github.com/ydakilux/reforge/internal/fallback"
 	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/gpu/benchmark"
-	"github.com/ydakilux/reforge/internal/gpu/detect"
+	"github.com/ydakilux/reforge/internal/gpu/hardware"
 	"github.com/ydakilux/reforge/internal/gpu/nvidia"
 	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/logging"
@@ -123,6 +123,7 @@ type App struct {
 	pipeline        *pipeline.Pipeline // stored so the TUI control callback can call Stop()
 	pipelineCtrl    *pipeline.Controller
 	outputDrive     string          // "" = use source drive
+	hardware        hardware.Info   // graphics cards, drivers and FFmpeg of this computer
 	gpuBenchmarks   map[int]float64 // gpuIndex → FPS (nil for single-GPU or CPU)
 	sourcePaths     []string        // paths actually processed (echoed in the final summary)
 	runID           int64           // id of the runs row created for this invocation (0 if not yet created)
@@ -264,6 +265,7 @@ func (a *App) newBatchRunner(config func() (types.Config, error)) *batchRunner {
 		ffmpegExe:     cfgpkg.ResolveExecutable(a.config.FFmpegPath, cfgpkg.ExeName("ffmpeg"), a.execDir),
 		bestHEVC:      a.bestHEVCEncoder,
 		bestAV1:       a.bestAV1Encoder,
+		hardware:      a.hardware,
 		qCaps:         a.qualityCaps,
 		storeProvider: a.borrowStoreForWeb,
 		hub:           a.webHub,
@@ -354,8 +356,8 @@ func (a *App) runSetupPhase() (setupResult, error) {
 	a.log.Infof("Encoder selection complete (%v elapsed)", time.Since(encStart))
 
 	cache, _ := benchmark.LoadCache(a.configFilePath)
-	hevcParallel := recommendedParallelForEncoder(cache, a.bestHEVCEncoder, a.config.MaxParallelJobs)
-	av1Parallel := recommendedParallelForEncoder(cache, a.bestAV1Encoder, 1)
+	hevcParallel := recommendedParallelForEncoder(cache, a.hardware, a.bestHEVCEncoder, a.config.MaxParallelJobs)
+	av1Parallel := recommendedParallelForEncoder(cache, a.hardware, a.bestAV1Encoder, 1)
 
 	defaultCodec := string(encoder.CodecOf(a.selectedEncoder))
 	if defaultCodec == "av1" {
@@ -868,7 +870,7 @@ func (a *App) loadConfig() error {
 	return nil
 }
 
-func recommendedParallelForEncoder(cache *benchmark.BenchmarkCache, encName string, fallbackJobs int) int {
+func recommendedParallelForEncoder(cache *benchmark.BenchmarkCache, hw hardware.Info, encName string, fallbackJobs int) int {
 	if encName == "libsvtav1" || encName == "libx265" {
 		if fallbackJobs > 1 && encName == "libx265" {
 			return clampParallelJobs(fallbackJobs)
@@ -877,7 +879,7 @@ func recommendedParallelForEncoder(cache *benchmark.BenchmarkCache, encName stri
 	}
 	if cache != nil {
 		parallelKey := benchmark.ParallelCacheKey(encName)
-		if benchmark.IsParallelCacheValid(cache, parallelKey) {
+		if benchmark.IsParallelCacheUsable(cache, parallelKey, hw.StampFor(encName)) {
 			if cached, ok := cache.ParallelResults[parallelKey]; ok && cached.BestParallelism > 0 {
 				return clampParallelJobs(cached.BestParallelism)
 			}
@@ -894,86 +896,39 @@ func (a *App) selectEncoder(ffmpegExe string) error {
 	a.svtEncoder = encoder.RegisterAll(a.encoderRegistry, a.config.AV1FilmGrain)
 	a.qualityCaps = quality.ProbeCapabilities(ffmpegExe)
 
-	cache, _ := benchmark.LoadCache(a.configFilePath)
-	if cache == nil {
-		cache = &benchmark.BenchmarkCache{
-			Results:         make(map[string]benchmark.BenchmarkResult),
-			ParallelResults: make(map[string]benchmark.ParallelBenchmarkResult),
-			Version:         "1",
-		}
-	}
+	cache := loadBenchmarkCache(a.configFilePath)
 	cacheDirty := false
+
+	// Results are kept only for the hardware, driver and FFmpeg they were measured on.
+	a.hardware = queryHardware(ffmpegExe)
+	a.log.Infof("Hardware: %s", a.hardware)
+	detectBest := func(codec encoder.CodecFamily) string {
+		best, tested := bestEncoder(ffmpegExe, cache, a.hardware.Stamp(), codec, a.config.Rebenchmark, a.log)
+		cacheDirty = cacheDirty || tested
+		return best
+	}
 
 	// Resolve best HEVC encoder (needed for "auto" and for the interactive codec picker).
 	needBothFamilies := !a.opts.EncoderExplicit && !a.config.NonInteractive
 	if a.config.VideoEncoder == "auto" || needBothFamilies {
-		if !a.config.Rebenchmark && benchmark.IsDetectionCacheValid(cache) {
-			a.bestHEVCEncoder = cache.Detection.BestEncoder
-			a.log.Infof("Using cached HEVC encoder detection: %s", a.bestHEVCEncoder)
-		} else {
-			a.log.Info("Auto-detecting HEVC GPU encoders...")
-			detectionResult, err := detect.DetectEncoders(ffmpegExe, a.log)
-			if err != nil {
-				a.log.Warnf("HEVC GPU detection failed: %v", err)
-				a.bestHEVCEncoder = "libx265"
-			} else {
-				for _, gpu := range detectionResult.Available {
-					if gpu.Available {
-						a.log.Infof("  %-14s  %-20s  available (%dms)", gpu.Encoder, gpu.Name, gpu.TrialEncodeMs)
-					} else {
-						a.log.Infof("  %-14s  %-20s  unavailable", gpu.Encoder, gpu.Name)
-					}
-				}
-				best := detect.SelectBest(detectionResult)
-				a.bestHEVCEncoder = best.Encoder
-				a.log.Infof("Best HEVC encoder: %s (%s)", best.Encoder, best.Name)
-			}
-			if cache.Detection == nil {
-				cache.Detection = &benchmark.DetectionCache{}
-			}
-			cache.Detection.BestEncoder = a.bestHEVCEncoder
-			cache.Detection.Timestamp = time.Now()
-			cacheDirty = true
-		}
+		a.bestHEVCEncoder = detectBest(encoder.CodecHEVC)
 	}
 
 	// Resolve best AV1 encoder (needed for "auto_av1" and for the interactive codec picker).
 	if a.config.VideoEncoder == "auto_av1" || needBothFamilies {
-		if !a.config.Rebenchmark && benchmark.IsAV1DetectionCacheValid(cache) {
-			a.bestAV1Encoder = cache.Detection.BestAV1Encoder
-			a.log.Infof("Using cached AV1 encoder detection: %s", a.bestAV1Encoder)
-		} else {
-			a.log.Info("Auto-detecting AV1 encoders...")
-			av1Result, err := detect.DetectAV1Encoders(ffmpegExe, a.log)
-			if err != nil {
-				a.log.Warnf("AV1 detection failed: %v", err)
-				a.bestAV1Encoder = "libsvtav1"
-			} else {
-				for _, gpu := range av1Result.Available {
-					if gpu.Available {
-						a.log.Infof("  %-14s  %-20s  available (%dms)", gpu.Encoder, gpu.Name, gpu.TrialEncodeMs)
-					} else {
-						a.log.Infof("  %-14s  %-20s  unavailable", gpu.Encoder, gpu.Name)
-					}
-				}
-				bestAV1 := detect.SelectBestAV1(av1Result)
-				a.bestAV1Encoder = bestAV1.Encoder
-				a.log.Infof("Best AV1 encoder: %s (%s)", bestAV1.Encoder, bestAV1.Name)
-			}
-			if cache.Detection == nil {
-				cache.Detection = &benchmark.DetectionCache{}
-			}
-			cache.Detection.BestAV1Encoder = a.bestAV1Encoder
-			cache.Detection.AV1Timestamp = time.Now()
-			cacheDirty = true
-		}
+		a.bestAV1Encoder = detectBest(encoder.CodecAV1)
 	}
 
-	if cacheDirty {
+	saveDetection := func() {
+		if !cacheDirty {
+			return
+		}
 		if err := benchmark.SaveCache(a.configFilePath, cache); err != nil {
 			a.log.Warnf("Failed to save detection cache: %v", err)
 		}
+		cacheDirty = false
 	}
+	saveDetection()
 
 	if a.bestHEVCEncoder == "" {
 		if cache.Detection != nil && cache.Detection.BestEncoder != "" {
@@ -1013,11 +968,24 @@ func (a *App) selectEncoder(ffmpegExe string) error {
 	if candidate, found := a.encoderRegistry.Get(a.config.VideoEncoder); found && !encoder.IsCPU(candidate) {
 		if !usedDetectionCache {
 			if !candidate.IsAvailable(ffmpegExe) {
-				fbCPU := encoder.CPUFallbackName(candidate)
-				a.log.Warnf("Configured encoder %q is not available on this system — falling back to %s", a.config.VideoEncoder, fbCPU)
-				a.log.Warnf("Hint: if you are using FFmpeg 9, NVIDIA driver ≥ 610 is required for NVENC (API 13.1)")
-				a.config.VideoEncoder = fbCPU
-				fellBackToCPU = true
+				// The saved encoder may belong to a card that was replaced: use the
+				// best one of this computer. An --encoder choice is not changed.
+				var replacement encoder.Encoder
+				if !a.opts.EncoderExplicit {
+					best := detectBest(encoder.CodecOf(candidate))
+					saveDetection()
+					replacement = workingGPUEncoder(a.encoderRegistry, best, ffmpegExe)
+				}
+				if replacement != nil {
+					a.log.Warnf("Configured encoder %q does not work on this computer — using %s", a.config.VideoEncoder, replacement.Name())
+					a.config.VideoEncoder = replacement.Name()
+				} else {
+					fbCPU := encoder.CPUFallbackName(candidate)
+					a.log.Warnf("Configured encoder %q is not available on this system — falling back to %s", a.config.VideoEncoder, fbCPU)
+					a.log.Warnf("Hint: if you are using FFmpeg 9, NVIDIA driver ≥ 610 is required for NVENC (API 13.1)")
+					a.config.VideoEncoder = fbCPU
+					fellBackToCPU = true
+				}
 			}
 		}
 	}
@@ -1115,15 +1083,14 @@ func (a *App) runBenchmarks(ffmpegExe string, startupCh chan<- string) error {
 	}
 
 	progress := func(msg string) { startupCh <- msg }
+	hw := a.hardware.StampFor(a.config.VideoEncoder)
 
 	qualityArgs := a.selectedEncoder.QualityArgs(a.config.QualityPreset, 1920)
-	cache, _ := benchmark.LoadCache(a.configFilePath)
-	if cache == nil {
-		cache = &benchmark.BenchmarkCache{
-			Results:         make(map[string]benchmark.BenchmarkResult),
-			ParallelResults: make(map[string]benchmark.ParallelBenchmarkResult),
-			Version:         "1",
-		}
+	cache := loadBenchmarkCache(a.configFilePath)
+
+	if !a.config.Rebenchmark && measuredElsewhere(cache, a.config.VideoEncoder, hw) {
+		a.log.Info("The graphics card, driver or FFmpeg changed since the last benchmark — measuring again")
+		progress(i18n.T("Graphics card, driver or FFmpeg changed: testing again…"))
 	}
 
 	// Multi-GPU: enumerate NVIDIA GPUs and benchmark each one individually.
@@ -1138,7 +1105,7 @@ func (a *App) runBenchmarks(ffmpegExe string, startupCh chan<- string) error {
 				deviceArgs := a.selectedEncoder.DeviceArgs(gpu.Index)
 				key := benchmark.CacheKey(a.config.VideoEncoder, gpu.Name, "")
 
-				if !a.config.Rebenchmark && benchmark.IsCacheValid(cache, key) {
+				if !a.config.Rebenchmark && benchmark.IsCacheValid(cache, key, hw) {
 					cached := cache.Results[key]
 					a.log.Infof("Using cached benchmark for GPU %d (%s): %.1f FPS", gpu.Index, gpu.Name, cached.FPS)
 					progress(i18n.T("GPU %d: %.0f FPS (cached)", gpu.Index, cached.FPS))
@@ -1156,6 +1123,7 @@ func (a *App) runBenchmarks(ffmpegExe string, startupCh chan<- string) error {
 				a.log.Infof("GPU %d (%s): %.1f FPS (%.2fx realtime)", gpu.Index, gpu.Name, result.FPS, result.SpeedX)
 				progress(i18n.T("GPU %d: %.0f FPS", gpu.Index, result.FPS))
 				result.CacheKey = key
+				result.Hardware = &hw
 				cache.Results[key] = *result
 				a.gpuBenchmarks[gpu.Index] = result.FPS
 			}
@@ -1170,7 +1138,7 @@ func (a *App) runBenchmarks(ffmpegExe string, startupCh chan<- string) error {
 	// Single-GPU / non-NVENC benchmark (also runs when multi-GPU detection found only 1 GPU).
 	singleKey := benchmark.CacheKey(a.config.VideoEncoder, "", "")
 	if a.gpuBenchmarks == nil {
-		if a.config.Rebenchmark || !benchmark.IsCacheValid(cache, singleKey) {
+		if a.config.Rebenchmark || !benchmark.IsCacheValid(cache, singleKey, hw) {
 			a.log.Info("Running GPU benchmark (single stream)...")
 			progress(i18n.T("Benchmarking GPU speed…"))
 			result, err := benchmark.RunBenchmark(ffmpegExe, a.config.VideoEncoder, 0, qualityArgs, a.log)
@@ -1180,6 +1148,7 @@ func (a *App) runBenchmarks(ffmpegExe string, startupCh chan<- string) error {
 				a.log.Infof("Benchmark: %s @ %.1f FPS (%.2fx realtime)", a.config.VideoEncoder, result.FPS, result.SpeedX)
 				progress(i18n.T("Benchmark: %.0f FPS (%.1fx realtime)", result.FPS, result.SpeedX))
 				result.CacheKey = singleKey
+				result.Hardware = &hw
 				cache.Results[singleKey] = *result
 			}
 		} else {
@@ -1192,13 +1161,14 @@ func (a *App) runBenchmarks(ffmpegExe string, startupCh chan<- string) error {
 	// Parallel sweep (single-GPU only — multi-GPU uses per-GPU benchmarks for worker count).
 	if a.gpuBenchmarks == nil {
 		parallelKey := benchmark.ParallelCacheKey(a.config.VideoEncoder)
-		if a.config.Rebenchmark || !benchmark.IsParallelCacheValid(cache, parallelKey) {
+		if a.config.Rebenchmark || !benchmark.IsParallelCacheValid(cache, parallelKey, hw) {
 			a.log.Info("Running parallel performance sweep (this takes ~2 minutes)...")
 			progress(i18n.T("Parallel sweep (1–4 streams)…"))
 			sweepResult, err := benchmark.RunParallelSweep(ffmpegExe, a.config.VideoEncoder, 4, qualityArgs, a.log)
 			if err != nil {
 				a.log.Warnf("Parallel sweep failed: %v — keeping current parallel setting", err)
 			} else {
+				sweepResult.Hardware = &hw
 				cache.ParallelResults[parallelKey] = *sweepResult
 				a.config.MaxParallelJobs = sweepResult.BestParallelism
 				a.log.Infof("Auto-configured: %d parallel job(s) gives best throughput (%.1f FPS)", sweepResult.BestParallelism, sweepResult.BestFPS)

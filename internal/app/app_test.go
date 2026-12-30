@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ydakilux/reforge/internal/gpu/hardware"
 	"github.com/ydakilux/reforge/internal/types"
 )
 
@@ -339,10 +340,10 @@ func TestBuildStatsSummary_IncludesVMAFAndLowQuality(t *testing.T) {
 }
 
 func TestRecommendedParallelForEncoder(t *testing.T) {
-	if got := recommendedParallelForEncoder(nil, "libsvtav1", 4); got != 1 {
+	if got := recommendedParallelForEncoder(nil, hardware.Info{}, "libsvtav1", 4); got != 1 {
 		t.Errorf("libsvtav1 recommended parallel = %d, want 1", got)
 	}
-	if got := recommendedParallelForEncoder(nil, "hevc_nvenc", 3); got != 3 {
+	if got := recommendedParallelForEncoder(nil, hardware.Info{}, "hevc_nvenc", 3); got != 3 {
 		t.Errorf("hevc_nvenc fallback parallel = %d, want 3", got)
 	}
 }

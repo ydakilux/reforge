@@ -23,7 +23,7 @@ import (
 	"github.com/ydakilux/reforge/internal/encoder"
 	"github.com/ydakilux/reforge/internal/fallback"
 	"github.com/ydakilux/reforge/internal/gpu/benchmark"
-	"github.com/ydakilux/reforge/internal/gpu/detect"
+	"github.com/ydakilux/reforge/internal/gpu/hardware"
 	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/logging"
 	"github.com/ydakilux/reforge/internal/pipeline"
@@ -284,20 +284,15 @@ func RunServe(args []string) {
 		os.Exit(1)
 	}
 
-	bestHEVC, bestAV1 := probeBestEncoders(ffmpegExe, cfgPath, false, logger)
+	hw := queryHardware(ffmpegExe)
+	bestHEVC, bestAV1 := probeBestEncoders(ffmpegExe, cfgPath, hw, logger)
 	qCaps := quality.ProbeCapabilities(ffmpegExe)
 
 	hub := webui.NewHub(AppVersion, "serve")
 	hub.SetConcurrencyRecorder(func(runID int64, s database.ConcurrencySample) {
 		_ = store.RecordConcurrencySample(context.Background(), runID, s)
 	})
-	hub.SetCapabilities(webui.CapabilitiesInfo{
-		BestHEVC: bestHEVC,
-		BestAV1:  bestAV1,
-		HasVMAF:  qCaps.HasVMAF,
-		HasSSIM:  qCaps.HasSSIM,
-		Encoders: cfgpkg.ValidEncoders(),
-	})
+	hub.SetCapabilities(webCapabilities(bestHEVC, bestAV1, qCaps))
 
 	active := &activeHeadlessRun{}
 	storeProvider := func() (database.Store, func(), error) {
@@ -320,7 +315,8 @@ func RunServe(args []string) {
 		OnSaveConfig:     cfgStore.save,
 		OnSetLanguage:    cfgStore.setLanguage,
 		OnRunAdvisor: func(callCtx context.Context) (*webui.AdvisorReport, error) {
-			return RunPCAdvisor(callCtx, ffmpegExe, cfgPath, bestHEVC, bestAV1, qCaps, logger, nil)
+			// No encoder names: a card or driver may have changed since the start.
+			return RunPCAdvisor(callCtx, ffmpegExe, cfgPath, "", "", qCaps, logger, nil)
 		},
 		StoreProvider:   storeProvider,
 		DrivesProvider:  driveEntriesFromTUI,
@@ -358,6 +354,7 @@ func RunServe(args []string) {
 				ffmpegExe:     ffmpegExe,
 				bestHEVC:      bestHEVC,
 				bestAV1:       bestAV1,
+				hardware:      hw,
 				qCaps:         qCaps,
 				storeProvider: storeProvider,
 				hub:           hub,
@@ -405,61 +402,6 @@ func RunServe(args []string) {
 	_ = srv.Shutdown(shutCtx)
 }
 
-func probeBestEncoders(ffmpegExe, cfgPath string, rebenchmark bool, logger *logrus.Logger) (bestHEVC, bestAV1 string) {
-	cache, _ := benchmark.LoadCache(cfgPath)
-	if cache == nil {
-		cache = &benchmark.BenchmarkCache{
-			Results:         make(map[string]benchmark.BenchmarkResult),
-			ParallelResults: make(map[string]benchmark.ParallelBenchmarkResult),
-			Version:         "1",
-		}
-	}
-	dirty := false
-
-	if !rebenchmark && benchmark.IsDetectionCacheValid(cache) {
-		bestHEVC = cache.Detection.BestEncoder
-	} else {
-		if res, err := detect.DetectEncoders(ffmpegExe, logger); err == nil {
-			bestHEVC = detect.SelectBest(res).Encoder
-		} else {
-			bestHEVC = "libx265"
-		}
-		if cache.Detection == nil {
-			cache.Detection = &benchmark.DetectionCache{}
-		}
-		cache.Detection.BestEncoder = bestHEVC
-		cache.Detection.Timestamp = time.Now()
-		dirty = true
-	}
-
-	if !rebenchmark && benchmark.IsAV1DetectionCacheValid(cache) {
-		bestAV1 = cache.Detection.BestAV1Encoder
-	} else {
-		if res, err := detect.DetectAV1Encoders(ffmpegExe, logger); err == nil {
-			bestAV1 = detect.SelectBestAV1(res).Encoder
-		} else {
-			bestAV1 = "libsvtav1"
-		}
-		if cache.Detection == nil {
-			cache.Detection = &benchmark.DetectionCache{}
-		}
-		cache.Detection.BestAV1Encoder = bestAV1
-		cache.Detection.AV1Timestamp = time.Now()
-		dirty = true
-	}
-
-	if dirty {
-		_ = benchmark.SaveCache(cfgPath, cache)
-	}
-	if bestHEVC == "" {
-		bestHEVC = "libx265"
-	}
-	if bestAV1 == "" {
-		bestAV1 = "libsvtav1"
-	}
-	return bestHEVC, bestAV1
-}
-
 // batchRunner runs conversion batches requested through the Web UI.
 type batchRunner struct {
 	ctx           context.Context
@@ -469,6 +411,7 @@ type batchRunner struct {
 	ffmpegExe     string
 	bestHEVC      string
 	bestAV1       string
+	hardware      hardware.Info // what bestHEVC and bestAV1 were detected on
 	qCaps         quality.Capabilities
 	storeProvider func() (database.Store, func(), error)
 	hub           *webui.Hub
@@ -511,6 +454,7 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 		return
 	}
 	cfg.NonInteractive = true
+	savedEncoder := cfg.VideoEncoder
 	if req.Encoder != "" {
 		cfg.VideoEncoder = req.Encoder
 	}
@@ -531,6 +475,8 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 	}
 	cfgpkg.ApplyQualityDefaults(&cfg)
 
+	b.refreshHardware()
+
 	switch cfg.VideoEncoder {
 	case "", "auto":
 		cfg.VideoEncoder = b.bestHEVC
@@ -545,16 +491,25 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 		selEnc, _ = reg.Get("libx265")
 		cfg.VideoEncoder = "libx265"
 	} else if !encoder.IsCPU(selEnc) && !selEnc.IsAvailable(ffmpegExe) {
-		fb := encoder.CPUFallbackName(selEnc)
-		selEnc, _ = reg.Get(fb)
-		cfg.VideoEncoder = fb
+		best := b.bestHEVC
+		if encoder.CodecOf(selEnc) == encoder.CodecAV1 {
+			best = b.bestAV1
+		}
+		// The saved encoder may belong to a card that was replaced.
+		if gpu := workingGPUEncoder(reg, best, ffmpegExe); gpu != nil && selEnc.Name() == savedEncoder {
+			selEnc = gpu
+		} else {
+			selEnc, _ = reg.Get(encoder.CPUFallbackName(selEnc))
+		}
+		cfg.VideoEncoder = selEnc.Name()
 	}
 
-	cache, _ := benchmark.LoadCache(b.cfgPath)
 	if req.ParallelJobs > 0 {
 		cfg.MaxParallelJobs = clampParallelJobs(req.ParallelJobs)
 	} else {
-		cfg.MaxParallelJobs = recommendedParallelForEncoder(cache, cfg.VideoEncoder, cfg.MaxParallelJobs)
+		b.refreshParallel(selEnc)
+		cache, _ := benchmark.LoadCache(b.cfgPath)
+		cfg.MaxParallelJobs = recommendedParallelForEncoder(cache, b.hardware, cfg.VideoEncoder, cfg.MaxParallelJobs)
 	}
 
 	ui := tui.NewPlain(io.Discard)

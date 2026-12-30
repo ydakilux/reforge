@@ -12,6 +12,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Faster NVIDIA encodes**: the decoded frames stay on the GPU instead of passing through system memory. On an RTX 5070 Laptop, a 4K HDR HEVC video took 28% less time, a 4K H.264 video 6% less, and the video, audio and subtitles were identical. Applies to H.264, HEVC and VP9 sources in 4:2:0. Other files, such as rotated ones, are decoded as before, and a file that does not work this way is encoded again the usual way.
 - **Faster re-runs**: the hash of each file is saved with its size and dates, so unchanged files are no longer read again. A changed file is still detected, even if its size and modification date are the same. The first run after the update reads every file once more. Drives without a change time (FAT, exFAT) are read as before.
 
+- **A new graphics card, driver or FFmpeg is noticed at the next start**: Reforge tests the encoders and measures the parallel jobs again by itself. Before, the old result was used for up to 30 days unless `--rebenchmark` was given. This works for NVIDIA, AMD and Intel cards, several cards, or none. `reforge serve` checks at each batch, without a restart. The first start after this update tests once more.
+- **A saved encoder follows a card swap**: if `video_encoder` names a GPU encoder that no longer works, the best GPU encoder of this computer for the same codec is used, and the CPU only if there is none. `--encoder` is still taken literally.
+
 ---
 
 ## [0.13.0] - 2026-12-30

@@ -14,6 +14,7 @@ import (
 	cfgpkg "github.com/ydakilux/reforge/internal/config"
 	"github.com/ydakilux/reforge/internal/encoder"
 	"github.com/ydakilux/reforge/internal/gpu/benchmark"
+	"github.com/ydakilux/reforge/internal/gpu/hardware"
 	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/quality"
 	"github.com/ydakilux/reforge/internal/types"
@@ -47,8 +48,9 @@ func RunPCAdvisor(
 		return nil, i18n.Errorf("ffmpeg executable not found")
 	}
 	reportStart := time.Now()
+	hw := queryHardware(ffmpegExe)
 	if bestHEVC == "" || bestAV1 == "" {
-		h, a := probeBestEncoders(ffmpegExe, cfgPath, false, logger)
+		h, a := probeBestEncoders(ffmpegExe, cfgPath, hw, logger)
 		if bestHEVC == "" {
 			bestHEVC = h
 		}
@@ -81,14 +83,7 @@ func RunPCAdvisor(
 
 	reg := encoder.NewRegistry()
 	encoder.RegisterAll(reg, 0)
-	cache, _ := benchmark.LoadCache(cfgPath)
-	if cache == nil {
-		cache = &benchmark.BenchmarkCache{
-			Results:         make(map[string]benchmark.BenchmarkResult),
-			ParallelResults: make(map[string]benchmark.ParallelBenchmarkResult),
-			Version:         "1",
-		}
-	}
+	cache := loadBenchmarkCache(cfgPath)
 	cacheDirty := false
 
 	candidates := []string{bestHEVC}
@@ -114,7 +109,7 @@ func RunPCAdvisor(
 		if encoder.IsCPU(enc) {
 			kind = "CPU"
 		}
-		par := recommendedParallelForEncoder(cache, encName, 1)
+		par := recommendedParallelForEncoder(cache, hw, encName, 1)
 		outPath := filepath.Join(tmpDir, encName+".mp4")
 
 		args := []string{
@@ -180,16 +175,7 @@ func RunPCAdvisor(
 			if onProgress != nil {
 				onProgress(i18n.T("Testing GPU parallelism (1-%d jobs) for %s...", advisorMaxParallel, encName))
 			}
-			sweepRes, sweepErr := benchmark.RunFileParallelSweep(ctx, benchmark.FileParallelSweepOptions{
-				FFmpegPath:      ffmpegExe,
-				InputPath:       refPath,
-				FramesPerStream: advisorSweepFrames,
-				StreamLoop:      advisorSweepLoop,
-				Encoder:         enc.Name(),
-				MaxParallel:     advisorMaxParallel,
-				QualityArgs:     enc.QualityArgs("balanced", 1920),
-				Logger:          logger,
-			})
+			sweepRes, sweepErr := sweepParallel(ctx, ffmpegExe, refPath, enc, hw, logger)
 			if sweepErr == nil && sweepRes != nil && sweepRes.BestParallelism > 0 {
 				res.ParallelJobs = clampParallelJobs(sweepRes.BestParallelism)
 				res.ParallelFPS = sweepRes.BestFPS
@@ -227,7 +213,7 @@ func RunPCAdvisor(
 		RefBytes:        refBytes,
 		DurationMs:      time.Since(reportStart).Milliseconds(),
 		Results:         results,
-		Recommendations: BuildAdvisorRecommendations(bestHEVC, bestAV1, results, cache),
+		Recommendations: BuildAdvisorRecommendations(bestHEVC, bestAV1, results, cache, hw),
 	}
 	return report, nil
 }
@@ -238,6 +224,7 @@ func BuildAdvisorRecommendations(
 	bestAV1 string,
 	results []webui.AdvisorEncoderResult,
 	cache *benchmark.BenchmarkCache,
+	hw hardware.Info,
 ) []webui.AdvisorRecommendation {
 	byName := make(map[string]webui.AdvisorEncoderResult, len(results))
 	for _, r := range results {
@@ -247,7 +234,7 @@ func BuildAdvisorRecommendations(
 	hevcRes := byName[bestHEVC]
 	hevcPar := hevcRes.ParallelJobs
 	if hevcPar <= 0 {
-		hevcPar = recommendedParallelForEncoder(cache, bestHEVC, 1)
+		hevcPar = recommendedParallelForEncoder(cache, hw, bestHEVC, 1)
 	}
 	fastSummary := formatAdvisorThroughput(bestHEVC, hevcRes, hevcPar)
 	if hevcRes.VMAF > 0 {
@@ -273,7 +260,7 @@ func BuildAdvisorRecommendations(
 		av1Res := byName[bestAV1]
 		av1Par := av1Res.ParallelJobs
 		if av1Par <= 0 {
-			av1Par = recommendedParallelForEncoder(cache, bestAV1, 1)
+			av1Par = recommendedParallelForEncoder(cache, hw, bestAV1, 1)
 		}
 		av1Summary := formatAdvisorThroughput(bestAV1, av1Res, av1Par)
 		if av1Res.FPS > 0 {

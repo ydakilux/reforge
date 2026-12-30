@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/sirupsen/logrus"
+
+	"github.com/ydakilux/reforge/internal/gpu/hardware"
 )
 
 const (
@@ -35,6 +37,8 @@ type BenchmarkResult struct {
 	WallClockMs int64     `json:"wall_clock_ms"`
 	Timestamp   time.Time `json:"timestamp"`
 	CacheKey    string    `json:"cache_key"`
+	// Hardware is what the result was measured on; nil in older caches.
+	Hardware *hardware.Stamp `json:"hardware,omitempty"`
 }
 
 // ParallelBenchmarkResult holds results for all parallelism levels tested.
@@ -45,6 +49,8 @@ type ParallelBenchmarkResult struct {
 	Runs            map[int]BenchmarkResult `json:"runs"` // key = number of parallel streams
 	Timestamp       time.Time               `json:"timestamp"`
 	CacheKey        string                  `json:"cache_key"`
+	// Hardware is what the result was measured on; nil in older caches.
+	Hardware *hardware.Stamp `json:"hardware,omitempty"`
 }
 
 // BenchmarkCache stores both single-stream and parallel results.
@@ -58,26 +64,30 @@ type BenchmarkCache struct {
 // DetectionCache stores the result of encoder auto-detection so trial encodes
 // can be skipped on subsequent launches.
 type DetectionCache struct {
-	BestEncoder    string    `json:"best_encoder"`
-	Timestamp      time.Time `json:"timestamp"`
-	BestAV1Encoder string    `json:"best_av1_encoder,omitempty"`
-	AV1Timestamp   time.Time `json:"av1_timestamp,omitempty"`
+	BestEncoder    string          `json:"best_encoder"`
+	Timestamp      time.Time       `json:"timestamp"`
+	Hardware       *hardware.Stamp `json:"hardware,omitempty"`
+	BestAV1Encoder string          `json:"best_av1_encoder,omitempty"`
+	AV1Timestamp   time.Time       `json:"av1_timestamp,omitempty"`
+	AV1Hardware    *hardware.Stamp `json:"av1_hardware,omitempty"`
 }
 
-// IsDetectionCacheValid returns true if a non-expired HEVC detection result exists.
-func IsDetectionCacheValid(cache *BenchmarkCache) bool {
+// IsDetectionCacheValid returns true if a non-expired HEVC detection result
+// exists for the hardware hw.
+func IsDetectionCacheValid(cache *BenchmarkCache, hw hardware.Stamp) bool {
 	if cache == nil || cache.Detection == nil || cache.Detection.BestEncoder == "" {
 		return false
 	}
-	return time.Since(cache.Detection.Timestamp) < cacheMaxAge
+	return time.Since(cache.Detection.Timestamp) < cacheMaxAge && hw.Matches(cache.Detection.Hardware)
 }
 
-// IsAV1DetectionCacheValid returns true if a non-expired AV1 detection result exists.
-func IsAV1DetectionCacheValid(cache *BenchmarkCache) bool {
+// IsAV1DetectionCacheValid returns true if a non-expired AV1 detection result
+// exists for the hardware hw.
+func IsAV1DetectionCacheValid(cache *BenchmarkCache, hw hardware.Stamp) bool {
 	if cache == nil || cache.Detection == nil || cache.Detection.BestAV1Encoder == "" {
 		return false
 	}
-	return time.Since(cache.Detection.AV1Timestamp) < cacheMaxAge
+	return time.Since(cache.Detection.AV1Timestamp) < cacheMaxAge && hw.Matches(cache.Detection.AV1Hardware)
 }
 
 // CacheKey returns a deterministic SHA-256-based key for caching a
@@ -484,23 +494,25 @@ func CachePath(configPath string) string {
 }
 
 // IsCacheValid reports whether a single-stream benchmark result for key exists
-// in cache and is younger than 30 days.
-func IsCacheValid(cache *BenchmarkCache, key string) bool {
+// in cache, was measured on hw and is younger than 30 days.
+func IsCacheValid(cache *BenchmarkCache, key string, hw hardware.Stamp) bool {
 	result, ok := cache.Results[key]
 	if !ok {
 		return false
 	}
-	return time.Since(result.Timestamp) < cacheMaxAge
+	return time.Since(result.Timestamp) < cacheMaxAge && hw.Matches(result.Hardware)
 }
 
-// IsParallelCacheValid returns true if a valid parallel sweep result exists for the given key.
-func IsParallelCacheValid(cache *BenchmarkCache, key string) bool {
+// IsParallelCacheValid returns true if a valid parallel sweep result, measured
+// on hw, exists for the given key.
+func IsParallelCacheValid(cache *BenchmarkCache, key string, hw hardware.Stamp) bool {
+	return IsParallelCacheUsable(cache, key, hw) && hw.Matches(cache.ParallelResults[key].Hardware)
+}
+
+// IsParallelCacheUsable is like IsParallelCacheValid, but also accepts a result
+// from the same cards with another driver or FFmpeg. It is a better estimate
+// than a default until the sweep has run again.
+func IsParallelCacheUsable(cache *BenchmarkCache, key string, hw hardware.Stamp) bool {
 	result, ok := cache.ParallelResults[key]
-	if !ok {
-		return false
-	}
-	if result.BestFPS <= 0 {
-		return false
-	}
-	return time.Since(result.Timestamp) < cacheMaxAge
+	return ok && result.BestFPS > 0 && time.Since(result.Timestamp) < cacheMaxAge && hw.SameCards(result.Hardware)
 }

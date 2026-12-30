@@ -168,6 +168,8 @@ var french = map[string]string{
 	"Benchmark: %.0f FPS (cached)":                                                    "Test : %.0f FPS (en cache)",
 	"Benchmarking GPU %d/%d (%s)…":                                                    "Test du GPU %d/%d (%s)…",
 	"Benchmarking GPU speed…":                                                         "Test de la vitesse du GPU…",
+	"Graphics card, driver or FFmpeg changed: testing again…":                         "Carte graphique, pilote ou FFmpeg modifié : nouveau test…",
+	"Testing GPU parallelism again for %s (about 20 seconds)…":                        "Nouveau test des tâches GPU en parallèle pour %s (environ 20 secondes)…",
 	"Benchmarking encoder %s...":                                                      "Test de l'encodeur %s...",
 	"Browse previous conversion runs":                                                 "Parcourir les conversions précédentes",
 	"CPU encoder %s is not registered; cannot encode %s on CPU":                       "Encodeur CPU %s indisponible ; impossible d'encoder %s sur le CPU",

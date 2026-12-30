@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/sirupsen/logrus"
+
+	"github.com/ydakilux/reforge/internal/gpu/hardware"
 )
 
 func TestCacheKeyDeterministic(t *testing.T) {
@@ -227,7 +229,7 @@ func TestIsParallelCacheValidMissing(t *testing.T) {
 		ParallelResults: make(map[string]ParallelBenchmarkResult),
 		Version:         "1",
 	}
-	if IsParallelCacheValid(cache, "nonexistent") {
+	if IsParallelCacheValid(cache, "nonexistent", hardware.Stamp{}) {
 		t.Error("IsParallelCacheValid should return false for missing key")
 	}
 }
@@ -246,7 +248,7 @@ func TestIsParallelCacheValidZeroFPS(t *testing.T) {
 		},
 		Version: "1",
 	}
-	if IsParallelCacheValid(cache, "key1") {
+	if IsParallelCacheValid(cache, "key1", hardware.Stamp{}) {
 		t.Error("IsParallelCacheValid should return false when BestFPS == 0")
 	}
 }
@@ -265,7 +267,7 @@ func TestIsParallelCacheValidExpired(t *testing.T) {
 		},
 		Version: "1",
 	}
-	if IsParallelCacheValid(cache, "key1") {
+	if IsParallelCacheValid(cache, "key1", hardware.Stamp{}) {
 		t.Error("IsParallelCacheValid should return false for expired entry")
 	}
 }
@@ -284,7 +286,7 @@ func TestIsParallelCacheValidFresh(t *testing.T) {
 		},
 		Version: "1",
 	}
-	if !IsParallelCacheValid(cache, "key1") {
+	if !IsParallelCacheValid(cache, "key1", hardware.Stamp{}) {
 		t.Error("IsParallelCacheValid should return true for fresh valid entry")
 	}
 }
@@ -377,7 +379,7 @@ func TestIsCacheValidMissing(t *testing.T) {
 		Results: make(map[string]BenchmarkResult),
 		Version: "1",
 	}
-	if IsCacheValid(cache, "nonexistent") {
+	if IsCacheValid(cache, "nonexistent", hardware.Stamp{}) {
 		t.Error("IsCacheValid should return false for missing key")
 	}
 }
@@ -394,7 +396,7 @@ func TestIsCacheValidFresh(t *testing.T) {
 		},
 		Version: "1",
 	}
-	if !IsCacheValid(cache, "key1") {
+	if !IsCacheValid(cache, "key1", hardware.Stamp{}) {
 		t.Error("IsCacheValid should return true for fresh entry")
 	}
 }
@@ -411,7 +413,7 @@ func TestIsCacheValidExpired(t *testing.T) {
 		},
 		Version: "1",
 	}
-	if IsCacheValid(cache, "key1") {
+	if IsCacheValid(cache, "key1", hardware.Stamp{}) {
 		t.Error("IsCacheValid should return false for expired entry")
 	}
 }
@@ -428,7 +430,7 @@ func TestIsCacheValidBoundary(t *testing.T) {
 		},
 		Version: "1",
 	}
-	if !IsCacheValid(cache, "key1") {
+	if !IsCacheValid(cache, "key1", hardware.Stamp{}) {
 		t.Error("IsCacheValid should return true for entry within 30-day window")
 	}
 }
