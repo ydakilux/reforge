@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ydakilux/reforge/internal/gpu/benchmark"
+	"github.com/ydakilux/reforge/internal/gpu/hardware"
 	"github.com/ydakilux/reforge/internal/webui"
 )
 
@@ -26,7 +27,7 @@ func TestBuildAdvisorRecommendationsAndApply(t *testing.T) {
 		{Encoder: "libsvtav1", FPS: 28, SpeedX: 0.93, OutputBytes: 680_000, SizeVsHevcPct: -32.0, VMAF: 95.9},
 	}
 
-	recs := BuildAdvisorRecommendations("hevc_nvenc", "libsvtav1", results, cache)
+	recs := BuildAdvisorRecommendations("hevc_nvenc", "libsvtav1", results, cache, hardware.Info{})
 	if len(recs) != 2 {
 		t.Fatalf("len(recs) = %d, want 2", len(recs))
 	}
@@ -72,7 +73,7 @@ func TestBuildAdvisorRecommendations_UsesMeasuredParallelism(t *testing.T) {
 		},
 	}
 
-	recs := BuildAdvisorRecommendations("hevc_nvenc", "av1_nvenc", results, nil)
+	recs := BuildAdvisorRecommendations("hevc_nvenc", "av1_nvenc", results, nil, hardware.Info{})
 	if len(recs) != 2 {
 		t.Fatalf("len(recs) = %d, want 2", len(recs))
 	}
@@ -117,7 +118,7 @@ func TestRenderAdvisorText_ConsistentEnglishAndExplicitUnits(t *testing.T) {
 			},
 		},
 	}
-	rep.Recommendations = BuildAdvisorRecommendations(rep.BestHEVC, rep.BestAV1, rep.Results, nil)
+	rep.Recommendations = BuildAdvisorRecommendations(rep.BestHEVC, rep.BestAV1, rep.Results, nil, hardware.Info{})
 
 	out := renderAdvisorText(rep, "")
 	for _, want := range []string{

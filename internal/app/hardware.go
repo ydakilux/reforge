@@ -1,0 +1,203 @@
+package app
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/sirupsen/logrus"
+
+	cfgpkg "github.com/ydakilux/reforge/internal/config"
+	"github.com/ydakilux/reforge/internal/encoder"
+	"github.com/ydakilux/reforge/internal/gpu/benchmark"
+	"github.com/ydakilux/reforge/internal/gpu/detect"
+	"github.com/ydakilux/reforge/internal/gpu/hardware"
+	"github.com/ydakilux/reforge/internal/i18n"
+	"github.com/ydakilux/reforge/internal/quality"
+	"github.com/ydakilux/reforge/internal/webui"
+)
+
+// queryHardware is replaced by tests to simulate other computers.
+var queryHardware = hardware.Query
+
+// loadBenchmarkCache returns the saved test results, or an empty cache when
+// there are none or the file is unreadable.
+func loadBenchmarkCache(cfgPath string) *benchmark.BenchmarkCache {
+	cache, _ := benchmark.LoadCache(cfgPath)
+	if cache == nil {
+		cache = &benchmark.BenchmarkCache{
+			Results:         make(map[string]benchmark.BenchmarkResult),
+			ParallelResults: make(map[string]benchmark.ParallelBenchmarkResult),
+			Version:         "1",
+		}
+	}
+	return cache
+}
+
+// bestEncoder returns the best working encoder of a codec. It reuses the result
+// in cache if it was obtained on the hardware hw; otherwise, or with force, it
+// tests again, updates cache and returns tested = true.
+func bestEncoder(ffmpegExe string, cache *benchmark.BenchmarkCache, hw hardware.Stamp, codec encoder.CodecFamily, force bool, logger *logrus.Logger) (best string, tested bool) {
+	if cache.Detection == nil {
+		cache.Detection = &benchmark.DetectionCache{}
+	}
+	saved := cache.Detection
+	isAV1 := codec == encoder.CodecAV1
+
+	valid, savedBest, savedOn := benchmark.IsDetectionCacheValid(cache, hw), saved.BestEncoder, saved.Hardware
+	probe, choose, cpu := detect.DetectEncoders, detect.SelectBest, "libx265"
+	if isAV1 {
+		valid, savedBest, savedOn = benchmark.IsAV1DetectionCacheValid(cache, hw), saved.BestAV1Encoder, saved.AV1Hardware
+		probe, choose, cpu = detect.DetectAV1Encoders, detect.SelectBestAV1, "libsvtav1"
+	}
+	if valid && !force {
+		logger.Infof("Using cached %s encoder detection: %s", codec, savedBest)
+		return savedBest, false
+	}
+	if savedOn != nil && !hw.Matches(savedOn) {
+		logger.Infof("The graphics card, driver or FFmpeg changed (was %+v, now %+v)", *savedOn, hw)
+	}
+
+	logger.Infof("Auto-detecting %s encoders...", codec)
+	best = cpu
+	result, err := probe(ffmpegExe, logger)
+	if err != nil {
+		logger.Warnf("%s encoder detection failed: %v", codec, err)
+	} else {
+		best = choose(result).Encoder
+		logger.Infof("Best %s encoder: %s", codec, best)
+	}
+
+	if isAV1 {
+		saved.BestAV1Encoder, saved.AV1Timestamp, saved.AV1Hardware = best, time.Now(), &hw
+	} else {
+		saved.BestEncoder, saved.Timestamp, saved.Hardware = best, time.Now(), &hw
+	}
+	return best, true
+}
+
+// probeBestEncoders returns the best HEVC and AV1 encoders for the hardware hw
+// and saves them when they had to be tested.
+func probeBestEncoders(ffmpegExe, cfgPath string, hw hardware.Info, logger *logrus.Logger) (bestHEVC, bestAV1 string) {
+	cache := loadBenchmarkCache(cfgPath)
+	bestHEVC, testedHEVC := bestEncoder(ffmpegExe, cache, hw.Stamp(), encoder.CodecHEVC, false, logger)
+	bestAV1, testedAV1 := bestEncoder(ffmpegExe, cache, hw.Stamp(), encoder.CodecAV1, false, logger)
+	if testedHEVC || testedAV1 {
+		if err := benchmark.SaveCache(cfgPath, cache); err != nil {
+			logger.Warnf("Failed to save detection cache: %v", err)
+		}
+	}
+	return bestHEVC, bestAV1
+}
+
+// workingGPUEncoder returns the encoder called name if it is a GPU encoder that
+// works on this computer, or nil.
+func workingGPUEncoder(reg *encoder.Registry, name, ffmpegExe string) encoder.Encoder {
+	enc, ok := reg.Get(name)
+	if !ok || encoder.IsCPU(enc) || !enc.IsAvailable(ffmpegExe) {
+		return nil
+	}
+	return enc
+}
+
+// measuredElsewhere reports whether the parallel measurement of an encoder is
+// known to come from another graphics card, driver or FFmpeg.
+func measuredElsewhere(cache *benchmark.BenchmarkCache, encName string, hw hardware.Stamp) bool {
+	saved := cache.ParallelResults[benchmark.ParallelCacheKey(encName)].Hardware
+	return saved != nil && !hw.Matches(saved)
+}
+
+// sweepParallel measures how many encodes of the clip at refPath to run at once.
+func sweepParallel(ctx context.Context, ffmpegExe, refPath string, enc encoder.Encoder, hw hardware.Info, logger *logrus.Logger) (*benchmark.ParallelBenchmarkResult, error) {
+	res, err := benchmark.RunFileParallelSweep(ctx, benchmark.FileParallelSweepOptions{
+		FFmpegPath:      ffmpegExe,
+		InputPath:       refPath,
+		FramesPerStream: advisorSweepFrames,
+		StreamLoop:      advisorSweepLoop,
+		Encoder:         enc.Name(),
+		MaxParallel:     advisorMaxParallel,
+		QualityArgs:     enc.QualityArgs("balanced", 1920),
+		Logger:          logger,
+	})
+	if err != nil {
+		return nil, err
+	}
+	stamp := hw.StampFor(enc.Name())
+	res.Hardware = &stamp
+	return res, nil
+}
+
+func webCapabilities(bestHEVC, bestAV1 string, caps quality.Capabilities) webui.CapabilitiesInfo {
+	return webui.CapabilitiesInfo{
+		BestHEVC: bestHEVC,
+		BestAV1:  bestAV1,
+		HasVMAF:  caps.HasVMAF,
+		HasSSIM:  caps.HasSSIM,
+		Encoders: cfgpkg.ValidEncoders(),
+	}
+}
+
+// refreshHardware detects the encoders again if the hardware changed since the
+// server started, which can stay up for weeks.
+func (b *batchRunner) refreshHardware() {
+	now := queryHardware(b.ffmpegExe)
+	before := b.hardware.Stamp()
+	if now.Stamp().Matches(&before) {
+		return
+	}
+	b.notify(i18n.T("Graphics card, driver or FFmpeg changed: testing again…"))
+	b.hardware = now
+	b.bestHEVC, b.bestAV1 = probeBestEncoders(b.ffmpegExe, b.cfgPath, now, b.logger())
+	b.qCaps = quality.ProbeCapabilities(b.ffmpegExe)
+	if b.hub != nil {
+		b.hub.SetCapabilities(webCapabilities(b.bestHEVC, b.bestAV1, b.qCaps))
+	}
+}
+
+// refreshParallel measures the number of parallel jobs again if the saved
+// measurement no longer fits. A computer that was never measured is left alone:
+// the PC Advisor does that on request.
+func (b *batchRunner) refreshParallel(enc encoder.Encoder) {
+	cache := loadBenchmarkCache(b.cfgPath)
+	if encoder.IsCPU(enc) || !measuredElsewhere(cache, enc.Name(), b.hardware.StampFor(enc.Name())) {
+		return
+	}
+	b.notify(i18n.T("Testing GPU parallelism again for %s (about 20 seconds)…", enc.Name()))
+	log := b.logger()
+
+	tmpDir, err := os.MkdirTemp("", "reforge-sweep-*")
+	if err != nil {
+		log.Warnf("Parallel sweep skipped: %v", err)
+		return
+	}
+	defer os.RemoveAll(tmpDir)
+	refPath := filepath.Join(tmpDir, "ref.mp4")
+	if err := generateAdvisorReference(b.ctx, b.ffmpegExe, refPath); err != nil {
+		log.Warnf("Parallel sweep skipped: %v", err)
+		return
+	}
+	res, err := sweepParallel(b.ctx, b.ffmpegExe, refPath, enc, b.hardware, log)
+	if err != nil {
+		log.Warnf("Parallel sweep failed: %v", err)
+		return
+	}
+	cache.ParallelResults[res.CacheKey] = *res
+	if err := benchmark.SaveCache(b.cfgPath, cache); err != nil {
+		log.Warnf("Failed to save benchmark cache: %v", err)
+	}
+}
+
+func (b *batchRunner) notify(msg string) {
+	if b.hub != nil {
+		b.hub.OnLog(msg)
+	}
+}
+
+func (b *batchRunner) logger() *logrus.Logger {
+	log := logrus.New()
+	if b.logDest != nil {
+		log.SetOutput(b.logDest)
+	}
+	return log
+}

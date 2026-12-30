@@ -23,6 +23,7 @@ import (
 	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/gpu/benchmark"
 	"github.com/ydakilux/reforge/internal/gpu/detect"
+	"github.com/ydakilux/reforge/internal/gpu/hardware"
 	"github.com/ydakilux/reforge/internal/quality"
 	"github.com/ydakilux/reforge/internal/tui"
 	"github.com/ydakilux/reforge/internal/types"
@@ -368,12 +369,12 @@ func TestIntegrationBenchmarkCacheRoundTrip(t *testing.T) {
 	}
 
 	// Verify IsCacheValid works
-	if !benchmark.IsCacheValid(loaded, key) {
+	if !benchmark.IsCacheValid(loaded, key, hardware.Stamp{}) {
 		t.Error("IsCacheValid should return true for freshly-saved entry")
 	}
 
 	// Verify IsCacheValid returns false for unknown keys
-	if benchmark.IsCacheValid(loaded, "nonexistent_key") {
+	if benchmark.IsCacheValid(loaded, "nonexistent_key", hardware.Stamp{}) {
 		t.Error("IsCacheValid should return false for unknown key")
 	}
 

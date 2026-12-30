@@ -14,6 +14,7 @@ import (
 	"github.com/ydakilux/reforge/internal/encoder"
 	"github.com/ydakilux/reforge/internal/fallback"
 	"github.com/ydakilux/reforge/internal/gpu/benchmark"
+	"github.com/ydakilux/reforge/internal/gpu/hardware"
 	"github.com/ydakilux/reforge/internal/types"
 )
 
@@ -203,7 +204,7 @@ func TestRaceBenchmarkCacheConcurrent(t *testing.T) {
 					FPS:       float64(60 + idx + j),
 					Timestamp: time.Now(),
 				}
-				_ = benchmark.IsCacheValid(sharedCache, key)
+				_ = benchmark.IsCacheValid(sharedCache, key, hardware.Stamp{})
 				mu.Unlock()
 			}
 		}(i)

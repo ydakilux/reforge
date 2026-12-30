@@ -172,7 +172,7 @@ reforge.exe [flags] <directory>
 | `--same-drive` | `false` | Write output to the same drive as source (skips drive prompt) |
 | `--jobs` | `0` | Parallel conversion jobs; `0` uses benchmark recommendation |
 | `--non-interactive` | `false` | Ask nothing: use the saved settings, write to the source drive unless `default_output_drive` is set, and exit at the end |
-| `--rebenchmark` | `false` | Force GPU benchmark even if cached results exist |
+| `--rebenchmark` | `false` | Force GPU tests and benchmark even if cached results exist (not needed after a card, driver or FFmpeg change) |
 | `--lang` | *(config)* | Display language: `en` or `fr` |
 | `--web` / `--no-web` | `true` (config) | Enable or disable the embedded HTTP/SSE Web UI during conversion |
 | `--web-addr` | `127.0.0.1:8300` | Bind address for the embedded Web UI server; `0.0.0.0:8300` opens it to your network with a PIN |
@@ -556,7 +556,7 @@ Reforge probes the real container format via FFprobe (`-show_format`) rather tha
 ### GPU benchmark is slow or stale
 **Problem:** First run takes extra time for benchmarking, or cached benchmark results are outdated.
 
-**Solution:** Benchmark results are cached after the first run, so subsequent launches are fast. To force a fresh benchmark:
+**Solution:** Results are cached after the first run, so subsequent launches are fast. Reforge saves the graphics cards, driver versions and FFmpeg build with them and tests again by itself when one changes, or after 30 days. A new driver for one card does not discard the speed measured on another vendor's card. To force a fresh benchmark:
 ```bash
 reforge.exe --rebenchmark D:\Videos\
 ```
