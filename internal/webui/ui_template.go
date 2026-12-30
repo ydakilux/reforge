@@ -1436,7 +1436,10 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
       <div class="checks-row">
         <label class="check-item"><input type="checkbox" id="defWebEnabled" checked> <span data-i18n="cfg_web_en">Activer le serveur Web automatiquement</span></label>
         <label class="check-item"><input type="checkbox" id="defClearAuthToken"> <span data-i18n="cfg_clear_pin">Supprimer le code PIN / Token existant</span></label>
+        <label class="check-item"><input type="checkbox" id="defNoPinTailscale"> <span data-i18n="cfg_nopin_tailscale">Sans PIN via Tailscale</span></label>
+        <label class="check-item"><input type="checkbox" id="defNoPinLocal"> <span data-i18n="cfg_nopin_local">Sans PIN depuis ce PC et son réseau local</span></label>
       </div>
+      <div class="muted" style="margin-top:0.6rem;" data-i18n="cfg_nopin_help">Sans PIN, tout appareil de ces réseaux peut contrôler Reforge et parcourir les dossiers du PC. Ne cochez pas le réseau local sur un portable utilisé en Wi-Fi public. Effet immédiat.</div>
       <div style="margin-top:1.1rem; display:flex; justify-content:flex-end;">
         <button class="btn btn-primary" onclick="saveDefaultConfig()" data-i18n="btn_save_cfg">💾 Enregistrer dans reforge.json</button>
       </div>
@@ -1737,6 +1740,9 @@ const I18N = {
     cfg_pin_ph: 'Laisser vide pour conserver l\'actuel',
     cfg_web_en: 'Activer le serveur Web automatiquement',
     cfg_clear_pin: 'Supprimer le code PIN / Token existant',
+    cfg_nopin_tailscale: 'Sans PIN via Tailscale',
+    cfg_nopin_local: 'Sans PIN depuis ce PC et son réseau local',
+    cfg_nopin_help: 'Sans PIN, tout appareil de ces réseaux peut contrôler Reforge et parcourir les dossiers du PC. Ne cochez pas le réseau local sur un portable utilisé en Wi-Fi public. Effet immédiat.',
     btn_save_cfg: '💾 Enregistrer dans reforge.json',
     modal_cancel_title: '⚠ Annuler immédiatement tous les encodages ?',
     modal_cancel_body: 'Les processus FFmpeg en cours seront arrêtés proprement et les fichiers temporaires supprimés sans enregistrer d\'erreur.',
@@ -1996,6 +2002,9 @@ const I18N = {
     cfg_pin_ph: 'Leave empty to keep current',
     cfg_web_en: 'Enable Web server automatically',
     cfg_clear_pin: 'Clear existing PIN / Token',
+    cfg_nopin_tailscale: 'No PIN through Tailscale',
+    cfg_nopin_local: 'No PIN from this PC and its local network',
+    cfg_nopin_help: 'Without a PIN, every device on these networks can control Reforge and browse the folders of the PC. Leave the local network off on a laptop used on public Wi-Fi. Takes effect at once.',
     btn_save_cfg: '💾 Save to reforge.json',
     modal_cancel_title: '⚠ Cancel all running encodes now?',
     modal_cancel_body: 'Running FFmpeg processes will be stopped cleanly and temporary files removed without recording errors.',
@@ -2910,6 +2919,8 @@ async function loadDefaultConfig(prefillLaunchOnly) {
     document.getElementById('defWebListenAddr').value = c.webListenAddr || '127.0.0.1:8300';
     document.getElementById('defNewAuthToken').value = '';
     document.getElementById('defClearAuthToken').checked = false;
+    document.getElementById('defNoPinTailscale').checked = !!c.noPinTailscale;
+    document.getElementById('defNoPinLocal').checked = !!c.noPinLocal;
     hasPIN = c.hasAuthToken;
     document.getElementById('defAuthStatus').textContent = t(hasPIN ? 'pin_set' : 'pin_none');
   } catch (e) {
@@ -2938,7 +2949,9 @@ async function saveDefaultConfig() {
     webEnabled: document.getElementById('defWebEnabled').checked,
     webListenAddr: document.getElementById('defWebListenAddr').value.trim(),
     newAuthToken: document.getElementById('defNewAuthToken').value,
-    clearAuthToken: document.getElementById('defClearAuthToken').checked
+    clearAuthToken: document.getElementById('defClearAuthToken').checked,
+    noPinTailscale: document.getElementById('defNoPinTailscale').checked,
+    noPinLocal: document.getElementById('defNoPinLocal').checked
   };
   try {
     const r = await apiFetch('./api/config', {
