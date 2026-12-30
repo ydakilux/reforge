@@ -2,7 +2,6 @@ package encoder
 
 import (
 	"strconv"
-	"sync/atomic"
 )
 
 var (
@@ -27,7 +26,7 @@ var (
 
 // AV1NvencEncoder implements Encoder for NVIDIA Ada/Blackwell AV1 hardware encoding (av1_nvenc).
 type AV1NvencEncoder struct {
-	disableBRef atomic.Bool
+	missingOptions
 }
 
 // NewAV1NvencEncoder creates a new av1_nvenc encoder instance.
@@ -60,20 +59,7 @@ func (e *AV1NvencEncoder) QualityArgs(preset string, width int) []string {
 
 // QualityArgsWithCRF returns NVENC AV1 arguments with an explicit CQ value.
 func (e *AV1NvencEncoder) QualityArgsWithCRF(preset string, width int, cq int) []string {
-	args := []string{
-		"-pix_fmt", "p010le",
-		"-cq", strconv.Itoa(cq),
-		"-preset", nvencPreset(preset),
-		"-tune", "hq",
-		"-rc", "vbr",
-		"-spatial-aq", "1",
-		"-temporal-aq", "1",
-		"-rc-lookahead", "32",
-	}
-	if !e.disableBRef.Load() {
-		args = append(args, "-b_ref_mode", "middle")
-	}
-	return args
+	return e.nvencArgs(preset, cq)
 }
 
 // DeviceArgs returns the -gpu flag to select a specific NVIDIA GPU by index.
@@ -81,18 +67,14 @@ func (e *AV1NvencEncoder) DeviceArgs(gpuIndex int) []string {
 	return []string{"-gpu", strconv.Itoa(gpuIndex)}
 }
 
-// IsAvailable trial-encodes a short clip to verify av1_nvenc works on this GPU.
+// IsAvailable tests av1_nvenc with the arguments of a real conversion and leaves out
+// the options that this GPU lacks.
 func (e *AV1NvencEncoder) IsAvailable(ffmpegPath string) bool {
-	if trialEncode(ffmpegPath, "av1_nvenc", "-pix_fmt", "p010le", "-b_ref_mode", "middle") {
-		e.disableBRef.Store(false)
-		return true
-	}
-	if trialEncode(ffmpegPath, "av1_nvenc") {
-		e.disableBRef.Store(true)
-		return true
-	}
-	return false
+	return Probe(ffmpegPath, e) == nil
 }
+
+// Options implements GPUEncoder.
+func (e *AV1NvencEncoder) Options() []Option { return nvencOptions() }
 
 // ParseError inspects FFmpeg stderr for NVENC GPU errors.
 func (e *AV1NvencEncoder) ParseError(stderr string) (bool, string) {
@@ -101,7 +83,7 @@ func (e *AV1NvencEncoder) ParseError(stderr string) (bool, string) {
 
 // AV1AmfEncoder implements Encoder for AMD RDNA3+ AV1 hardware encoding (av1_amf).
 type AV1AmfEncoder struct {
-	disable10Bit atomic.Bool
+	missingOptions
 }
 
 // NewAV1AmfEncoder creates a new av1_amf encoder instance.
@@ -134,29 +116,20 @@ func (e *AV1AmfEncoder) QualityArgs(preset string, width int) []string {
 // QualityArgsWithCRF returns AMF AV1 quality arguments with an explicit QP value.
 func (e *AV1AmfEncoder) QualityArgsWithCRF(preset string, width int, qpVal int) []string {
 	qp := strconv.Itoa(qpVal)
-	var args []string
-	if !e.disable10Bit.Load() {
-		args = append(args, "-pix_fmt", "p010le")
-	}
-	args = append(args, "-rc", "cqp", "-qp_i", qp, "-qp_p", qp, "-quality", amfQuality(preset))
-	return args
+	return append(e.pixelFormatArgs(), "-rc", "cqp", "-qp_i", qp, "-qp_p", qp, "-quality", amfQuality(preset))
 }
 
 // DeviceArgs returns an empty slice.
 func (e *AV1AmfEncoder) DeviceArgs(gpuIndex int) []string { return []string{} }
 
-// IsAvailable trial-encodes a short clip to verify av1_amf works on this GPU.
+// IsAvailable tests av1_amf with the arguments of a real conversion and leaves out
+// the options that this GPU lacks.
 func (e *AV1AmfEncoder) IsAvailable(ffmpegPath string) bool {
-	if trialEncode(ffmpegPath, "av1_amf", "-pix_fmt", "p010le") {
-		e.disable10Bit.Store(false)
-		return true
-	}
-	if trialEncode(ffmpegPath, "av1_amf") {
-		e.disable10Bit.Store(true)
-		return true
-	}
-	return false
+	return Probe(ffmpegPath, e) == nil
 }
+
+// Options implements GPUEncoder.
+func (e *AV1AmfEncoder) Options() []Option { return []Option{OptionTenBit} }
 
 // ParseError inspects FFmpeg stderr for AMF GPU errors.
 func (e *AV1AmfEncoder) ParseError(stderr string) (bool, string) {
@@ -165,7 +138,7 @@ func (e *AV1AmfEncoder) ParseError(stderr string) (bool, string) {
 
 // AV1QsvEncoder implements Encoder for Intel Arc / Core Ultra AV1 hardware encoding (av1_qsv).
 type AV1QsvEncoder struct {
-	disable10Bit atomic.Bool
+	missingOptions
 }
 
 // NewAV1QsvEncoder creates a new av1_qsv encoder instance.
@@ -197,29 +170,20 @@ func (e *AV1QsvEncoder) QualityArgs(preset string, width int) []string {
 
 // QualityArgsWithCRF returns QSV AV1 quality arguments with an explicit ICQ value.
 func (e *AV1QsvEncoder) QualityArgsWithCRF(preset string, width int, gqVal int) []string {
-	var args []string
-	if !e.disable10Bit.Load() {
-		args = append(args, "-pix_fmt", "p010le")
-	}
-	args = append(args, "-global_quality", strconv.Itoa(gqVal), "-preset", qsvPreset(preset))
-	return args
+	return append(e.pixelFormatArgs(), "-global_quality", strconv.Itoa(gqVal), "-preset", qsvPreset(preset))
 }
 
 // DeviceArgs returns an empty slice.
 func (e *AV1QsvEncoder) DeviceArgs(gpuIndex int) []string { return []string{} }
 
-// IsAvailable trial-encodes a short clip to verify av1_qsv works on this GPU.
+// IsAvailable tests av1_qsv with the arguments of a real conversion and leaves out
+// the options that this GPU lacks.
 func (e *AV1QsvEncoder) IsAvailable(ffmpegPath string) bool {
-	if trialEncode(ffmpegPath, "av1_qsv", "-pix_fmt", "p010le") {
-		e.disable10Bit.Store(false)
-		return true
-	}
-	if trialEncode(ffmpegPath, "av1_qsv") {
-		e.disable10Bit.Store(true)
-		return true
-	}
-	return false
+	return Probe(ffmpegPath, e) == nil
 }
+
+// Options implements GPUEncoder.
+func (e *AV1QsvEncoder) Options() []Option { return []Option{OptionTenBit} }
 
 // ParseError inspects FFmpeg stderr for QSV GPU errors.
 func (e *AV1QsvEncoder) ParseError(stderr string) (bool, string) {

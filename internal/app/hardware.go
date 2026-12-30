@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -39,25 +40,31 @@ func loadBenchmarkCache(cfgPath string) *benchmark.BenchmarkCache {
 // bestEncoder returns the best working encoder of a codec. It reuses the result
 // in cache if it was obtained on the hardware hw; otherwise, or with force, it
 // tests again, updates cache and returns tested = true.
-func bestEncoder(ffmpegExe string, cache *benchmark.BenchmarkCache, hw hardware.Stamp, codec encoder.CodecFamily, force bool, logger *logrus.Logger) (best string, tested bool) {
+func bestEncoder(ffmpegExe string, cache *benchmark.BenchmarkCache, hw hardware.Info, codec encoder.CodecFamily, force bool, logger *logrus.Logger) (best string, tested bool) {
 	if cache.Detection == nil {
 		cache.Detection = &benchmark.DetectionCache{}
 	}
 	saved := cache.Detection
+	stamp := hw.Stamp()
 	isAV1 := codec == encoder.CodecAV1
 
-	valid, savedBest, savedOn := benchmark.IsDetectionCacheValid(cache, hw), saved.BestEncoder, saved.Hardware
+	valid, savedBest, savedOn := benchmark.IsDetectionCacheValid(cache, stamp), saved.BestEncoder, saved.Hardware
 	probe, choose, cpu := detect.DetectEncoders, detect.SelectBest, "libx265"
 	if isAV1 {
-		valid, savedBest, savedOn = benchmark.IsAV1DetectionCacheValid(cache, hw), saved.BestAV1Encoder, saved.AV1Hardware
+		valid, savedBest, savedOn = benchmark.IsAV1DetectionCacheValid(cache, stamp), saved.BestAV1Encoder, saved.AV1Hardware
 		probe, choose, cpu = detect.DetectAV1Encoders, detect.SelectBestAV1, "libsvtav1"
+	}
+	// Without the test of the encoder itself (older caches, or a GPU that failed
+	// its speed test), it is unknown which options the GPU supports.
+	if valid && savedBest != cpu {
+		_, valid = cache.WorkingEncoder(savedBest, hw.StampFor(savedBest))
 	}
 	if valid && !force {
 		logger.Infof("Using cached %s encoder detection: %s", codec, savedBest)
 		return savedBest, false
 	}
-	if savedOn != nil && !hw.Matches(savedOn) {
-		logger.Infof("The graphics card, driver or FFmpeg changed (was %+v, now %+v)", *savedOn, hw)
+	if savedOn != nil && !stamp.Matches(savedOn) {
+		logger.Infof("The graphics card, driver or FFmpeg changed (was %+v, now %+v)", *savedOn, stamp)
 	}
 
 	logger.Infof("Auto-detecting %s encoders...", codec)
@@ -68,22 +75,62 @@ func bestEncoder(ffmpegExe string, cache *benchmark.BenchmarkCache, hw hardware.
 	} else {
 		best = choose(result).Encoder
 		logger.Infof("Best %s encoder: %s", codec, best)
+		for _, info := range result.Available {
+			if info.Encoder == cpu {
+				continue
+			}
+			if info.Available {
+				cache.SetWorkingEncoder(info.Encoder, hw.StampFor(info.Encoder), info.Missing)
+			} else {
+				delete(cache.Encoders, info.Encoder)
+			}
+		}
 	}
 
 	if isAV1 {
-		saved.BestAV1Encoder, saved.AV1Timestamp, saved.AV1Hardware = best, time.Now(), &hw
+		saved.BestAV1Encoder, saved.AV1Timestamp, saved.AV1Hardware = best, time.Now(), &stamp
 	} else {
-		saved.BestEncoder, saved.Timestamp, saved.Hardware = best, time.Now(), &hw
+		saved.BestEncoder, saved.Timestamp, saved.Hardware = best, time.Now(), &stamp
 	}
 	return best, true
+}
+
+func joinOptions(options []encoder.Option) string {
+	names := make([]string, len(options))
+	for i, o := range options {
+		names[i] = string(o)
+	}
+	return strings.Join(names, ", ")
+}
+
+// prepareEncoder reports whether enc works on this computer, and makes it leave
+// out the options that the GPU lacks. Like bestEncoder, it reuses the result in
+// cache unless force is set, and returns tested = true when it changed cache.
+func prepareEncoder(ffmpegExe string, cache *benchmark.BenchmarkCache, hw hardware.Info, enc encoder.Encoder, force bool, logger *logrus.Logger) (works, tested bool) {
+	gpu, ok := enc.(encoder.GPUEncoder)
+	if !ok {
+		return true, false // CPU encoders have nothing to test
+	}
+	stamp := hw.StampFor(enc.Name())
+	if saved, ok := cache.WorkingEncoder(enc.Name(), stamp); ok && !force {
+		gpu.SetMissing(saved.Missing)
+		return true, false
+	}
+	if err := encoder.Probe(ffmpegExe, gpu); err != nil {
+		logger.Debugf("%s does not work: %v", enc.Name(), err)
+		delete(cache.Encoders, enc.Name())
+		return false, true
+	}
+	cache.SetWorkingEncoder(enc.Name(), stamp, gpu.Missing())
+	return true, true
 }
 
 // probeBestEncoders returns the best HEVC and AV1 encoders for the hardware hw
 // and saves them when they had to be tested.
 func probeBestEncoders(ffmpegExe, cfgPath string, hw hardware.Info, logger *logrus.Logger) (bestHEVC, bestAV1 string) {
 	cache := loadBenchmarkCache(cfgPath)
-	bestHEVC, testedHEVC := bestEncoder(ffmpegExe, cache, hw.Stamp(), encoder.CodecHEVC, false, logger)
-	bestAV1, testedAV1 := bestEncoder(ffmpegExe, cache, hw.Stamp(), encoder.CodecAV1, false, logger)
+	bestHEVC, testedHEVC := bestEncoder(ffmpegExe, cache, hw, encoder.CodecHEVC, false, logger)
+	bestAV1, testedAV1 := bestEncoder(ffmpegExe, cache, hw, encoder.CodecAV1, false, logger)
 	if testedHEVC || testedAV1 {
 		if err := benchmark.SaveCache(cfgPath, cache); err != nil {
 			logger.Warnf("Failed to save detection cache: %v", err)
@@ -92,11 +139,14 @@ func probeBestEncoders(ffmpegExe, cfgPath string, hw hardware.Info, logger *logr
 	return bestHEVC, bestAV1
 }
 
-// workingGPUEncoder returns the encoder called name if it is a GPU encoder that
-// works on this computer, or nil.
-func workingGPUEncoder(reg *encoder.Registry, name, ffmpegExe string) encoder.Encoder {
+// workingGPUEncoder returns the encoder called name, ready for use, if it is a
+// GPU encoder that works on this computer, or nil.
+func workingGPUEncoder(reg *encoder.Registry, name, ffmpegExe string, cache *benchmark.BenchmarkCache, hw hardware.Info, logger *logrus.Logger) encoder.Encoder {
 	enc, ok := reg.Get(name)
-	if !ok || encoder.IsCPU(enc) || !enc.IsAvailable(ffmpegExe) {
+	if !ok || encoder.IsCPU(enc) {
+		return nil
+	}
+	if works, _ := prepareEncoder(ffmpegExe, cache, hw, enc, false, logger); !works {
 		return nil
 	}
 	return enc
@@ -185,6 +235,17 @@ func (b *batchRunner) refreshHardware() {
 	if b.hub != nil {
 		b.hub.SetCapabilities(webCapabilities(b.bestHEVC, b.bestAV1, b.qCaps))
 	}
+}
+
+// prepare is prepareEncoder for a batch. It saves a new test result.
+func (b *batchRunner) prepare(cache *benchmark.BenchmarkCache, enc encoder.Encoder) bool {
+	works, tested := prepareEncoder(b.ffmpegExe, cache, b.hardware, enc, false, b.logger())
+	if tested {
+		if err := benchmark.SaveCache(b.cfgPath, cache); err != nil {
+			b.logger().Warnf("Failed to save detection cache: %v", err)
+		}
+	}
+	return works
 }
 
 // refreshParallel measures the number of parallel jobs again if the saved

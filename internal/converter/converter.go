@@ -155,7 +155,12 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		encoderName = activeEnc.Name()
 	}
 	isCPU := encoder.IsCPU(activeEnc) || encoderName == "libx265" || encoderName == "libsvtav1"
-	if !isCPU && c.FallbackManager != nil && c.FallbackManager.CPUOnly() {
+	onCPU := !isCPU && c.FallbackManager != nil && c.FallbackManager.CPUOnly()
+	if !isCPU && !onCPU && job.VideoInfo != nil && encoder.LosesBitDepth(activeEnc, job.VideoInfo.PixelFormat) {
+		c.Log.Info(i18n.T("%s encodes only 8 bits per color on this GPU — using the CPU for %s, which has more", encoderName, fileName))
+		onCPU = true
+	}
+	if onCPU {
 		fbName := encoder.CPUFallbackName(activeEnc)
 		cpuEncoder, ok := c.EncoderRegistry.Get(fbName)
 		if !ok && fbName != "libx265" {

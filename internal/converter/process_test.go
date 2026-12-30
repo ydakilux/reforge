@@ -372,6 +372,30 @@ func TestProcess_SizeRefusedByGPUOnlyMovesThatFileToCPU(t *testing.T) {
 	}
 }
 
+// A GPU that encodes in 8 bits only would lose colours of a 10-bit file, so that
+// file goes to the CPU and the 8-bit ones still use the GPU.
+func TestProcess_TenBitFileOnEightBitGPU(t *testing.T) {
+	env := newProcEnv(t, "hevc_nvenc", fakeMinSize)
+	env.c.SelectedEncoder.(encoder.GPUEncoder).SetMissing([]encoder.Option{encoder.OptionTenBit})
+
+	for _, tt := range []struct{ file, hash, format, encoder, pixFmt string }{
+		{"hdr.mkv", hashA, "yuv420p10le", "libx265", "yuv420p10le"},
+		{"sdr.mkv", hashB, "yuv420p", "hevc_nvenc", "nv12"},
+	} {
+		job := env.job(tt.file, tt.hash)
+		job.VideoInfo = &types.VideoInfo{Width: 1920, Height: 1080, PixelFormat: tt.format}
+		env.c.Process(context.Background(), job, false)
+		runs := env.invocations(t)
+		last := runs[len(runs)-1]
+		if !strings.Contains(last, "-c:v "+tt.encoder) || !strings.Contains(last, "-pix_fmt "+tt.pixFmt) {
+			t.Errorf("%s: last invocation = %q, want %s in %s", tt.file, last, tt.encoder, tt.pixFmt)
+		}
+	}
+	if env.c.FallbackManager.CPUOnly() {
+		t.Error("a 10-bit file must not switch the run to the CPU")
+	}
+}
+
 // Cancelling while queued for a GPU slot returns without running FFmpeg or
 // leaving any record.
 func TestProcess_CancelWhileWaitingForGPUSlot(t *testing.T) {

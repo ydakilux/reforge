@@ -105,6 +105,9 @@ func RunPCAdvisor(
 		if onProgress != nil {
 			onProgress(i18n.T("Benchmarking encoder %s...", encName))
 		}
+		if _, tested := prepareEncoder(ffmpegExe, cache, hw, enc, false, logger); tested {
+			cacheDirty = true
+		}
 		kind := "GPU"
 		if encoder.IsCPU(enc) {
 			kind = "CPU"
