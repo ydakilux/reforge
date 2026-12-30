@@ -175,6 +175,9 @@ func TestGetMediaInfoIntegration(t *testing.T) {
 	if info.Format == "" {
 		t.Error("Format should be non-empty")
 	}
+	if info.PixelFormat == "" || info.VideoStreams != 1 || info.HasRotation {
+		t.Errorf("PixelFormat = %q, VideoStreams = %d, HasRotation = %v", info.PixelFormat, info.VideoStreams, info.HasRotation)
+	}
 }
 
 func TestGetMediaInfoMissingFile(t *testing.T) {

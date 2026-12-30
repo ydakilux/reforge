@@ -69,7 +69,7 @@ func TestBuildConversionArgs_BasicMP4_NilVideoInfo(t *testing.T) {
 }
 
 func TestBuildConversionArgs_ApplyCroppingCodecBeforeInput(t *testing.T) {
-	args := BuildConversionArgs("clip.mov", "out.mp4", ".mp4", "hevc_nvenc", []string{"-cq", "28"}, nil, nil, true, true)
+	args := BuildConversionArgs("clip.mov", "out.mp4", ".mp4", "hevc_nvenc", []string{"-cq", "28"}, nil, nil, DecodeAuto, true)
 	cropIdx := -1
 	inIdx := -1
 	for i := 0; i < len(args)-1; i++ {
@@ -269,7 +269,7 @@ func TestBuildConversionArgs_CommonPrefixArgs(t *testing.T) {
 	assertContainsSequence(t, args, "-progress", "pipe:1")
 	assertContainsSequence(t, args, "-hwaccel", "auto")
 
-	noHW := BuildConversionArgs("in.mp4", "out.mp4", ".mp4", "libx265", nil, nil, nil, false, false)
+	noHW := BuildConversionArgs("in.mp4", "out.mp4", ".mp4", "libx265", nil, nil, nil, DecodeCPU, false)
 	assertNotContains(t, noHW, "-hwaccel")
 }
 
@@ -498,5 +498,5 @@ func TestUniqueFinalPath(t *testing.T) {
 // buildArgs builds the arguments with hardware decoding and without the
 // cropping option.
 func buildArgs(inputPath, outputPath, outputExt, encoderName string, qualityArgs, deviceArgs []string, videoInfo *types.VideoInfo) []string {
-	return BuildConversionArgs(inputPath, outputPath, outputExt, encoderName, qualityArgs, deviceArgs, videoInfo, true, false)
+	return BuildConversionArgs(inputPath, outputPath, outputExt, encoderName, qualityArgs, deviceArgs, videoInfo, DecodeAuto, false)
 }

@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 
+	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/types"
 )
 
@@ -201,6 +202,10 @@ type Store interface {
 	GetRecord(ctx context.Context, driveRoot, fileHash string) (*types.Record, error)
 	UpdateRecord(ctx context.Context, driveRoot, fileHash string, rec types.Record) error
 	WasTriedWithCodec(ctx context.Context, driveRoot, fileHash, targetCodec string) (bool, error)
+	// KnownHash returns the hash saved for path, or "" when the file is new or
+	// its stamp differs. partial tells partial hashes from full ones.
+	KnownHash(ctx context.Context, path string, partial bool, stamp fileutil.Stamp) (string, error)
+	SaveHash(ctx context.Context, path string, partial bool, stamp fileutil.Stamp, fileHash string) error
 	Close() error
 	GetStats(ctx context.Context, driveRoot string) (*Stats, error)
 	GetErrors(ctx context.Context, driveRoot, pathFilter string) ([]ErrorRecord, error)

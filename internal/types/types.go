@@ -218,6 +218,7 @@ type ColorInfo struct {
 	ColorPrimaries string // e.g. "bt2020", "bt709"
 	ColorTransfer  string // e.g. "smpte2084", "arib-std-b67", "bt709"
 	ColorSpace     string // e.g. "bt2020nc", "bt709"
+	ColorRange     string // "tv" or "pc", empty when unknown
 }
 
 // VideoInfo holds media information about a video file
@@ -227,6 +228,9 @@ type VideoInfo struct {
 	Width           int
 	Height          int
 	CodecID         string
+	PixelFormat     string // e.g. "yuv420p", "yuv420p10le"
+	VideoStreams    int    // number of video streams, cover art included
+	HasRotation     bool   // the primary video stream carries a display matrix
 	HasDolbyVision  bool
 	Color           ColorInfo
 	AudioStreams    []AudioStream

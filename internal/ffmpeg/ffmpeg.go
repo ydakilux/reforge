@@ -306,6 +306,8 @@ func GetMediaInfo(filePath, ffprobeExe string) (*types.VideoInfo, error) {
 			ColorPrimaries string `json:"color_primaries"`
 			ColorTransfer  string `json:"color_transfer"`
 			ColorSpace     string `json:"color_space"`
+			ColorRange     string `json:"color_range"`
+			PixFmt         string `json:"pix_fmt"`
 			Channels       int    `json:"channels"`
 			SideDataList   []struct {
 				SideDataType string `json:"side_data_type"`
@@ -324,11 +326,16 @@ func GetMediaInfo(filePath, ffprobeExe string) (*types.VideoInfo, error) {
 	for _, s := range result.Streams {
 		switch s.CodecType {
 		case "video":
+			info.VideoStreams++
 			if !videoFound {
 				var sideTypes []string
 				for _, sd := range s.SideDataList {
 					sideTypes = append(sideTypes, sd.SideDataType)
+					if strings.EqualFold(sd.SideDataType, "Display Matrix") {
+						info.HasRotation = true
+					}
 				}
+				info.PixelFormat = s.PixFmt
 				info.Format = s.CodecName
 				info.CodecID = s.CodecTag
 				info.Width = s.Width
@@ -338,6 +345,7 @@ func GetMediaInfo(filePath, ffprobeExe string) (*types.VideoInfo, error) {
 					ColorPrimaries: s.ColorPrimaries,
 					ColorTransfer:  s.ColorTransfer,
 					ColorSpace:     s.ColorSpace,
+					ColorRange:     s.ColorRange,
 				}
 				videoFound = true
 			}

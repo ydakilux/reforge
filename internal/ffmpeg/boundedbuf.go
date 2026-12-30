@@ -1,12 +1,21 @@
 package ffmpeg
 
-import "bytes"
+import (
+	"bytes"
+	"strings"
+)
 
 const (
 	stderrHeadLimit = 64 * 1024  // keep the first 64 KB (encoder init errors live here)
 	stderrTailLimit = 192 * 1024 // and the last 192 KB (the fatal error lives here)
 	stderrMarker    = "\n[... stderr truncated ...]\n"
 )
+
+// StderrTruncated reports whether the middle of the text returned by Run was
+// dropped to limit memory use.
+func StderrTruncated(stderr string) bool {
+	return strings.Contains(stderr, stderrMarker)
+}
 
 // boundedBuf collects text but caps memory use: it keeps the head and the most
 // recent tail of what was written, dropping the middle. A multi-hour encode
