@@ -16,6 +16,9 @@ type WebConfig struct {
 	Enabled    bool   `json:"enabled"`
 	ListenAddr string `json:"listen_addr"`
 	AuthToken  string `json:"auth_token,omitempty"`
+	// Networks that may open the Web UI without the token.
+	NoPINLocal     bool `json:"no_pin_local"`     // this PC and its own local network
+	NoPINTailscale bool `json:"no_pin_tailscale"` // devices of the Tailscale network
 }
 
 // ActivityConfig controls automatic CPU/GPU throttling or auto-pause when someone uses the PC.

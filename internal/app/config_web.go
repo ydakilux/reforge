@@ -70,6 +70,8 @@ func (s *liveConfigStore) save(dto webui.ConfigDTO) (types.Config, bool, error) 
 	if addr := strings.TrimSpace(dto.WebListenAddr); addr != "" {
 		next.Web.ListenAddr = addr
 	}
+	next.Web.NoPINLocal = dto.NoPINLocal
+	next.Web.NoPINTailscale = dto.NoPINTailscale
 	if dto.ClearAuthToken {
 		next.Web.AuthToken = ""
 	} else if dto.NewAuthToken != "" {

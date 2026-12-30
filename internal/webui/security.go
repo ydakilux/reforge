@@ -106,9 +106,9 @@ func (s *Server) tokenMatches(r *http.Request, candidate string) bool {
 }
 
 // isAuthenticated reports whether r carries the configured token as a bearer
-// token, a cookie or a query parameter.
+// token, a cookie or a query parameter, or comes from a network without PIN.
 func (s *Server) isAuthenticated(r *http.Request) bool {
-	if s.cfg.AuthToken == "" {
+	if s.cfg.AuthToken == "" || s.isTrustedNetwork(r) {
 		return true
 	}
 	if s.limiter.locked(clientIP(r)) {
