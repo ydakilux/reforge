@@ -41,6 +41,7 @@ const (
 	fakeFail     = "fail"      // exits with code 3
 	fakeGPUHang  = "gpu-hang"  // reports a GPU error, then never ends
 	fakeGPUFails = "gpu-fails" // fails with NVENC, works with other encoders
+	fakeMinSize  = "min-size"  // NVENC refuses pictures of 100x100
 	fakeCropped  = "cropped"   // the picture is too large when frames stay on the GPU
 )
 
@@ -98,6 +99,15 @@ func runFakeFFmpeg(mode string, args []string) int {
 		}
 		write(os.Getenv(fakeMarker), "started")
 		time.Sleep(30 * time.Second)
+	case fakeMinSize:
+		// The size shows in the trial encode; the conversion itself reads small.mkv.
+		if strings.Contains(line, "hevc_nvenc") && (strings.Contains(line, "s=100x100") || strings.Contains(line, "small.mkv")) {
+			fmt.Fprintln(os.Stderr, "[hevc_nvenc @ 0x1] InitializeEncoder failed: invalid param (8): Frame Dimension less than the minimum supported value.")
+			return 1
+		}
+		if output != "-" {
+			write(output, "smalldata")
+		}
 	case fakeGPUFails:
 		if strings.Contains(line, "hevc_nvenc") {
 			fmt.Fprintln(os.Stderr, "[hevc_nvenc @ 0x1] EncodePicture failed!: device not exist (4)")
@@ -317,7 +327,7 @@ func TestProcess_GPUFailureFallsBackOnceThenStaysOnCPU(t *testing.T) {
 
 	env.c.Process(context.Background(), env.job("a.mkv", hashA), false)
 
-	runs := env.invocations(t)
+	runs := encodes(env.invocations(t))
 	if len(runs) != 2 || !strings.Contains(runs[0], "hevc_nvenc") || !strings.Contains(runs[1], "libx265") {
 		t.Fatalf("first file: invocations = %v, want nvenc then libx265", runs)
 	}
@@ -329,9 +339,36 @@ func TestProcess_GPUFailureFallsBackOnceThenStaysOnCPU(t *testing.T) {
 	}
 
 	env.c.Process(context.Background(), env.job("b.mkv", hashB), false)
-	runs = env.invocations(t)
+	runs = encodes(env.invocations(t))
 	if len(runs) != 3 || strings.Contains(runs[2], "hevc_nvenc") || !strings.Contains(runs[2], "libx265") {
 		t.Fatalf("second file: invocations = %v, want a single libx265 run (no GPU retry)", runs)
+	}
+}
+
+// A picture size that the GPU refuses concerns that file only: the next one
+// still uses the GPU.
+func TestProcess_SizeRefusedByGPUOnlyMovesThatFileToCPU(t *testing.T) {
+	env := newProcEnv(t, "hevc_nvenc", fakeMinSize)
+	small := env.job("small.mkv", hashA)
+	small.Width, small.Height = 100, 100
+
+	env.c.Process(context.Background(), small, false)
+
+	if env.c.FallbackManager.CPUOnly() {
+		t.Error("a refused picture size must not switch the run to the CPU")
+	}
+	runs := env.invocations(t)
+	if last := runs[len(runs)-1]; !strings.Contains(last, "libx265") {
+		t.Errorf("small file: last invocation = %q, want libx265", last)
+	}
+	if rec := env.record(t, hashA); rec == nil || rec.Output == "" {
+		t.Errorf("small file not converted: %+v", rec)
+	}
+
+	env.c.Process(context.Background(), env.job("b.mkv", hashB), false)
+	runs = env.invocations(t)
+	if last := runs[len(runs)-1]; !strings.Contains(last, "hevc_nvenc") {
+		t.Errorf("second file: last invocation = %q, want hevc_nvenc", last)
 	}
 }
 

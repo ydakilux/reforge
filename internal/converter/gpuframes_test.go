@@ -111,7 +111,8 @@ func TestProcess_KeepOnGPUWrongPictureIsEncodedAgain(t *testing.T) {
 	}
 }
 
-// encodes leaves out the calls as FFprobe.
+// encodes leaves out the calls as FFprobe and the trial encodes, which read a
+// generated picture.
 func encodes(invocations []string) []string {
-	return slices.DeleteFunc(invocations, func(line string) bool { return !strings.Contains(line, "-c:v") })
+	return slices.DeleteFunc(invocations, func(line string) bool { return !strings.Contains(line, "-c:v") || strings.Contains(line, "lavfi") })
 }

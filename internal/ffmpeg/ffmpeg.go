@@ -10,6 +10,7 @@ import (
 	"io"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,6 +52,18 @@ func SetGlobalEcoMode(eco bool) {
 	for _, pid := range pids {
 		setProcessEcoMode(pid, eco)
 	}
+}
+
+// UsableCPUs returns the number of logical CPUs that FFmpeg may use now. Eco
+// mode leaves half of them to other programs on Windows (see setProcessEcoMode).
+func UsableCPUs() int {
+	ecoMu.Lock()
+	defer ecoMu.Unlock()
+	cpus := runtime.NumCPU()
+	if globalEco && cpus >= 4 && runtime.GOOS == "windows" {
+		cpus -= cpus / 2
+	}
+	return cpus
 }
 
 var applyCroppingCache sync.Map // ffmpegExe -> bool
