@@ -173,7 +173,8 @@ type VerifyOptions struct {
 	EncodedPath     string
 	TotalDuration   float64
 	Width           int
-	Threads         int // 0 = automatic
+	EncodedPadded   bool // the encoder pads the picture, see encoder.PadsPicture
+	Threads         int  // 0 = automatic
 	Caps            Capabilities
 	Logger          *logrus.Logger
 	RegisterSuspend func(fn func(suspend bool)) (unregister func())
@@ -340,11 +341,11 @@ func verifyWindow(ctx context.Context, opts VerifyOptions, w Window, metric Metr
 	if winDur <= 0 {
 		winDur = opts.TotalDuration
 	}
-	score, err := measureWindow(ctx, opts.FFmpegExe, opts.EncodedPath, opts.SourcePath, w, winDur, metric, threads, subsample, use4KModel, opts.Logger, onProgress, opts.RegisterSuspend)
+	score, err := measureWindow(ctx, opts.FFmpegExe, opts.EncodedPath, opts.SourcePath, opts.EncodedPadded, w, winDur, metric, threads, subsample, use4KModel, opts.Logger, onProgress, opts.RegisterSuspend)
 	if err != nil && use4KModel && ctx.Err() == nil {
 		// Graceful fallback if FFmpeg lacks the built-in 4K VMAF model file.
 		use4KModel = false
-		score, err = measureWindow(ctx, opts.FFmpegExe, opts.EncodedPath, opts.SourcePath, w, winDur, metric, threads, subsample, false, opts.Logger, onProgress, opts.RegisterSuspend)
+		score, err = measureWindow(ctx, opts.FFmpegExe, opts.EncodedPath, opts.SourcePath, opts.EncodedPadded, w, winDur, metric, threads, subsample, false, opts.Logger, onProgress, opts.RegisterSuspend)
 	}
 	if err != nil {
 		return 0, err
@@ -361,7 +362,7 @@ func verifyWindow(ctx context.Context, opts VerifyOptions, w Window, metric Metr
 			if ctx.Err() != nil {
 				break
 			}
-			alt, altErr := measureWindowShifted(ctx, opts.FFmpegExe, opts.EncodedPath, opts.SourcePath, w, winDur, metric, threads, subsample, use4KModel, sh[0], sh[1], opts.Logger, nil, opts.RegisterSuspend)
+			alt, altErr := measureWindowShifted(ctx, opts.FFmpegExe, opts.EncodedPath, opts.SourcePath, opts.EncodedPadded, w, winDur, metric, threads, subsample, use4KModel, sh[0], sh[1], opts.Logger, nil, opts.RegisterSuspend)
 			if altErr == nil && alt > score {
 				score = alt
 				if score >= 92.0 {
@@ -446,6 +447,7 @@ func buildQualityFilter(metric Metric, threads, subsample int, use4KModel bool, 
 func measureWindow(
 	ctx context.Context,
 	ffmpegExe, encodedPath, sourcePath string,
+	encodedPadded bool,
 	w Window,
 	expectedDur float64,
 	metric Metric,
@@ -456,12 +458,13 @@ func measureWindow(
 	onProgress func(int),
 	registerSuspend func(fn func(bool)) func(),
 ) (float64, error) {
-	return measureWindowShifted(ctx, ffmpegExe, encodedPath, sourcePath, w, expectedDur, metric, threads, subsample, use4KModel, 0, 0, logger, onProgress, registerSuspend)
+	return measureWindowShifted(ctx, ffmpegExe, encodedPath, sourcePath, encodedPadded, w, expectedDur, metric, threads, subsample, use4KModel, 0, 0, logger, onProgress, registerSuspend)
 }
 
 func measureWindowShifted(
 	ctx context.Context,
 	ffmpegExe, encodedPath, sourcePath string,
+	encodedPadded bool,
 	w Window,
 	expectedDur float64,
 	metric Metric,
@@ -489,7 +492,8 @@ func measureWindowShifted(
 		"-progress", "pipe:1",
 		"-export_side_data", "film_grain",
 	}
-	if useCodecCrop {
+	// Without the option, FFmpeg cuts off the padding named in the container.
+	if useCodecCrop && !encodedPadded {
 		args = append(args, "-apply_cropping", "codec")
 	}
 	if w.DurationSec > 0 {
@@ -753,7 +757,7 @@ func FindOptimalCRF(ctx context.Context, opts CalibrateOptions) (CalibrateResult
 			}
 
 			measure := func() (float64, error) {
-				return measureWindow(ctx, opts.FFmpegExe, encPath, refPath, Window{}, clipDurs[i], MetricVMAF, 0, calSubsample, use4KModel, opts.Logger, vmafProgress, opts.RegisterSuspend)
+				return measureWindow(ctx, opts.FFmpegExe, encPath, refPath, encoder.PadsPicture(opts.Encoder), Window{}, clipDurs[i], MetricVMAF, 0, calSubsample, use4KModel, opts.Logger, vmafProgress, opts.RegisterSuspend)
 			}
 			score, err := measure()
 			if err != nil && keepOnGPU && ctx.Err() == nil {

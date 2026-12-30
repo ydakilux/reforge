@@ -487,7 +487,9 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 	if newSize < job.OriginalSize {
 		// Guard against unexpected container-level cropping (e.g. QuickTime clap):
 		// verify output dimensions match source dimensions when ffprobe is available.
-		if job.Width > 0 && job.Height > 0 {
+		// A padded picture differs on purpose; players cut the padding off.
+		padded := useCodecCrop && encoder.PadsPicture(activeEnc)
+		if job.Width > 0 && job.Height > 0 && !padded {
 			if ffprobeExe != "" {
 				if outVI, probeErr := ffmpeg.GetMediaInfo(tempPath, ffprobeExe); probeErr == nil && outVI != nil && outVI.Width > 0 && outVI.Height > 0 {
 					if outVI.Width != job.Width || outVI.Height != job.Height {
@@ -527,6 +529,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 					EncodedPath:     tempPath,
 					TotalDuration:   job.DurationSeconds,
 					Width:           job.Width,
+					EncodedPadded:   encoder.PadsPicture(activeEnc),
 					Caps:            caps,
 					Logger:          c.Log,
 					RegisterSuspend: registerSuspend,
@@ -855,6 +858,9 @@ func BuildConversionArgs(inputPath, outputPath, outputExt, encoderName string, q
 
 	args = append(args, "-c:v", encoderName)
 	args = append(args, qualityArgs...)
+	if strings.HasSuffix(encoderName, "_amf") {
+		args = append(args, missingColorTags(videoInfo)...)
+	}
 
 	if outputExt == ".mkv" {
 		// MKV: copy everything, keep all metadata and chapters.
@@ -871,6 +877,41 @@ func BuildConversionArgs(inputPath, outputPath, outputExt, encoderName string, q
 
 	args = append(args, outputPath)
 	return args
+}
+
+// missingColorTags returns a filter that names the colors that the source does
+// not. The AMD encoders mark a 10-bit video without color tags as HDR, which
+// shows wrong colors. The filter changes no picture, and players assume the same
+// colors for such a source: BT.601 for SD and BT.709 for HD.
+func missingColorTags(videoInfo *types.VideoInfo) []string {
+	if videoInfo == nil {
+		return nil
+	}
+	c := videoInfo.Color
+	primaries, transfer, space := "bt709", "bt709", "bt709"
+	switch {
+	case hdrColorTransfers[strings.ToLower(c.ColorTransfer)] || c.ColorPrimaries == "bt2020":
+		primaries, transfer, space = "bt2020", "bt2020-10", "bt2020nc"
+	case videoInfo.Width >= 1280 || videoInfo.Height > 576:
+	case videoInfo.Height == 576:
+		primaries, transfer, space = "bt470bg", "smpte170m", "bt470bg"
+	default:
+		primaries, transfer, space = "smpte170m", "smpte170m", "smpte170m"
+	}
+	var tags []string
+	for _, t := range []struct{ name, source, value string }{
+		{"color_primaries", c.ColorPrimaries, primaries},
+		{"color_trc", c.ColorTransfer, transfer},
+		{"colorspace", c.ColorSpace, space},
+	} {
+		if t.source == "" || t.source == "unknown" {
+			tags = append(tags, t.name+"="+t.value)
+		}
+	}
+	if len(tags) == 0 {
+		return nil
+	}
+	return []string{"-vf", "setparams=" + strings.Join(tags, ":")}
 }
 
 // buildMP4Args returns the stream-mapping, audio/subtitle codec, HDR

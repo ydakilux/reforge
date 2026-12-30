@@ -107,6 +107,13 @@ func IsCPU(enc Encoder) bool {
 	return name == "libx265" || name == "libsvtav1"
 }
 
+// PadsPicture reports whether enc can store a larger picture than the source,
+// with the part to cut off written in the container. AMD cards do this in AV1:
+// 1920x1080 is stored as 1920x1082.
+func PadsPicture(enc Encoder) bool {
+	return enc != nil && enc.Name() == "av1_amf"
+}
+
 // CPUFallbackName returns the software encoder name matching enc's codec family
 // ("libsvtav1" for AV1 GPU encoders, "libx265" for HEVC GPU encoders).
 func CPUFallbackName(enc Encoder) string {

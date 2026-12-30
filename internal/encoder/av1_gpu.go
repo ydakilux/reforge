@@ -12,10 +12,13 @@ var (
 		{30, 32, 35, 37}, // balanced
 		{35, 37, 40, 43}, // space_saver
 	}
+	// av1_amf takes a quantizer index from 0 to 255. Reforge uses the usual 0-63
+	// AV1 scale and multiplies by av1AmfIndexStep. The values reach the VMAF of
+	// the hevc_amf table, measured on a Radeon 890M.
 	av1AmfQPTable = qualityTable{
-		{18, 20, 22, 25}, // high_quality
-		{22, 24, 27, 30}, // balanced
-		{26, 29, 32, 36}, // space_saver
+		{6, 8, 10, 12},   // high_quality
+		{11, 13, 17, 25}, // balanced
+		{17, 23, 27, 32}, // space_saver
 	}
 	av1QsvGQTable = qualityTable{
 		{19, 21, 23, 25}, // high_quality
@@ -23,6 +26,8 @@ var (
 		{27, 30, 33, 36}, // space_saver
 	}
 )
+
+const av1AmfIndexStep = 4
 
 // AV1NvencEncoder implements Encoder for NVIDIA Ada/Blackwell AV1 hardware encoding (av1_nvenc).
 type AV1NvencEncoder struct {
@@ -105,17 +110,18 @@ func (e *AV1AmfEncoder) DefaultQuality(preset string, width int) int {
 	return qualityValue(preset, width, av1AmfQPTable)
 }
 
-// SearchBounds returns the Auto-CRF search interval [minQP, maxQP] for AMF AV1.
-func (e *AV1AmfEncoder) SearchBounds() (int, int) { return 16, 36 }
+// SearchBounds returns the Auto-CRF search interval [minQP, maxQP] for AMF AV1
+// (0-63 scale).
+func (e *AV1AmfEncoder) SearchBounds() (int, int) { return 5, 36 }
 
 // QualityArgs returns 10-bit AMF AV1 quality arguments.
 func (e *AV1AmfEncoder) QualityArgs(preset string, width int) []string {
 	return e.QualityArgsWithCRF(preset, width, e.DefaultQuality(preset, width))
 }
 
-// QualityArgsWithCRF returns AMF AV1 quality arguments with an explicit QP value.
+// QualityArgsWithCRF returns AMF AV1 quality arguments with an explicit QP value on the 0-63 scale.
 func (e *AV1AmfEncoder) QualityArgsWithCRF(preset string, width int, qpVal int) []string {
-	qp := strconv.Itoa(qpVal)
+	qp := strconv.Itoa(min(qpVal*av1AmfIndexStep, 255))
 	return append(e.pixelFormatArgs(), "-rc", "cqp", "-qp_i", qp, "-qp_p", qp, "-quality", amfQuality(preset))
 }
 

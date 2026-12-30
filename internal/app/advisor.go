@@ -167,6 +167,7 @@ func RunPCAdvisor(
 				EncodedPath:   outPath,
 				TotalDuration: float64(advisorDurationSecs),
 				Width:         1920,
+				EncodedPadded: encoder.PadsPicture(enc),
 				Caps:          qCaps,
 			})
 			if vErr == nil {

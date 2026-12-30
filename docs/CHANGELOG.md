@@ -13,6 +13,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **A GPU that supports only part of the settings is used with the ones it supports**: 10-bit, temporal AQ, look-ahead and B-frame references are tried one by one, and those that the card refuses are left out. Before, the automatic choice ignored this, so such a card failed on the first video and the whole run went to the CPU. The start-up log and screen name what is left out.
 - **On a GPU that encodes only in 8 bits, a 10-bit video goes to the CPU**, which keeps its colors. The other videos still use the GPU. Before, that file moved the whole run to the CPU.
 - **A GPU that fails the start-up speed test is no longer used for the run.** The next best GPU encoder for the same codec takes over, or the CPU when there is none or when `--encoder` was given. The next start tests the GPU again.
+- **AV1 on AMD cards (`av1_amf`) works.** The quality values were on the wrong scale, so files came out larger than the source and were rejected. They now give about the same VMAF as `hevc_amf`. A `custom_quality_*` value for `av1_amf` is now on the 0–63 scale and has to be chosen again.
+- **The quality of AV1 videos from AMD cards is measured.** These cards store 1080 lines as 1082 with a note to cut off two, which the measurement ignored. Needs FFmpeg 7.1 or later.
+- **AMD cards no longer mark ordinary videos as HDR** when the source does not name its colors.
 - A failed measurement of parallel jobs is no longer saved as "0 jobs".
 
 ### Changed

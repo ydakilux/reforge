@@ -232,7 +232,7 @@ func TestMeasureComparesMatchingFrames(t *testing.T) {
 	run("-f", "lavfi", "-i", "testsrc2=s=640x360:r=24:d=2", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-qp", "0", src)
 	run("-i", src, "-c:v", "libx264", "-qp", "0", enc)
 
-	score, err := measureWindow(context.Background(), ff, enc, src, Window{}, 2, metric, 2, 1, false, logrus.New(), nil, nil)
+	score, err := measureWindow(context.Background(), ff, enc, src, false, Window{}, 2, metric, 2, 1, false, logrus.New(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
