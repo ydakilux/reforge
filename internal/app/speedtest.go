@@ -173,12 +173,15 @@ func (t *speedTest) measure(deviceArgs []string, maxParallel int) (*benchmark.Pa
 	}
 	quality := a.selectedEncoder.QualityArgs(a.config.QualityPreset, 1920)
 	sweep := func(clip speedClip) (*benchmark.ParallelBenchmarkResult, error) {
-		return sweepClip(ctx, t.ffmpegExe, clip, a.selectedEncoder, quality, deviceArgs, maxParallel, !a.config.DisableHWDecode, a.log)
+		res, err := sweepClip(ctx, t.ffmpegExe, clip, a.selectedEncoder, quality, deviceArgs, maxParallel, !a.config.DisableHWDecode, a.log)
+		if err == nil {
+			a.log.Infof("Speed test done with a 1080p clip (%s, %d frames)", filepath.Base(clip.path), clip.frames)
+		}
+		return res, err
 	}
 	for _, clip := range t.clips {
 		res, err := sweep(clip)
 		if err == nil {
-			a.log.Infof("Speed test with a 1080p clip (%s, %d frames)", filepath.Base(clip.path), clip.frames)
 			return res, nil
 		}
 		a.log.Debugf("Speed test failed with %s: %v", filepath.Base(clip.path), err)
