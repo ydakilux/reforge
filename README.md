@@ -50,8 +50,8 @@ Interactive ECharts daily savings timeline (with `7d` / `30d` / `90d` / `1y` / `
 The tool automatically detects your GPU and picks the fastest available encoder:
 
 1. **Probes hardware** at startup for NVIDIA NVENC, AMD AMF, and Intel QSV support
-2. **Trial-encodes a short clip** to verify the encoder actually works (not just reported as available)
-3. **Benchmarks GPU speed** and caches results so future runs start instantly
+2. **Trial-encodes a short 1080p clip** with the settings of a real conversion. If the GPU refuses some of them (10-bit, temporal AQ, look-ahead, B-frame references), it is used without those
+3. **Benchmarks GPU speed** and caches results so future runs start instantly. A GPU that fails this test is not used for the run
 4. **Falls back to CPU** (`libx265` for HEVC, `libsvtav1` for AV1) if no working GPU encoder is found
 
 You don't need to configure anything. In interactive mode, the setup wizard lets you choose between **HEVC / H.265** and **AV1**, select a quality preset (including **Auto-VMAF 95**), and optionally enable **SVT-AV1 Film Grain Synthesis**. If you want a specific encoder on the CLI, use `--encoder` to override.
@@ -561,6 +561,9 @@ Reforge detects this error and switches to the CPU automatically.
 
 ### One small video is encoded on the CPU
 GPU encoders have a minimum and a maximum picture size (for example, NVENC refuses 100x100). Reforge encodes such a file on the CPU and keeps using the GPU for the others.
+
+### A 10-bit or HDR video is encoded on the CPU
+Some older GPUs encode only in 8 bits. Reforge uses them for 8-bit videos and gives 10-bit videos to the CPU, which keeps their colors. The start-up screen then says "works on this GPU without: 10-bit".
 
 ### Files marked `~ low_quality`
 **What it means:** Post-encode VMAF verification checks the converted file against the original and discards outputs below `min_vmaf` (default `92.0`) so you never silently lose visual quality; the original file stays untouched.

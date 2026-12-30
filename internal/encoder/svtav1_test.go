@@ -3,6 +3,7 @@ package encoder
 import (
 	"os/exec"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -91,6 +92,13 @@ func TestAV1GPUEncodersMetadataAndFallback(t *testing.T) {
 		if args := enc.QualityArgs("balanced", 1920); len(args) == 0 {
 			t.Errorf("%s QualityArgs returned empty slice", enc.Name())
 		}
+	}
+
+	if got := strings.Join(amf.QualityArgs("balanced", 1920), " "); !strings.Contains(got, "-qp_i 68 -qp_p 68") {
+		t.Errorf("av1_amf balanced 1080p = %q, want QP index 68", got)
+	}
+	if got := strings.Join(amf.QualityArgsWithCRF("balanced", 1920, 64), " "); !strings.Contains(got, "-qp_i 255 ") {
+		t.Errorf("av1_amf q=64 = %q, want the maximum index 255", got)
 	}
 
 	if got := nv.DeviceArgs(1); !reflect.DeepEqual(got, []string{"-gpu", "1"}) {

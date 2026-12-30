@@ -485,13 +485,13 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 	if !ok {
 		selEnc, _ = reg.Get("libx265")
 		cfg.VideoEncoder = "libx265"
-	} else if !encoder.IsCPU(selEnc) && !selEnc.IsAvailable(ffmpegExe) {
+	} else if cache := loadBenchmarkCache(b.cfgPath); !b.prepare(cache, selEnc) {
 		best := b.bestHEVC
 		if encoder.CodecOf(selEnc) == encoder.CodecAV1 {
 			best = b.bestAV1
 		}
 		// The saved encoder may belong to a card that was replaced.
-		if gpu := workingGPUEncoder(reg, best, ffmpegExe); gpu != nil && selEnc.Name() == savedEncoder {
+		if gpu := workingGPUEncoder(reg, best, ffmpegExe, cache, b.hardware, b.logger()); gpu != nil && selEnc.Name() == savedEncoder {
 			selEnc = gpu
 		} else {
 			selEnc, _ = reg.Get(encoder.CPUFallbackName(selEnc))

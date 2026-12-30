@@ -14,6 +14,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 
+	"github.com/ydakilux/reforge/internal/encoder"
 	"github.com/ydakilux/reforge/internal/gpu/hardware"
 )
 
@@ -58,7 +59,31 @@ type BenchmarkCache struct {
 	Results         map[string]BenchmarkResult         `json:"results"`
 	ParallelResults map[string]ParallelBenchmarkResult `json:"parallel_results,omitempty"`
 	Detection       *DetectionCache                    `json:"detection,omitempty"`
+	Encoders        map[string]EncoderTest             `json:"encoders,omitempty"`
 	Version         string                             `json:"version"`
+}
+
+// EncoderTest records that a GPU encoder works, and without which options.
+// Encoders that do not work are not recorded, so that they are tested again.
+type EncoderTest struct {
+	Missing   []encoder.Option `json:"missing_options,omitempty"`
+	Timestamp time.Time        `json:"timestamp"`
+	Hardware  *hardware.Stamp  `json:"hardware,omitempty"`
+}
+
+// WorkingEncoder returns the saved test of the GPU encoder name if it is recent
+// and was made on hw.
+func (c *BenchmarkCache) WorkingEncoder(name string, hw hardware.Stamp) (EncoderTest, bool) {
+	t, ok := c.Encoders[name]
+	return t, ok && time.Since(t.Timestamp) < cacheMaxAge && hw.Matches(t.Hardware)
+}
+
+// SetWorkingEncoder saves that the GPU encoder name works on hw.
+func (c *BenchmarkCache) SetWorkingEncoder(name string, hw hardware.Stamp, missing []encoder.Option) {
+	if c.Encoders == nil {
+		c.Encoders = make(map[string]EncoderTest)
+	}
+	c.Encoders[name] = EncoderTest{Missing: missing, Timestamp: time.Now(), Hardware: &hw}
 }
 
 // DetectionCache stores the result of encoder auto-detection so trial encodes
@@ -253,6 +278,9 @@ func RunParallelSweep(ffmpegPath, encoder string, maxParallel int, qualityArgs [
 		logger.Infof("  Running %d parallel stream(s)...", n)
 
 		r, err := runParallelStreams(ffmpegPath, encoder, n, qualityArgs, logger)
+		if err != nil && n == 1 {
+			return nil, err
+		}
 		if err != nil {
 			logger.Warnf("  Parallel=%d failed: %v — stopping sweep", n, err)
 			break

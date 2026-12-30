@@ -80,7 +80,7 @@ All built-in encoders encode in **10-bit** (`yuv420p10le` / `p010le`) when suppo
 |---------|-------|-------------|---------------------|-----------------|-------------------|
 | **libsvtav1** (CPU) | AV1 | `-crf` + 2D `-preset` | CRF 21-26 (p4-p5) | CRF 25-30 (p6-p7) | CRF 29-35 (p8) |
 | **av1_nvenc** (NVIDIA) | AV1 | `-cq` (0–63) | CQ 25-32 (`p7`) | CQ 30-37 (`p5`) | CQ 35-43 (`p4`) |
-| **av1_amf** (AMD) | AV1 | `-qp_i`/`-qp_p` | QP 18-25 | QP 22-30 | QP 26-36 |
+| **av1_amf** (AMD) | AV1 | `-qp_i`/`-qp_p` (0–63, sent ×4) | QP 6-12 | QP 11-25 | QP 17-32 |
 | **av1_qsv** (Intel) | AV1 | `-global_quality` | ICQ 19-25 | ICQ 23-30 | ICQ 27-36 |
 | **libx265** (CPU) | HEVC | `-crf` | CRF 19-23 | CRF 23-30 | CRF 26-33 |
 | **hevc_nvenc** (NVIDIA) | HEVC | `-cq` | CQ 20-26 (`p7`) | CQ 24-30 (`p5`) | CQ 28-35 (`p4`) |

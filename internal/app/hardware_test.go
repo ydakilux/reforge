@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,7 +21,8 @@ import (
 )
 
 // fakePC simulates a computer: its cards, and an FFmpeg script in which only
-// the listed encoders work. Every encode is written to a log.
+// the listed encoders work, and refuse the arguments they are told to refuse.
+// Every encode is written to a log.
 type fakePC struct {
 	t       *testing.T
 	dir     string
@@ -39,6 +41,7 @@ func newFakePC(t *testing.T) *fakePC {
 	script := fmt.Sprintf(`#!/bin/sh
 cd %q
 enc=
+all=" $* "
 while [ $# -gt 0 ]; do
   case "$1" in
     -encoders) printf ' V..... %%s\n' hevc_nvenc hevc_amf hevc_qsv libx265 av1_nvenc av1_amf av1_qsv libsvtav1; exit 0;;
@@ -49,7 +52,12 @@ while [ $# -gt 0 ]; do
 done
 echo "$enc" >> encodes
 case "$enc" in lib*) exit 0;; esac
-grep -qx "$enc" works
+grep -qx "$enc" works || exit 1
+while read -r e arg; do
+  [ "$e" = "$enc" ] || continue
+  case "$all" in *"$arg"*) echo "$enc refuses $arg" >&2; exit 1;; esac
+done < refuses
+exit 0
 `, dir)
 	if err := os.WriteFile(pc.ffmpeg, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -71,6 +79,17 @@ func (pc *fakePC) become(ffmpeg, cards, works string) {
 	}
 	lines := strings.Join(strings.Fields(works), "\n") + "\n"
 	if err := os.WriteFile(filepath.Join(pc.dir, "works"), []byte(lines), 0o644); err != nil {
+		pc.t.Fatal(err)
+	}
+	pc.refuse()
+}
+
+// refuse makes encoders fail when an argument contains a text. Each rule is
+// "encoder text". It replaces the earlier rules.
+func (pc *fakePC) refuse(rules ...string) {
+	pc.t.Helper()
+	text := strings.Join(rules, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(pc.dir, "refuses"), []byte(text), 0o644); err != nil {
 		pc.t.Fatal(err)
 	}
 }
@@ -137,6 +156,137 @@ func TestStartTestsAgainOnlyWhenHardwareChanges(t *testing.T) {
 		if n := pc.encodes(); (n > 0) != s.tests {
 			t.Errorf("step %d (%s): %d test encodes, want tests = %v", i, s.name, n, s.tests)
 		}
+	}
+}
+
+// speedTest is part of the arguments of the startup speed test only.
+const speedTest = "testsrc=duration"
+
+func TestCardsThatSupportOnlySomeOptions(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin:/bin")
+	const nvidia, amd, intel = "10de:1b80=1", "1002:67df=1", "8086:1912=1"
+	tests := []struct {
+		name, cards, works string
+		refuses            []string
+		want               string
+		lacks              []encoder.Option
+	}{
+		{"recent NVIDIA", nvidia, "hevc_nvenc", nil, "hevc_nvenc", nil},
+		{"NVIDIA without temporal AQ and B references", nvidia, "hevc_nvenc",
+			[]string{"hevc_nvenc temporal-aq", "hevc_nvenc b_ref_mode"}, "hevc_nvenc",
+			[]encoder.Option{encoder.OptionTemporalAQ, encoder.OptionBRef}},
+		{"NVIDIA with none of the options", nvidia, "hevc_nvenc",
+			[]string{"hevc_nvenc p010le", "hevc_nvenc temporal-aq", "hevc_nvenc rc-lookahead", "hevc_nvenc b_ref_mode"}, "hevc_nvenc",
+			[]encoder.Option{encoder.OptionTenBit, encoder.OptionTemporalAQ, encoder.OptionLookahead, encoder.OptionBRef}},
+		{"AMD in 8 bits only", amd, "hevc_amf", []string{"hevc_amf p010le"}, "hevc_amf", []encoder.Option{encoder.OptionTenBit}},
+		{"Intel in 8 bits only", intel, "hevc_qsv", []string{"hevc_qsv p010le"}, "hevc_qsv", []encoder.Option{encoder.OptionTenBit}},
+		{"works only without the real arguments", intel, "hevc_qsv", []string{"hevc_qsv global_quality"}, "libx265", nil},
+		{"first card unusable, second one good", nvidia + " " + amd, "hevc_nvenc hevc_amf", []string{"hevc_nvenc -cq"}, "hevc_amf", nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pc := newFakePC(t)
+			pc.become("8", tt.cards, tt.works)
+			pc.refuse(tt.refuses...)
+			// The first start tests; the others must reach the same result from
+			// the saved tests, whether the encoder is automatic, saved or given.
+			for i, s := range []struct {
+				enc      string
+				explicit bool
+			}{{"auto", false}, {"auto", false}, {tt.want, false}, {tt.want, true}} {
+				pc.encodes()
+				a := pc.start(s.enc, s.explicit)
+				if got := a.config.VideoEncoder; got != tt.want {
+					t.Fatalf("start %d: encoder %s, want %s", i, got, tt.want)
+				}
+				if n := pc.encodes(); i > 0 && n != 0 {
+					t.Errorf("start %d: %d test encodes, want the saved result", i, n)
+				}
+				gpu, ok := a.selectedEncoder.(encoder.GPUEncoder)
+				if !ok {
+					continue
+				}
+				if got := gpu.Missing(); !slices.Equal(got, tt.lacks) {
+					t.Errorf("start %d: options left out: %v, want %v", i, got, tt.lacks)
+				}
+				for _, rule := range tt.refuses {
+					_, arg, _ := strings.Cut(rule, " ")
+					if strings.HasPrefix(rule, tt.want) && strings.Contains(strings.Join(gpu.QualityArgs("high_quality", 3840), " "), arg) {
+						t.Errorf("start %d: a conversion would still use %s", i, arg)
+					}
+				}
+			}
+		})
+	}
+}
+
+// A cache of an earlier version says which encoder is best, but not what the
+// GPU supports.
+func TestOldCacheIsTestedOnce(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin:/bin")
+	pc := newFakePC(t)
+	pc.become("8", "10de:1b80=1", "hevc_nvenc")
+	pc.refuse("hevc_nvenc temporal-aq")
+	stamp := pc.info.Stamp()
+	cache := loadBenchmarkCache(pc.cfgPath)
+	cache.Detection = &benchmark.DetectionCache{BestEncoder: "hevc_nvenc", Timestamp: time.Now(), Hardware: &stamp}
+	if err := benchmark.SaveCache(pc.cfgPath, cache); err != nil {
+		t.Fatal(err)
+	}
+	gpu := pc.start("auto", false).selectedEncoder.(encoder.GPUEncoder)
+	if got := gpu.Missing(); !slices.Equal(got, []encoder.Option{encoder.OptionTemporalAQ}) {
+		t.Errorf("options left out: %v, want temporal-aq", got)
+	}
+}
+
+func TestFailedSpeedTest(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin:/bin")
+	const both = "10de:2d18=1 1002:150e=1"
+	tests := []struct {
+		name, enc string
+		explicit  bool
+		works     string
+		fails     []string
+		want      string
+	}{
+		{"next card", "auto", false, "hevc_nvenc hevc_amf", []string{"hevc_nvenc"}, "hevc_amf"},
+		{"next card, AV1", "auto_av1", false, "av1_nvenc av1_amf", []string{"av1_nvenc"}, "av1_amf"},
+		{"next card, saved encoder", "hevc_nvenc", false, "hevc_nvenc hevc_amf", []string{"hevc_nvenc"}, "hevc_amf"},
+		{"both cards fail", "auto", false, "hevc_nvenc hevc_amf", []string{"hevc_nvenc", "hevc_amf"}, "libx265"},
+		{"only card", "auto_av1", false, "av1_nvenc", []string{"av1_nvenc"}, "libsvtav1"},
+		{"--encoder", "hevc_nvenc", true, "hevc_nvenc hevc_amf", []string{"hevc_nvenc"}, "libx265"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pc := newFakePC(t)
+			pc.become("8", both, tt.works)
+			var rules []string
+			for _, enc := range tt.fails {
+				rules = append(rules, enc+" "+speedTest)
+			}
+			pc.refuse(rules...)
+			for i := 0; i < 2; i++ {
+				a := pc.start(tt.enc, tt.explicit)
+				if a.config.VideoEncoder != tt.want || a.selectedEncoder.Name() != tt.want {
+					t.Fatalf("start %d: encoder %s, want %s", i, a.config.VideoEncoder, tt.want)
+				}
+				if a.config.MaxParallelJobs < 1 {
+					t.Errorf("start %d: %d parallel jobs", i, a.config.MaxParallelJobs)
+				}
+			}
+			// The failure is not final: a card that works again is used again.
+			pc.refuse()
+			want := tt.enc
+			switch tt.enc {
+			case "auto":
+				want = "hevc_nvenc"
+			case "auto_av1":
+				want = "av1_nvenc"
+			}
+			if got := pc.start(tt.enc, tt.explicit).config.VideoEncoder; got != want {
+				t.Errorf("after the repair: %s, want %s", got, want)
+			}
+		})
 	}
 }
 

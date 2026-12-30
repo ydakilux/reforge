@@ -24,6 +24,7 @@ import (
 	"github.com/ydakilux/reforge/internal/fallback"
 	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/gpu/benchmark"
+	"github.com/ydakilux/reforge/internal/gpu/detect"
 	"github.com/ydakilux/reforge/internal/gpu/hardware"
 	"github.com/ydakilux/reforge/internal/gpu/nvidia"
 	"github.com/ydakilux/reforge/internal/i18n"
@@ -908,9 +909,17 @@ func (a *App) selectEncoder(ffmpegExe string) error {
 	// Results are kept only for the hardware, driver and FFmpeg they were measured on.
 	a.hardware = queryHardware(ffmpegExe)
 	a.log.Infof("Hardware: %s", a.hardware)
-	detectBest := func(codec encoder.CodecFamily) string {
-		best, tested := bestEncoder(ffmpegExe, cache, a.hardware.Stamp(), codec, a.config.Rebenchmark, a.log)
+	prepare := func(enc encoder.Encoder, force bool) bool {
+		works, tested := prepareEncoder(ffmpegExe, cache, a.hardware, enc, force, a.log)
 		cacheDirty = cacheDirty || tested
+		return works
+	}
+	detectBest := func(codec encoder.CodecFamily) string {
+		best, tested := bestEncoder(ffmpegExe, cache, a.hardware, codec, a.config.Rebenchmark, a.log)
+		cacheDirty = cacheDirty || tested
+		if enc, ok := a.encoderRegistry.Get(best); ok {
+			prepare(enc, false)
+		}
 		return best
 	}
 
@@ -969,18 +978,18 @@ func (a *App) selectEncoder(ffmpegExe string) error {
 		usedDetectionCache = true
 	}
 
-	// Verify explicitly configured GPU encoders actually work on this system
-	// (this also sets NvencEncoder.disableBRef / 10-bit flags when needed).
+	// Verify explicitly configured GPU encoders actually work on this system.
+	// The auto-detected ones were tested above.
 	if candidate, found := a.encoderRegistry.Get(a.config.VideoEncoder); found && !encoder.IsCPU(candidate) {
 		if !usedDetectionCache {
-			if !candidate.IsAvailable(ffmpegExe) {
+			if !prepare(candidate, a.config.Rebenchmark) {
 				// The saved encoder may belong to a card that was replaced: use the
 				// best one of this computer. An --encoder choice is not changed.
 				var replacement encoder.Encoder
 				if !a.opts.EncoderExplicit {
 					best := detectBest(encoder.CodecOf(candidate))
 					saveDetection()
-					replacement = workingGPUEncoder(a.encoderRegistry, best, ffmpegExe)
+					replacement = workingGPUEncoder(a.encoderRegistry, best, ffmpegExe, cache, a.hardware, a.log)
 				}
 				if replacement != nil {
 					a.log.Warnf("Configured encoder %q does not work on this computer — using %s", a.config.VideoEncoder, replacement.Name())
@@ -993,6 +1002,7 @@ func (a *App) selectEncoder(ffmpegExe string) error {
 					fellBackToCPU = true
 				}
 			}
+			saveDetection()
 		}
 	}
 
@@ -1083,16 +1093,94 @@ func (a *App) confirmCPUFallback(cpuEncoderName string) error {
 	return i18n.Errorf("aborted — no GPU encoder available")
 }
 
+// runBenchmarks measures the speed of the selected GPU encoder. An encoder that
+// cannot finish this test would fail or hang on the videos too, so the next best
+// one of the same codec takes its place, and the CPU when there is none.
 func (a *App) runBenchmarks(ffmpegExe string, startupCh chan<- string) error {
-	if encoder.IsCPU(a.selectedEncoder) {
-		return nil
+	failed := make(map[string]bool)
+	for !encoder.IsCPU(a.selectedEncoder) {
+		err := a.benchmarkEncoder(ffmpegExe, startupCh)
+		if err == nil {
+			return nil
+		}
+		name := a.selectedEncoder.Name()
+		failed[name] = true
+		a.replaceFailedEncoder(ffmpegExe, failed)
+		a.log.Warnf("%v", err)
+		msg := i18n.T("The speed test of %s failed — using %s for this run", name, a.config.VideoEncoder)
+		a.log.Warn(msg)
+		startupCh <- msg
+	}
+	return nil
+}
+
+// replaceFailedEncoder selects another encoder of the same codec for this run,
+// leaving out the failed ones. It also forgets that these passed their first
+// test, so that the next start tests them again.
+func (a *App) replaceFailedEncoder(ffmpegExe string, failed map[string]bool) {
+	codec := encoder.CodecOf(a.selectedEncoder)
+	next, _ := a.encoderRegistry.Get(encoder.CPUFallbackName(a.selectedEncoder))
+	cache := loadBenchmarkCache(a.configFilePath)
+
+	// An --encoder choice is only ever replaced by the CPU.
+	if !a.opts.EncoderExplicit {
+		bestEncoder(ffmpegExe, cache, a.hardware, codec, false, a.log)
+		order := detect.PriorityOrder()
+		if codec == encoder.CodecAV1 {
+			order = detect.AV1PriorityOrder()
+		}
+		for _, name := range order {
+			enc, ok := a.encoderRegistry.Get(name)
+			if !ok || failed[name] || encoder.IsCPU(enc) {
+				continue
+			}
+			if _, works := cache.WorkingEncoder(name, a.hardware.StampFor(name)); works {
+				prepareEncoder(ffmpegExe, cache, a.hardware, enc, false, a.log)
+				next = enc
+				break
+			}
+		}
+	}
+	for name := range failed {
+		delete(cache.Encoders, name)
+	}
+	if err := benchmark.SaveCache(a.configFilePath, cache); err != nil {
+		a.log.Warnf("Failed to save detection cache: %v", err)
 	}
 
+	a.selectedEncoder = next
+	a.config.VideoEncoder = next.Name()
+	if codec == encoder.CodecAV1 {
+		a.bestAV1Encoder = next.Name()
+	} else {
+		a.bestHEVCEncoder = next.Name()
+	}
+	a.config.MaxParallelJobs = recommendedParallelForEncoder(cache, a.hardware, next.Name(), 1)
+
+	if a.machine != nil {
+		pc := a.machine.get()
+		pc.bestHEVC, pc.bestAV1 = a.bestHEVCEncoder, a.bestAV1Encoder
+		a.machine.set(pc)
+	}
+	if a.webHub != nil {
+		a.webHub.SetCapabilities(webCapabilities(a.bestHEVCEncoder, a.bestAV1Encoder, a.qualityCaps))
+	}
+}
+
+// benchmarkEncoder measures the selected GPU encoder, or reads the saved
+// measurement. It returns an error when the encoder cannot finish the test.
+func (a *App) benchmarkEncoder(ffmpegExe string, startupCh chan<- string) error {
 	progress := func(msg string) { startupCh <- msg }
 	hw := a.hardware.StampFor(a.config.VideoEncoder)
 
 	qualityArgs := a.selectedEncoder.QualityArgs(a.config.QualityPreset, 1920)
 	cache := loadBenchmarkCache(a.configFilePath)
+
+	if gpu, ok := a.selectedEncoder.(encoder.GPUEncoder); ok && len(gpu.Missing()) > 0 {
+		msg := i18n.T("%s works on this GPU without: %s", gpu.Name(), joinOptions(gpu.Missing()))
+		a.log.Info(msg)
+		progress(msg)
+	}
 
 	if !a.config.Rebenchmark && measuredElsewhere(cache, a.config.VideoEncoder, hw) {
 		a.log.Info("The graphics card, driver or FFmpeg changed since the last benchmark — measuring again")
@@ -1149,14 +1237,13 @@ func (a *App) runBenchmarks(ffmpegExe string, startupCh chan<- string) error {
 			progress(i18n.T("Benchmarking GPU speed…"))
 			result, err := benchmark.RunBenchmark(ffmpegExe, a.config.VideoEncoder, 0, qualityArgs, a.log)
 			if err != nil {
-				a.log.Warnf("Benchmark failed: %v — proceeding without speed data", err)
-			} else {
-				a.log.Infof("Benchmark: %s @ %.1f FPS (%.2fx realtime)", a.config.VideoEncoder, result.FPS, result.SpeedX)
-				progress(i18n.T("Benchmark: %.0f FPS (%.1fx realtime)", result.FPS, result.SpeedX))
-				result.CacheKey = singleKey
-				result.Hardware = &hw
-				cache.Results[singleKey] = *result
+				return err
 			}
+			a.log.Infof("Benchmark: %s @ %.1f FPS (%.2fx realtime)", a.config.VideoEncoder, result.FPS, result.SpeedX)
+			progress(i18n.T("Benchmark: %.0f FPS (%.1fx realtime)", result.FPS, result.SpeedX))
+			result.CacheKey = singleKey
+			result.Hardware = &hw
+			cache.Results[singleKey] = *result
 		} else {
 			cached := cache.Results[singleKey]
 			a.log.Infof("Using cached benchmark: %.1f FPS for %s", cached.FPS, a.config.VideoEncoder)

@@ -6,7 +6,6 @@ package encoder
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"strings"
 	"time"
 )
@@ -24,43 +23,16 @@ const (
 	CodecAV1 CodecFamily = "av1"
 )
 
-// trialEncode runs a minimal FFmpeg encode (one frame, 256×256 black) using the
-// given codec and optional extra flags to verify that the encoder is available
-// and functional. Returns true only when FFmpeg exits cleanly without encoder errors.
-func trialEncode(ffmpegPath, codec string, extraArgs ...string) bool {
-	return trialEncodeSize(context.Background(), ffmpegPath, codec, 256, 256, extraArgs...)
+// trialEncode runs a minimal FFmpeg encode (one frame, 256×256 black) with the
+// given codec and reports whether it worked.
+func trialEncode(ffmpegPath, codec string) bool {
+	return trialEncodeSize(context.Background(), ffmpegPath, codec, 256, 256)
 }
 
-// trialEncodeSize is trialEncode for a given picture size.
+// trialEncodeSize is trialEncode for a given picture size and extra arguments.
 func trialEncodeSize(ctx context.Context, ffmpegPath, codec string, width, height int, extraArgs ...string) bool {
-	if ffmpegPath == "" {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(ctx, TrialEncodeTimeout)
-	defer cancel()
-
-	args := []string{
-		"-hide_banner",
-		"-f", "lavfi",
-		"-i", fmt.Sprintf("color=c=black:s=%dx%d:d=0.1", width, height),
-		"-frames:v", "1",
-		"-c:v", codec,
-	}
-	args = append(args, extraArgs...)
-	args = append(args, "-f", "null", "-")
-
-	cmd := exec.CommandContext(ctx, ffmpegPath, args...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return false
-	}
-	lower := strings.ToLower(string(out))
-	if strings.Contains(lower, "unknown encoder") ||
-		strings.Contains(lower, "encoder not found") ||
-		strings.Contains(lower, "error while opening encoder") {
-		return false
-	}
-	return true
+	source := fmt.Sprintf("color=c=black:s=%dx%d:d=0.1", width, height)
+	return runTrial(ctx, ffmpegPath, codec, source, 1, extraArgs) == nil
 }
 
 // RejectsSize reports whether enc works but refuses the given picture size, as
@@ -133,6 +105,13 @@ func IsCPU(enc Encoder) bool {
 	}
 	name := strings.ToLower(enc.Name())
 	return name == "libx265" || name == "libsvtav1"
+}
+
+// PadsPicture reports whether enc can store a larger picture than the source,
+// with the part to cut off written in the container. AMD cards do this in AV1:
+// 1920x1080 is stored as 1920x1082.
+func PadsPicture(enc Encoder) bool {
+	return enc != nil && enc.Name() == "av1_amf"
 }
 
 // CPUFallbackName returns the software encoder name matching enc's codec family

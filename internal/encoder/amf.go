@@ -3,7 +3,6 @@ package encoder
 import (
 	"strconv"
 	"strings"
-	"sync/atomic"
 )
 
 var amfQPTable = qualityTable{
@@ -14,7 +13,7 @@ var amfQPTable = qualityTable{
 
 // AmfEncoder implements Encoder for the AMD AMF (hevc_amf) codec.
 type AmfEncoder struct {
-	disable10Bit atomic.Bool
+	missingOptions
 }
 
 // NewAmfEncoder creates a new AMD AMF encoder instance.
@@ -55,12 +54,7 @@ func (e *AmfEncoder) QualityArgs(preset string, width int) []string {
 // QualityArgsWithCRF returns AMF quality arguments with an explicit QP value.
 func (e *AmfEncoder) QualityArgsWithCRF(preset string, width int, qpVal int) []string {
 	qp := strconv.Itoa(qpVal)
-	var args []string
-	if !e.disable10Bit.Load() {
-		args = append(args, "-pix_fmt", "p010le")
-	}
-	args = append(args, "-rc", "cqp", "-qp_i", qp, "-qp_p", qp, "-quality", amfQuality(preset))
-	return args
+	return append(e.pixelFormatArgs(), "-rc", "cqp", "-qp_i", qp, "-qp_p", qp, "-quality", amfQuality(preset))
 }
 
 // DeviceArgs returns an empty slice; AMD AMF does not support device selection via FFmpeg.
@@ -68,18 +62,14 @@ func (e *AmfEncoder) DeviceArgs(gpuIndex int) []string {
 	return []string{}
 }
 
-// IsAvailable trial-encodes a short clip to verify AMF works with the given FFmpeg binary.
+// IsAvailable tests AMF with the arguments of a real conversion and leaves out
+// the options that this GPU lacks.
 func (e *AmfEncoder) IsAvailable(ffmpegPath string) bool {
-	if trialEncode(ffmpegPath, "hevc_amf", "-pix_fmt", "p010le") {
-		e.disable10Bit.Store(false)
-		return true
-	}
-	if trialEncode(ffmpegPath, "hevc_amf") {
-		e.disable10Bit.Store(true)
-		return true
-	}
-	return false
+	return Probe(ffmpegPath, e) == nil
 }
+
+// Options implements GPUEncoder.
+func (e *AmfEncoder) Options() []Option { return []Option{OptionTenBit} }
 
 // ParseError inspects FFmpeg stderr for AMF-specific GPU errors and returns a human-readable message.
 func (e *AmfEncoder) ParseError(stderr string) (bool, string) {

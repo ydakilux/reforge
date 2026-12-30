@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/sirupsen/logrus"
+
+	"github.com/ydakilux/reforge/internal/encoder"
 )
 
 // GPUInfo describes a single encoder (GPU or CPU) and whether it passed the trial encode.
@@ -18,6 +20,7 @@ type GPUInfo struct {
 	DeviceIndex   int
 	Available     bool
 	TrialEncodeMs int64
+	Missing       []encoder.Option // options of a normal encode that the GPU lacks
 }
 
 // DetectionResult aggregates all probed encoders, the auto-selected preferred encoder, and the CPU fallback.
@@ -108,6 +111,7 @@ func DetectEncoders(ffmpegPath string, logger *logrus.Logger) (*DetectionResult,
 			probed := trialEncode(ffmpegPath, known.encoder, logger)
 			info.Available = probed.Available
 			info.TrialEncodeMs = probed.TrialEncodeMs
+			info.Missing = probed.Missing
 		} else {
 			logger.Infof("  %-14s  not listed by FFmpeg — skipped", known.encoder)
 		}
@@ -158,6 +162,7 @@ func DetectAV1Encoders(ffmpegPath string, logger *logrus.Logger) (*DetectionResu
 			probed := trialEncode(ffmpegPath, known.encoder, logger)
 			info.Available = probed.Available
 			info.TrialEncodeMs = probed.TrialEncodeMs
+			info.Missing = probed.Missing
 		} else {
 			logger.Infof("  %-14s  not listed by FFmpeg — skipped", known.encoder)
 		}
@@ -235,52 +240,37 @@ func parseEncoderList(output string) map[string]bool {
 	return found
 }
 
-func trialEncode(ffmpegPath string, encoder string, logger *logrus.Logger) GPUInfo {
-	info := GPUInfo{
-		Encoder:   encoder,
-		Available: false,
+// trialEncode tests an encoder. GPU encoders are tested with the arguments of a
+// real conversion, because a simpler test accepts cards that then fail.
+func trialEncode(ffmpegPath string, encoderName string, logger *logrus.Logger) GPUInfo {
+	info := GPUInfo{Encoder: encoderName}
+
+	reg := encoder.NewRegistry()
+	encoder.RegisterAll(reg, 0)
+	enc, ok := reg.Get(encoderName)
+	if !ok {
+		return info
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-
 	start := time.Now()
-	cmd := exec.CommandContext(ctx, ffmpegPath,
-		"-f", "lavfi",
-		"-i", "color=c=black:s=256x256:d=0.1",
-		"-frames:v", "1",
-		"-c:v", encoder,
-		"-f", "null",
-		"-",
-	)
-
-	output, err := cmd.CombinedOutput()
-	elapsed := time.Since(start).Milliseconds()
-	outputStr := string(output)
-	lowerOut := strings.ToLower(outputStr)
-
-	// Treat as failure if the process exited non-zero OR if the output
-	// contains known FFmpeg error indicators (handles wrappers like WSL
-	// batch scripts that swallow non-zero exit codes).
-	encodeError := err != nil ||
-		strings.Contains(lowerOut, "unknown encoder") ||
-		strings.Contains(lowerOut, "encoder not found") ||
-		strings.Contains(lowerOut, "error selecting an encoder") ||
-		strings.Contains(lowerOut, "no such encoder") ||
-		// NVENC driver version mismatch (driver too old for this FFmpeg build)
-		strings.Contains(lowerOut, "does not support the required nvenc api version") ||
-		strings.Contains(lowerOut, "minimum required nvidia driver") ||
-		strings.Contains(lowerOut, "error while opening encoder")
-
-	if encodeError {
-		logger.Infof("  %-14s  trial encode FAILED (%dms): %v", encoder, elapsed, err)
-		logger.Debugf("  trial encode stderr: %s", outputStr)
+	gpu, isGPU := enc.(encoder.GPUEncoder)
+	if isGPU {
+		if err := encoder.Probe(ffmpegPath, gpu); err != nil {
+			logger.Infof("  %-14s  trial encode FAILED (%dms)", encoderName, time.Since(start).Milliseconds())
+			logger.Debugf("  %v", err)
+			return info
+		}
+		info.Missing = gpu.Missing()
+	} else if !enc.IsAvailable(ffmpegPath) {
+		logger.Infof("  %-14s  trial encode FAILED (%dms)", encoderName, time.Since(start).Milliseconds())
 		return info
 	}
 
 	info.Available = true
-	info.TrialEncodeMs = elapsed
-	logger.Infof("  %-14s  trial encode OK (%dms)", encoder, elapsed)
-
+	info.TrialEncodeMs = time.Since(start).Milliseconds()
+	logger.Infof("  %-14s  trial encode OK (%dms)", encoderName, info.TrialEncodeMs)
+	if len(info.Missing) > 0 {
+		logger.Infof("  %-14s  this GPU lacks %v — encoding without", encoderName, info.Missing)
+	}
 	return info
 }

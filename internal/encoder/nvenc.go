@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync/atomic"
 )
 
 var nvencCQTable = qualityTable{
@@ -15,7 +14,7 @@ var nvencCQTable = qualityTable{
 
 // NvencEncoder implements Encoder for the hevc_nvenc (NVIDIA NVENC 10-bit) codec.
 type NvencEncoder struct {
-	disableBRef atomic.Bool
+	missingOptions
 }
 
 // NewNvencEncoder creates a new NVENC encoder instance.
@@ -55,20 +54,7 @@ func (e *NvencEncoder) QualityArgs(preset string, width int) []string {
 
 // QualityArgsWithCRF returns NVENC arguments with an explicit CQ value.
 func (e *NvencEncoder) QualityArgsWithCRF(preset string, width int, cq int) []string {
-	args := []string{
-		"-pix_fmt", "p010le",
-		"-cq", strconv.Itoa(cq),
-		"-preset", nvencPreset(preset),
-		"-tune", "hq",
-		"-rc", "vbr",
-		"-spatial-aq", "1",
-		"-temporal-aq", "1",
-		"-rc-lookahead", "32",
-	}
-	if !e.disableBRef.Load() {
-		args = append(args, "-b_ref_mode", "middle")
-	}
-	return args
+	return e.nvencArgs(preset, cq)
 }
 
 // DeviceArgs returns the -gpu flag to select a specific NVIDIA GPU by index.
@@ -76,20 +62,14 @@ func (e *NvencEncoder) DeviceArgs(gpuIndex int) []string {
 	return []string{"-gpu", strconv.Itoa(gpuIndex)}
 }
 
-// IsAvailable trial-encodes a short clip to verify NVENC works with the given FFmpeg binary.
-// If the GPU supports hevc_nvenc but rejects -b_ref_mode middle (e.g. older Pascal GP107),
-// disableBRef is set automatically so encoding and benchmarking still succeed.
+// IsAvailable tests NVENC with the arguments of a real conversion and leaves out
+// the options that this GPU lacks.
 func (e *NvencEncoder) IsAvailable(ffmpegPath string) bool {
-	if trialEncode(ffmpegPath, "hevc_nvenc", "-pix_fmt", "p010le", "-b_ref_mode", "middle") {
-		e.disableBRef.Store(false)
-		return true
-	}
-	if trialEncode(ffmpegPath, "hevc_nvenc") {
-		e.disableBRef.Store(true)
-		return true
-	}
-	return false
+	return Probe(ffmpegPath, e) == nil
 }
+
+// Options implements GPUEncoder.
+func (e *NvencEncoder) Options() []Option { return nvencOptions() }
 
 // ParseError inspects FFmpeg stderr for NVENC-specific GPU errors and returns a human-readable message.
 func (e *NvencEncoder) ParseError(stderr string) (bool, string) {

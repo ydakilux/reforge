@@ -228,7 +228,7 @@ Permet de trouver automatiquement, **pour chaque film**, la compression maximale
      - `libx265` : CRF `[16 .. 34]`
      - `hevc_nvenc` / `av1_nvenc` : CQ `[18 .. 36]`
      - `hevc_qsv` / `av1_qsv` : ICQ `[16 .. 35]`
-     - `hevc_amf` / `av1_amf` : QP `[15 .. 33]`
+     - `hevc_amf` : QP `[15 .. 33]` ; `av1_amf` : QP `[5 .. 36]` (échelle 0–63, envoyée ×4)
    - À chaque essai `q`, encode les 3 mini-extraits en mémoire/temp et mesure leur VMAF moyen ainsi que leur taille cumulée :
      - Si `VMAF ∈ [target - 0.5, target + 1.0]` → arrêt anticipé, `q` est optimal.
      - Si `VMAF > target + 1.0` → on peut compresser davantage (`low = q + 1`).
