@@ -3123,7 +3123,7 @@ function renderRunsList(runs) {
   if (mobSel) {
     mobSel.innerHTML = runs.map((run, idx) => {
       const saved = Math.max(0, (run.OriginalBytes || 0) - (run.ConvertedBytes || 0));
-      const dt = (run.StartedAt || '').replace('T', ' ').slice(0, 16);
+      const dt = localTime(run.StartedAt);
       const sel = (requestedRunId === run.ID) ? ' selected' : '';
       return '<option value="' + run.ID + '"' + sel + '>(' + (idx + 1) + '/' + runs.length + ') Run #' + run.ID + ' · ' + esc(dt) + ' · +' + fmtBytes(saved) + '</option>';
     }).join('');
@@ -3143,7 +3143,7 @@ function renderRunsList(runs) {
       '<div class="run-card-head">' +
         '<span class="run-card-title">Run #' + run.ID + '</span>' + badge +
       '</div>' +
-      '<div class="run-card-meta">' + esc((run.StartedAt || '').replace('T',' ').replace('Z','')) + pj + '</div>' +
+      '<div class="run-card-meta">' + esc(localTime(run.StartedAt)) + pj + '</div>' +
       (primaryPath ? '<div class="run-card-folder">' + folderSVG + '<span class="run-card-folder-path" title="' + esc(primaryPath) + '">' + esc(primaryPath) + '</span>' + (moreCount ? '<span class="run-card-more">' + moreCount + '</span>' : '') + '</div>' : '') +
       '<div class="run-card-foot">' +
         '<span class="mono">' + (run.AttachedTotal || run.FileCount || 0) + ' ' + esc(t('runs_files_word')) + '</span>' +
@@ -3400,6 +3400,14 @@ function toggleFilterSavedFolders() {
 let cachedDashboard = null;
 let formatsChart = null;
 
+// Times are stored in UTC; shows them as "2026-01-31 18:05" in the time zone of the browser.
+function localTime(stored) {
+  const d = new Date(stored || '');
+  if (isNaN(d)) return stored || '';
+  const two = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes());
+}
+
 function setTlPreset(days) {
   const toEl = document.getElementById('tlTo');
   const fromEl = document.getElementById('tlFrom');
@@ -3482,7 +3490,7 @@ function renderDashboardData(d) {
     else if (x.Note) stBadge = '<span class="badge">= ' + esc(noteLabel(x.Note)) + '</span>';
 
     return '<tr>' +
-      '<td class="muted">' + esc((x.ConvertedAt || '').slice(0,16).replace('T',' ')) + '</td>' +
+      '<td class="muted">' + esc(localTime(x.ConvertedAt)) + '</td>' +
       '<td>' + esc(name) + '</td>' +
       '<td>' + esc(fmtCodec(x.SourceCodec)) + (x.TargetCodec ? ' → ' + tBadge : '') + '</td>' +
       '<td>' + stBadge + '</td>' +

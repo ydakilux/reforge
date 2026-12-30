@@ -13,7 +13,8 @@ func TestConsoleGateStopsAfterClose(t *testing.T) {
 	log.Info("before")
 	gate.Close()
 	log.Info("after")
-	flush("", "", t.TempDir(), false, &bytes.Buffer{})
+	_, cleanup := flush("", "", t.TempDir(), false, &bytes.Buffer{})
+	cleanup()
 
 	if got := terminal.String(); !bytes.Contains([]byte(got), []byte("before")) || bytes.Contains([]byte(got), []byte("after")) {
 		t.Errorf("terminal received %q", got)

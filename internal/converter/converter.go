@@ -23,6 +23,7 @@ import (
 	"github.com/ydakilux/reforge/internal/ffmpeg"
 	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/i18n"
+	"github.com/ydakilux/reforge/internal/logging"
 	"github.com/ydakilux/reforge/internal/pipeline"
 	"github.com/ydakilux/reforge/internal/quality"
 	"github.com/ydakilux/reforge/internal/tui"
@@ -252,7 +253,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 				origMB := float64(job.OriginalSize) / (1024 * 1024)
 				summary := i18n.T("✗ DISCARD [%d/%d] %-32s  %.2f MB  (already optimal — Auto-CRF q=%d)",
 					job.FileNumber, job.TotalFiles, fileutil.TruncateString(fileName, 32), origMB, calRes.OptimalCRF)
-				c.Log.Infof("%s%s", tui.FileOnlyPrefix, summary)
+				c.Log.Infof("%s%s", logging.FileOnlyPrefix, summary)
 				c.UI.CompleteDiscard(jobID, summary)
 				c.removeTemp(tempPath)
 				if err := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
@@ -353,10 +354,10 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 
 	if rc != 0 {
 		errSummary := ffmpeg.SummarizeError(rc, stderrOut)
-		c.Log.Error(i18n.T("%sFFmpeg failed with exit code %d for %s: %s", tui.FileOnlyPrefix, rc, job.FilePath, errSummary))
+		c.Log.Error(i18n.T("%sFFmpeg failed with exit code %d for %s: %s", logging.FileOnlyPrefix, rc, job.FilePath, errSummary))
 		if stderrOut != "" {
 			for _, line := range strings.Split(strings.TrimRight(stderrOut, "\r\n"), "\n") {
-				c.Log.Error(i18n.T("%sFFmpeg stderr: %s", tui.FileOnlyPrefix, strings.TrimRight(line, "\r")))
+				c.Log.Error(i18n.T("%sFFmpeg stderr: %s", logging.FileOnlyPrefix, strings.TrimRight(line, "\r")))
 			}
 		}
 		c.UI.CompleteError(jobID, i18n.T("✗ FAILED  [%d/%d] %s — %s", job.FileNumber, job.TotalFiles, fileutil.TruncateString(fileName, 32), errSummary))
@@ -452,7 +453,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 
 		ffprobeExe := config.ResolveExecutable(c.Config.FFprobePath, config.ExeName("ffprobe"), c.ExecDir)
 		if problem := checkComplete(ctx, job, tempPath, ffprobeExe, stderrOut); problem != "" && ctx.Err() == nil {
-			c.Log.Error(i18n.T("%sRejected output for %s: %s", tui.FileOnlyPrefix, job.FilePath, problem))
+			c.Log.Error(i18n.T("%sRejected output for %s: %s", logging.FileOnlyPrefix, job.FilePath, problem))
 			c.removeTemp(tempPath)
 			c.failJob(ctx, jobID, job, fileName, problem)
 			return
@@ -507,7 +508,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 							summary := i18n.T("✗ LOW VMAF [%d/%d] %-32s  VMAF %.1f < %.1f (min %.1f)",
 								job.FileNumber, job.TotalFiles, fileutil.TruncateString(fileName, 32),
 								verRes.Mean, c.Config.MinVMAF, verRes.Min)
-							c.Log.Infof("%s%s", tui.FileOnlyPrefix, summary)
+							c.Log.Infof("%s%s", logging.FileOnlyPrefix, summary)
 							c.UI.CompleteDiscard(jobID, summary)
 							c.removeTemp(tempPath)
 							if err := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
@@ -600,7 +601,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		// Report success only once the file is really in place, so a failed
 		// move never shows "KEPT" followed by "ERROR". Log to file only (the
 		// TUI gets it via CompleteKept; logging here would duplicate).
-		c.Log.Infof("%s%s", tui.FileOnlyPrefix, summary)
+		c.Log.Infof("%s%s", logging.FileOnlyPrefix, summary)
 		c.UI.CompleteKept(jobID, summary)
 
 		if err := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
@@ -633,7 +634,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		summary := i18n.T("✗ DISCARD [%d/%d] %-32s  %.2f MB → %.2f MB  (+%.2f MB, +%.1f%%)",
 			job.FileNumber, job.TotalFiles, fileutil.TruncateString(fileName, 32), origMB, newMB, increasedMB, increase)
 		// Log to file only (TUI gets it via CompleteDiscard; logging here would duplicate).
-		c.Log.Infof("%s%s", tui.FileOnlyPrefix, summary)
+		c.Log.Infof("%s%s", logging.FileOnlyPrefix, summary)
 		c.UI.CompleteDiscard(jobID, summary)
 
 		c.removeTemp(tempPath)

@@ -35,6 +35,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/ydakilux/reforge/internal/i18n"
+	"github.com/ydakilux/reforge/internal/logging"
 	"github.com/ydakilux/reforge/internal/progress"
 )
 
@@ -1418,16 +1419,8 @@ type tuiWriter struct {
 	plainW io.Writer
 }
 
-// fileOnlyPrefix is a sentinel prepended to log messages that should be written
-// to the log file but NOT displayed in the TUI viewport.  tuiWriter strips the
-// prefix before forwarding and silently drops the line from the TUI.
-const fileOnlyPrefix = "\x00FILEONLY\x00"
-
-// FileOnlyPrefix is the exported sentinel for use by other packages.
-// Prepend it to a logrus message to have it written to the log file only,
-// bypassing the TUI viewport.
-const FileOnlyPrefix = fileOnlyPrefix
-
+// Write implements io.Writer. Lines marked with logging.FileOnlyPrefix are
+// dropped from the screen.
 func (w *tuiWriter) Write(p []byte) (n int, err error) {
 	w.mu.Lock()
 	var emitted []string
@@ -1441,12 +1434,12 @@ func (w *tuiWriter) Write(p []byte) (n int, err error) {
 		line := strings.TrimRight(s[:idx], "\r")
 		w.buf.Reset()
 		w.buf.WriteString(s[idx+1:])
-		if line != "" && !strings.Contains(line, fileOnlyPrefix) {
+		if line != "" && !strings.Contains(line, logging.FileOnlyPrefix) {
 			emitted = append(emitted, line)
 		}
 	}
 	if w.plain {
-		out := strings.ReplaceAll(string(p), fileOnlyPrefix, "")
+		out := strings.ReplaceAll(string(p), logging.FileOnlyPrefix, "")
 		if out != "" && out != "\n" {
 			_, err = w.plainW.Write([]byte(out))
 		}

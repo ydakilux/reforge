@@ -20,6 +20,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Progress leaves out files that need no conversion**, so a re-run starts near 0% and covers only the files to encode. Reforge now analyses the files without waiting for the encoder, to know this early.
 
 ### Fixed
+- **A GPU that stops during an encode now switches the run to the CPU**; before, every file failed. The warning about the switch, and other messages from parts started before the conversion screen, now reach the screen and the log.
+- A PC without a visible NVIDIA GPU or driver is reported as such, no longer as "driver too old".
+- `--non-interactive` no longer opens the output folders at the end.
+- The run history of the Web UI shows local time.
+- The log files no longer contain an internal marker.
 - **Truncated and damaged sources are no longer kept as good conversions**: an output that lacks footage fails with `incomplete` and the original is left untouched.
 - **MP4 audio tracks**: with several tracks, each one now gets its own codec option in source order. Previously a file with a DTS track before an AAC track had its tracks swapped.
 - **Web UI batches are never lost** when several are started at the same moment.

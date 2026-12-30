@@ -783,7 +783,9 @@ func (a *App) runSummaryPhase() {
 	boxSummary := a.buildStatsSummaryBox(elapsed)
 	a.ui.PrintSummary(boxSummary)
 
-	openREFORGEDFolders(a.stats.TouchedDrives, a.outputDrive)
+	if !a.config.NonInteractive {
+		openREFORGEDFolders(a.stats.TouchedDrives, a.outputDrive)
+	}
 
 	fmt.Println(i18n.T("All tasks completed"))
 	fmt.Println()

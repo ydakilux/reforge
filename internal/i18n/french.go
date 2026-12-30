@@ -33,6 +33,7 @@ var french = map[string]string{
 	"  Directories : ":                                                               "  Dossiers : ",
 	"  Dolby Vision:   %d\n":                                                         "  Dolby Vision:   %d\n",
 	"  Enter a number 1–8, or press Enter to accept the recommendation":              "  Saisissez un nombre de 1 à 8, ou Entrée pour accepter la recommandation",
+
 	"  Error: %v":                       "  Erreur : %v",
 	"  Errors:         %d\n":            "  Erreurs:        %d\n",
 	"  Errors:         %s\n":            "  Erreurs:        %s\n",
@@ -54,6 +55,7 @@ var french = map[string]string{
 	"  Output drive: %s":                "  Disque de sortie : %s",
 	"  Path: ":                          "  Chemin : ",
 	"  Possible causes:":                "  Causes possibles :",
+
 	"  Preserves natural cinema texture while saving 15–25% extra space on grainy movies": "  Garde la texture du cinéma et gagne 15 à 25% de place en plus sur les films à grain",
 	"  Press Ctrl+C to stop the server.":                                                  "  Ctrl+C pour arrêter le serveur.",
 	"  Proceed anyway?":                                                                   "  Continuer quand même ?",
@@ -72,16 +74,20 @@ var french = map[string]string{
 	"  Total video size to convert: %s":                                                   "  Taille totale à convertir : %s",
 	"  VIDEO CONVERSION SUMMARY":                                                          "  RÉSUMÉ DE LA CONVERSION",
 	"  Video files : ":                                                                    "  Fichiers vidéo : ",
+
 	"  Worst-case estimate assumes converted files are the same size as the source.": "  Au pire, les fichiers convertis font la même taille que la source.",
 	"  You chose to keep the source drive(s) as output.":                             "  Vous avez choisi le(s) disque(s) source comme sortie.",
 	"  [Auto-CRF %d/%d] %s: q=%d → VMAF %.1f (min %.1f)":                             "  [Auto-CRF %d/%d] %s : q=%d → VMAF %.1f (min %.1f)",
 	"  [Enter/Space] Start   [b/Backspace] Back   [q] Cancel":                        "  [Entrée/Espace] Démarrer   [b/Retour arrière] Revenir   [q] Annuler",
-	"  [Esc] cancel":                                               "  [Échap] annuler",
-	"  [Tab] switch drive":                                         "  [Tab] changer de disque",
-	"  [d] remove last  [c] Confirm":                               "  [d] retirer le dernier  [c] Valider",
-	"  [showing last %d]":                                          "  [%d derniers affichés]",
-	"  [y] Yes   [n / Enter] No   [Esc] cancel":                    "  [y] Oui   [n / Entrée] Non   [Échap] annuler",
+
+	"  [Esc] cancel":                            "  [Échap] annuler",
+	"  [Tab] switch drive":                      "  [Tab] changer de disque",
+	"  [d] remove last  [c] Confirm":            "  [d] retirer le dernier  [c] Valider",
+	"  [showing last %d]":                       "  [%d derniers affichés]",
+	"  [y] Yes   [n / Enter] No   [Esc] cancel": "  [y] Oui   [n / Entrée] Non   [Échap] annuler",
+
 	"  [y] Yes   [n / Enter] No — use source drive   [Esc] cancel": "  [y] Oui   [n / Entrée] Non, garder le disque source   [Échap] annuler",
+
 	"  [y] Yes — proceed   [n / Backspace] Back to drive selection   [Esc] cancel": "  [y] Oui, continuer   [n / Retour arrière] Choisir un autre disque   [Échap] annuler",
 	"  [↑/k] [↓/j] navigate   [1-2 / Enter] confirm   [Esc] cancel":                "  [↑/k] [↓/j] naviguer   [1-2 / Entrée] valider   [Échap] annuler",
 	"  [↑/k] [↓/j] navigate   [1-3 / Enter] confirm   [Esc] cancel":                "  [↑/k] [↓/j] naviguer   [1-3 / Entrée] valider   [Échap] annuler",
@@ -89,11 +95,14 @@ var french = map[string]string{
 	"  [↑/k] [↓/j] navigate   [Enter] confirm   [Esc] use source drive":            "  [↑/k] [↓/j] naviguer   [Entrée] valider   [Échap] garder le disque source",
 	"  [↑/k] [↓/j] navigate   [Enter] select   [1-9] shortcut   [q/Esc] quit":      "  [↑/k] [↓/j] naviguer   [Entrée] choisir   [1-9] raccourci   [q/Échap] quitter",
 	"  [↑/↓ / PgUp/PgDn] scroll   [Esc/q/Enter] back to menu   [Ctrl+C] quit":      "  [↑/↓ / PgUp/PgDn] défiler   [Échap/q/Entrée] retour au menu   [Ctrl+C] quitter",
+
 	"  grain ":       "  grain ",
 	"  loading…":     "  chargement…",
 	"  preset ":      "  preset ",
 	"  —  Main Menu": "  —  Menu principal",
+
 	"  ← focused  [space/c/e] toggle  [C/E] all": "  ← actif  [espace/c/e] ouvrir/fermer  [C/E] tous",
+
 	"  🔒 PIN: %s\n":                                "  🔒 PIN : %s\n",
 	" (%+.0f%% vs HEVC)":                           " (%+.0f%% / HEVC)",
 	" (HEVC baseline)":                             " (référence HEVC)",
@@ -135,19 +144,24 @@ var french = map[string]string{
 	"90d":                                          "90 j",
 	"AV1 Film Grain Synthesis (libsvtav1)":         "Synthèse de grain AV1 (libsvtav1)",
 	"Aggregate conversion statistics":              "Statistiques globales des conversions",
+
 	"Aggressive compression for maximum disk space": "Compression forte pour gagner un maximum de place",
+
 	"All":                 "Tout",
 	"All Drives":          "Tous les disques",
 	"All Time":            "Depuis le début",
 	"All tasks completed": "Toutes les tâches sont terminées",
 	"Already AV1":         "Déjà AV1",
 	"Already HEVC":        "Déjà HEVC",
+
 	"Auto-CRF calibration failed for %s (%v) — falling back to high_quality preset":        "Échec du réglage Auto-CRF pour %s (%v) : utilisation du preset high_quality",
 	"Auto-CRF selected q=%d (est. VMAF %.1f) for %s":                                       "Auto-CRF a choisi q=%d (VMAF estimé %.1f) pour %s",
 	"Auto-CRF · preparing…":                                                                "Auto-CRF · préparation…",
 	"Automatically finds the smallest file keeping identical cinema quality (recommended)": "Trouve le plus petit fichier de qualité visuelle identique (recommandé)",
+
 	"Avg VMAF": "VMAF moyen",
 	"Balanced": "Équilibré",
+
 	"Benchmark encoders and save best profile to reforge.json":                        "Tester les encodeurs et enregistrer le meilleur profil dans reforge.json",
 	"Benchmark failed:\n\n  %v\n":                                                     "Échec du test :\n\n  %v\n",
 	"Benchmark: %.0f FPS (%.1fx realtime)":                                            "Test : %.0f FPS (%.1fx temps réel)",
@@ -172,12 +186,15 @@ var french = map[string]string{
 	"Conversion overview":                                                             "Aperçu de la conversion",
 	"Conversions where the output was larger":                                         "Conversions dont la sortie était plus grosse",
 	"Convert files that are already HEVC/H.265 to AV1?":                               "Convertir en AV1 les fichiers déjà HEVC/H.265 ?",
+
 	"Converted":                    "Après",
 	"Could not open browser: %v\n": "Ouverture du navigateur impossible : %v\n",
 	"Dashboard":                    "Tableau de bord",
 	"Dashboard generated: %s\n":    "Tableau de bord créé : %s\n",
 	"Dashboard generated: %s\n\n":  "Tableau de bord créé : %s\n\n",
+
 	"Database unavailable.\n\nThe database file could not be opened:\n  %s": "Base de données indisponible.\n\nLe fichier n'a pas pu être ouvert :\n  %s",
+
 	"Date":                            "Date",
 	"Destination":                     "Destination",
 	"Destination:":                    "Destination :",
@@ -185,17 +202,23 @@ var french = map[string]string{
 	"Detected %d NVIDIA GPUs":         "%d GPU NVIDIA détectés",
 	"Discarded":                       "Rejetés",
 	"Discovery of %s ended early: %v": "Recherche dans %s interrompue : %v",
+
 	"Drive\tSource Path\tOriginal\tConverted\tIncrease %%\n":                           "Disque\tFichier source\tAvant\tAprès\tHausse %%\n",
 	"Drive\tSource Path\tOriginal\tConverted\tNote/Error\tCodec\tCRF\tQuality\tDate\n": "Disque\tFichier source\tAvant\tAprès\tNote/Erreur\tCodec\tCRF\tQualité\tDate\n",
+
 	"Duration: ": "Durée:    ",
 	"ERR: %s":    "ERR : %s",
+
 	"ERROR: ffmpeg was not found on PATH or in config.": "ERREUR : ffmpeg est introuvable dans le PATH et dans la configuration.",
 	"ERROR: ffmpeg was not found on this system.":       "ERREUR : ffmpeg est introuvable sur ce système.",
+
 	"Encoder":     "Encodeur",
 	"Encoder:  ":  "Encodeur: ",
 	"Encoder: %s": "Encodeur : %s",
+
 	"Encoder: %s  —  fast encoding, universal compatibility":     "Encodeur : %s  —  rapide, compatible partout",
 	"Encoder: %s  —  maximum space savings at identical quality": "Encodeur : %s  —  gain de place maximal à qualité identique",
+
 	"Ended:    ":                                          "Fin:      ",
 	"Error":                                               "Erreur",
 	"Error generating dashboard: %v\n":                    "Création du tableau de bord impossible : %v\n",
@@ -228,23 +251,32 @@ var french = map[string]string{
 	"Failed to update record for %s: %v":                  "Mise à jour de l'enregistrement de %s impossible : %v",
 	"Falling back to CPU encoder (%s)...":                 "Passage à l'encodeur CPU (%s)...",
 	"Fast hardware/CPU encoding, universal compatibility": "Encodage rapide GPU/CPU, compatible partout",
+
 	"Files":            "Fichiers",
 	"Files:      %d\n": "Fichiers:   %d\n",
+
 	"Fixed low CRF/CQ prioritizing visual transparency":                                                    "CRF/CQ bas et fixe, priorité à la qualité visuelle",
 	"Fixing \"video_encoder\": %q in your config file will speed up application startup on future runs.\n": "Fixer \"video_encoder\": %q dans la configuration accélérera les prochains démarrages.\n",
+
 	"Folder": "Dossier",
+
 	"Force re-conversion of already-processed files? (bypass DB check)": "Reconvertir les fichiers déjà traités ? (ignorer l'historique)",
+
 	"Format Breakdown":          "Formats",
 	"Formats":                   "Formats",
 	"GET or POST required":      "GET ou POST requis",
 	"GPU %d: %.0f FPS":          "GPU %d : %.0f FPS",
 	"GPU %d: %.0f FPS (cached)": "GPU %d : %.0f FPS (en cache)",
+
 	"GPU encoding failed for %s: %s — using the CPU for the rest of this run": "Échec de l'encodage GPU de %s : %s. Le CPU est utilisé pour la suite de ce run",
 	"Generate HTML dashboard and open in browser":                             "Créer le tableau de bord HTML et l'ouvrir dans le navigateur",
+
 	"Generated:": "Créé le",
+
 	"Generating 1080p reference clip (4s)...":         "Génération du clip de référence 1080p (4 s)...",
 	"Good balance between quality and size reduction": "Bon équilibre entre qualité et taille",
 	"Hash\tDrive\tSource Path\tSize\tError\tDate\n":   "Hash\tDisque\tFichier source\tTaille\tErreur\tDate\n",
+
 	"High Quality":            "Haute qualité",
 	"Increase %":              "Hausse %",
 	"Initialising…":           "Initialisation…",
@@ -256,14 +288,19 @@ var french = map[string]string{
 	"Log":                     "Journal",
 	"Log  %d%%":               "Journal  %d%%",
 	"Low VMAF":                "VMAF bas",
+
 	"Maximum space savings (25–35% smaller at identical quality)":           "Gain de place maximal (25 à 35% plus petit à qualité identique)",
 	"Measuring VMAF for %s...":                                              "Mesure du VMAF pour %s...",
 	"Modern movies & streaming (recommended for cinema — prevents banding)": "Films récents et streaming (recommandé pour le cinéma, évite les aplats)",
+
 	"No": "Non",
+
 	"No GPU encoder is available on this system.": "Aucun encodeur GPU n'est disponible sur ce système.",
+
 	"No Savings":       "Aucun gain",
 	"No data found.":   "Aucune donnée.",
 	"No errors found.": "Aucune erreur.",
+
 	"No matching video files found in selected path(s).":                         "Aucun fichier vidéo dans les dossiers choisis.",
 	"No not-beneficial conversions found.":                                       "Aucune conversion sans gain.",
 	"No recent conversions":                                                      "Aucune conversion récente",
@@ -275,19 +312,23 @@ var french = map[string]string{
 	"Original":                                                                   "Avant",
 	"Output file is empty (0 bytes) for %s":                                      "Fichier de sortie vide (0 octet) pour %s",
 	"Output saved to %s but temp file %s was not removed: %v":                    "Sortie enregistrée dans %s, mais le fichier temporaire %s n'a pas été supprimé : %v",
-	"Output:   ":                                                                 "Sortie:   ",
-	"PC hardware advisor unavailable":                                            "test du matériel indisponible",
-	"POST required":                                                              "POST requis",
-	"Parallel Throughput":                                                        "Débit en parallèle",
-	"Parallel conversion jobs  (recommended: %d)":                                "Conversions en parallèle  (recommandé : %d)",
-	"Parallel sweep (1–4 streams)…":                                              "Test de parallélisme (1 à 4 flux)…",
-	"Paths":                                                                      "Dossiers",
-	"Pick folders and convert videos to HEVC or AV1":                             "Choisir des dossiers et convertir les vidéos en HEVC ou AV1",
+
+	"Output:   ":                                     "Sortie:   ",
+	"PC hardware advisor unavailable":                "test du matériel indisponible",
+	"POST required":                                  "POST requis",
+	"Parallel Throughput":                            "Débit en parallèle",
+	"Parallel conversion jobs  (recommended: %d)":    "Conversions en parallèle  (recommandé : %d)",
+	"Parallel sweep (1–4 streams)…":                  "Test de parallélisme (1 à 4 flux)…",
+	"Paths":                                          "Dossiers",
+	"Pick folders and convert videos to HEVC or AV1": "Choisir des dossiers et convertir les vidéos en HEVC ou AV1",
+
 	"Please install ffmpeg and add it to PATH, or set ffmpeg_path in the config file.": "Installez ffmpeg et ajoutez-le au PATH, ou indiquez ffmpeg_path dans la configuration.",
 	"Press [Enter], [Esc], or [q] to return to the main menu.\n":                       "[Entrée], [Échap] ou [q] pour revenir au menu principal.\n",
 	"Quality (VMAF):   avg %.1f  (min %.1f across %d file(s))\n":                       "Qualité (VMAF):   moy. %.1f  (min %.1f sur %d fichier(s))\n",
 	"Quality verification failed for %s (keeping output): %v":                          "Échec de la vérification de la qualité de %s (fichier conservé) : %v",
+
 	"Quit": "Quitter",
+
 	"Re-compress files that are already HEVC/H.265?":            "Recompresser les fichiers déjà HEVC/H.265 ?",
 	"Ready  (parallel jobs: %d)":                                "Prêt  (jobs parallèles : %d)",
 	"Recent Conversions":                                        "Conversions récentes",
@@ -300,6 +341,7 @@ var french = map[string]string{
 	"Remote conversion cancelled.":                              "Conversion à distance annulée.",
 	"Resolution mismatch for %s: source %dx%d -> encoded %dx%d": "Résolution différente pour %s : source %dx%d -> encodé %dx%d",
 	"Save %q as your default video_encoder in %s? [Y/n] ":       "Enregistrer %q comme video_encoder par défaut dans %s ? [Y/n] ",
+
 	"Saved":                        "Gagné",
 	"Saved:          %s  (%.1f%%)": "Gain:           %s  (%.1f%%)",
 	"Saved:      %s\n":             "Gain:       %s\n",
@@ -312,6 +354,7 @@ var french = map[string]string{
 	"Select target video codec":    "Choisir le codec vidéo cible",
 	"Show All":                     "Tout afficher",
 	"Size":                         "Taille",
+
 	"Skip-only session — nothing was converted":                              "Rien à convertir : aucun fichier n'a été encodé",
 	"Skipped (HEVC/AV1/DV)":                                                  "Ignorés (HEVC/AV1/DV)",
 	"Skipping %s (Dolby Vision — skipping to preserve dynamic RPU metadata)": "%s ignoré (Dolby Vision, pour garder ses métadonnées RPU)",
@@ -335,10 +378,14 @@ var french = map[string]string{
 	"Space Savings":                                                          "Gain de place",
 	"Space saved":                                                            "Espace gagné",
 	"Space saved:      %s (%.1f%%)\n":                                        "Espace gagné:     %s (%.1f%%)\n",
-	"Start HTTP/SSE server for remote control & launching":                   "Démarrer le serveur Web pour lancer et contrôler à distance",
-	"Start conversion":                                                       "Démarrer une conversion",
-	"Started:  ":                                                             "Début:    ",
+
+	"Start HTTP/SSE server for remote control & launching": "Démarrer le serveur Web pour lancer et contrôler à distance",
+
+	"Start conversion": "Démarrer une conversion",
+	"Started:  ":       "Début:    ",
+
 	"Starting remote conversion on %d path(s) with %s (%s)...": "Démarrage de la conversion à distance de %d dossier(s) avec %s (%s)...",
+
 	"Stats":                             "Statistiques",
 	"Status":                            "Statut",
 	"Stop requested — ending file scan": "Arrêt demandé : fin de l'analyse des fichiers",
@@ -347,40 +394,55 @@ var french = map[string]string{
 	"Successful":                        "Réussis",
 	"Target":                            "Cible",
 	"Test PC & Recommend":               "Tester ce PC",
+
 	"Testing GPU parallelism (1-%d jobs) for %s...": "Test du parallélisme GPU (1 à %d jobs) pour %s...",
+
 	"Testing this PC's encoders (4s 1080p encode, VMAF check, and 1–4 GPU parallel sweep)...\n\nPlease wait (~20–30 seconds)...": "Test des encodeurs de ce PC (encodage 1080p de 4 s, mesure VMAF et 1 à 4 jobs GPU en parallèle)...\n\nVeuillez patienter (~20 à 30 secondes)...",
+
 	"This Month":                   "Ce mois",
 	"This Week":                    "Cette semaine",
 	"Total Files":                  "Fichiers",
 	"Total files:      %d\n":       "Fichiers:         %d\n",
 	"Total space saved (all time)": "Espace total gagné (depuis le début)",
+
 	"Totals across %d record(s), %d with a converted output:\n": "Totaux de %d enregistrement(s), dont %d converti(s) :\n",
+
 	"Type":                      "Type",
 	"Unknown error":             "Erreur inconnue",
 	"Verifying VMAF %d/%d…":     "Vérification VMAF %d/%d…",
 	"Verifying quality…":        "Vérification de la qualité…",
 	"Video Converter  —  Setup": "Convertisseur vidéo  —  Configuration",
+
 	"VideoEncoder is currently set to \"auto\". Auto-detected best encoder: %s\n": "VideoEncoder est réglé sur « auto ». Meilleur encodeur détecté : %s\n",
 	"Waiting for active Web UI batch to finish before shutting down...":           "Attente de la fin du lot lancé depuis l'interface Web avant de quitter...",
 	"Warning: %v; this PIN is valid until the server stops\n":                     "Attention : %v ; ce PIN est valable jusqu'à l'arrêt du serveur\n",
+
 	"Web remote server":                  "Serveur Web",
 	"Write output to a different drive?": "Écrire la sortie sur un autre disque ?",
 	"Yes":                                "Oui",
 	"[%d/%d] Converting: %s (%dp)\n":     "[%d/%d] Conversion : %s (%dp)\n",
 	"[DRY RUN] Would convert: %s (%dp)":  "[SIMULATION] Serait converti : %s (%dp)",
 	"[Enter] go   [Esc] cancel":          "[Entrée] ouvrir   [Échap] annuler",
+
 	"[Space] toggle highlighted  [←/h] up  [→/l/Enter] open  [d] remove last  [q] cancel%s  [Ctrl+G] go to path": "[Espace] cocher  [←/h] parent  [→/l/Entrée] ouvrir  [d] retirer le dernier  [q] annuler%s  [Ctrl+G] saisir un chemin",
+
 	"[legacy — synthesised from old records]": "[ancien : reconstitué à partir d'anciens enregistrements]",
+
 	"[legacy]": "[ancien]",
+
 	"[p] pause  [e] %s  [s] finish  [q] cancel  ↑↓ scroll  [G] follow": "[p] pause  [e] %s  [s] finir  [q] annuler  ↑↓ défiler  [G] suivre",
 	"[p] pause  [e] %s  [s] finish current  [q] cancel now  ↑↓ scroll": "[p] pause  [e] %s  [s] finir les fichiers en cours  [q] annuler  ↑↓ défiler",
+
 	"[skip only]": "[rien à convertir]",
+
 	"[↑/k][↓/j] navigate drives   [Enter] jump   [Tab/Esc] close":                                     "[↑/k][↓/j] choisir un disque   [Entrée] ouvrir   [Tab/Échap] fermer",
 	"[↑/↓] move   [space/c/e] folder   [C/E] all   [Tab] switch pane   [Enter] reload   [Esc/q] back": "[↑/↓] naviguer   [espace/c/e] dossier   [C/E] tous   [Tab] autre volet   [Entrée] recharger   [Échap/q] retour",
 	"aborted — no GPU encoder available":                                                              "abandon : aucun encodeur GPU disponible",
 	"absolute path required":                                                                          "chemin absolu requis",
 	"activity mode configuration unavailable":                                                         "réglage du mode d'activité indisponible",
+
 	"all time": "depuis le début",
+
 	"at least one input folder or file path is required":              "indiquez au moins un dossier ou un fichier",
 	"authentication required":                                         "authentification requise",
 	"av1FilmGrain must be between 0 and 50":                           "le grain AV1 doit être entre 0 et 50",
@@ -393,7 +455,9 @@ var french = map[string]string{
 	"failed to load config: %w":                                       "lecture de la configuration impossible : %w",
 	"ffmpeg executable not found":                                     "exécutable ffmpeg introuvable",
 	"ffmpeg is required to convert videos. You can download it from:": "ffmpeg est nécessaire pour convertir les vidéos. Téléchargez-le ici :",
+
 	"ffmpeg not found — please install ffmpeg and add it to PATH, or set ffmpeg_path in the config file": "ffmpeg introuvable : installez-le et ajoutez-le au PATH, ou indiquez ffmpeg_path dans la configuration",
+
 	"file is not waiting in queue":                            "ce fichier n'est pas en attente",
 	"files":                                                   "fichiers",
 	"generate reference clip: %w":                             "génération du clip de référence : %w",
@@ -433,6 +497,7 @@ var french = map[string]string{
 	"unsupported action %q":                                   "action %q non reconnue",
 	"valid batch id, fileNum, or folder required":             "lot, fichier ou dossier valide requis",
 	"⏳ Batch #%d queued (%d folder/file path(s), encoder=%s)": "⏳ Lot #%d ajouté à la file (%d dossier(s) ou fichier(s), encodeur=%s)",
+
 	"⏸  Auto-paused (PC in use, resumes after %dm idle) — [p] resume  [e] %s  [q] cancel": "⏸  Pause auto (PC utilisé, reprise après %d min d'inactivité) : [p] reprendre  [e] %s  [q] annuler",
 	"⏸  Paused — [p] resume  [e] %s  [s] finish current  [q] cancel":                      "⏸  En pause : [p] reprendre  [e] %s  [s] finir les fichiers en cours  [q] annuler",
 	"⏸ PC in use — paused automatically (resumes after %dm idle)":                         "⏸ PC utilisé : pause automatique (reprise après %d min d'inactivité)",
