@@ -108,14 +108,14 @@ func (s *SQLiteStore) GetRecord(ctx context.Context, driveRoot, fileHash string)
 }
 
 func (s *SQLiteStore) UpdateRecord(ctx context.Context, driveRoot, fileHash string, rec types.Record) error {
-	// A failed (re)conversion must not erase the record of an earlier success:
-	// that would lose the link to the existing output file. The failure is still
-	// recorded in the run's own history (run_files) below.
+	// An attempt that kept no output must not erase the record of an earlier
+	// success: that would lose the link to the existing output file. The attempt
+	// is still recorded in the run's own history (run_files) below.
 	keepConversion := false
-	if rec.Error != "" {
+	if rec.Output == "" {
 		if prev, err := s.GetRecord(ctx, driveRoot, fileHash); err == nil && prev != nil && prev.Output != "" {
 			keepConversion = true
-			if s.logger != nil {
+			if s.logger != nil && rec.Error != "" {
 				s.logger.Warnf("Keeping existing successful record for %s (new attempt failed: %s)", prev.SourcePath, rec.Error)
 			}
 		}
@@ -168,6 +168,23 @@ func (s *SQLiteStore) UpdateRecord(ctx context.Context, driveRoot, fileHash stri
 		return fmt.Errorf("commit record: %w", err)
 	}
 	return nil
+}
+
+// WasTriedWithCodec reports whether an earlier run finished converting the file
+// to targetCodec, whether the output was kept or discarded. Failed attempts do
+// not count.
+func (s *SQLiteStore) WasTriedWithCodec(ctx context.Context, driveRoot, fileHash, targetCodec string) (bool, error) {
+	var tried bool
+	err := s.db.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM run_files
+			WHERE file_hash = ? AND drive_root = ? AND target_codec = ? AND error IS NULL)`,
+		fileHash, driveRoot, targetCodec,
+	).Scan(&tried)
+	if err != nil {
+		return false, fmt.Errorf("query run files: %w", err)
+	}
+	return tried, nil
 }
 
 func (s *SQLiteStore) Close() error {

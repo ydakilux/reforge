@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 - **The Web UI answers on this machine only by default** (`127.0.0.1:8300`). A saved `web.listen_addr` is kept. When the address is open to the network and no token is set, Reforge creates a PIN, saves it and shows it in the terminal header.
 - **A GPU encoding failure switches the run to the CPU automatically**, with one log message. The former question froze the terminal UI, because the answer could never reach it.
+- **Files already converted to HEVC are converted again when you choose AV1**, from the original. The HEVC copy is kept. AV1 to HEVC is skipped, and so is a codec that was already tried.
 
 ### Fixed
 - **Truncated and damaged sources are no longer kept as good conversions**: an output that lacks footage fails with `incomplete` and the original is left untouched.

@@ -275,7 +275,7 @@ reforge.exe --rebenchmark D:\Videos\
 When you run the tool, it will ask:
 
 1. **Force re-conversion (bypass DB check)?** [y/N]
-   - `N` (default): Skip files already processed (cached)
+   - `N` (default): Skip files already processed (cached). A file converted to HEVC is still converted again, from the original, when you choose AV1, because AV1 is smaller. Both converted files are kept. The reverse is skipped.
    - `Y`: Re-process everything, ignoring cache
 
 2. **Test re-compression even if file is already HEVC?** [y/N]

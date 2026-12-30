@@ -266,7 +266,7 @@ scan:
 				alreadyHEVCSkip := rec != nil && rec.Note == "already_hevc" && !forceHevc
 				alreadyAV1Skip := rec != nil && rec.Note == "already_av1" && !(targetAV1 && cfg.ForceAV1)
 				dolbyVisionSkip := rec != nil && rec.Note == "dolby_vision"
-				if rec != nil && (rec.Output != "" || rec.Note == "not_beneficial" || rec.Note == "low_quality" || alreadyHEVCSkip || alreadyAV1Skip || dolbyVisionSkip) {
+				if rec != nil && (alreadyConverted(rec, driveRoot, fileHash, cfg) || alreadyHEVCSkip || alreadyAV1Skip || dolbyVisionSkip) {
 					cfg.Log.Debugf("Skipping %s (already processed)", filePath)
 					cfg.Stats.IncrFilesSkipped()
 					notifyStatus(globalFileNumber, "skipped", "cached", rec.Height)
@@ -412,6 +412,27 @@ scan:
 			}
 		}
 	}
+}
+
+// alreadyConverted reports whether an earlier conversion makes a new one
+// pointless. It does, unless the run targets a more efficient codec that was not
+// tried yet: a file converted to HEVC is converted again to AV1, from the
+// original, but never the other way round.
+func alreadyConverted(rec *types.Record, driveRoot, fileHash string, cfg ProducerConfig) bool {
+	if rec.Output == "" && !database.IsDiscardNote(rec.Note) {
+		return false
+	}
+	// Records without a codec date from before AV1 support: they are HEVC.
+	if cfg.TargetCodec != encoder.CodecAV1 || rec.TargetCodec == string(encoder.CodecAV1) {
+		return true
+	}
+	// A discarded AV1 attempt does not replace the record of a kept HEVC output,
+	// so look for it in the history too.
+	tried, err := cfg.DB.WasTriedWithCodec(context.Background(), driveRoot, fileHash, string(encoder.CodecAV1))
+	if err != nil {
+		cfg.Log.Warnf("Failed to check the history of %s: %v", rec.SourcePath, err)
+	}
+	return tried
 }
 
 // resolveFFprobeExe finds the ffprobe executable from config or by locating it

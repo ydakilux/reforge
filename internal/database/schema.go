@@ -76,6 +76,7 @@ CREATE TABLE IF NOT EXISTS run_files (
     PRIMARY KEY (run_id, file_hash, drive_root)
 );
 CREATE INDEX IF NOT EXISTS idx_run_files_run ON run_files(run_id);
+CREATE INDEX IF NOT EXISTS idx_run_files_hash ON run_files(file_hash);
 `
 
 // createConcurrencySamplesSQL stores per-run worker concurrency samples over time.
