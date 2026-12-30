@@ -7,7 +7,11 @@ import (
 	"strings"
 )
 
+// Conditions for rows whose converted file was kept, in total and per codec.
+// Rows without a codec date from before AV1 support, so they are HEVC.
 const keptRowCond = `(error IS NULL OR error = '') AND (note IS NULL OR note NOT IN ('not_beneficial', 'low_quality', 'already_hevc', 'already_av1', 'dolby_vision'))`
+const keptHEVCCond = keptRowCond + ` AND COALESCE(target_codec, 'hevc') = 'hevc'`
+const keptAV1Cond = keptRowCond + ` AND target_codec = 'av1'`
 
 // GetStats returns aggregate conversion statistics, optionally filtered by drive root.
 // Pass driveRoot="" for all drives.
@@ -25,14 +29,20 @@ func (s *SQLiteStore) GetStats(ctx context.Context, driveRoot string) (*Stats, e
 		       COUNT(CASE WHEN note = 'already_av1' THEN 1 END),
 		       COUNT(CASE WHEN note = 'dolby_vision' THEN 1 END),
 		       COUNT(CASE WHEN %s THEN 1 END),
-		       COUNT(CASE WHEN %s AND COALESCE(target_codec, 'hevc') = 'hevc' THEN 1 END),
-		       COUNT(CASE WHEN %s AND target_codec = 'av1' THEN 1 END),
+		       COUNT(CASE WHEN %s THEN 1 END),
+		       COUNT(CASE WHEN %s THEN 1 END),
+		       COALESCE(SUM(CASE WHEN %s THEN original_size ELSE 0 END), 0),
+		       COALESCE(SUM(CASE WHEN %s THEN converted_size ELSE 0 END), 0),
+		       COALESCE(SUM(CASE WHEN %s THEN original_size ELSE 0 END), 0),
+		       COALESCE(SUM(CASE WHEN %s THEN converted_size ELSE 0 END), 0),
 		       COALESCE(AVG(CASE WHEN %s AND quality_metric = 'vmaf' AND vmaf_score > 0 THEN vmaf_score END), 0),
 		       COALESCE(MIN(CASE WHEN %s AND quality_metric = 'vmaf' AND vmaf_min > 0 THEN vmaf_min
 		                         WHEN %s AND quality_metric = 'vmaf' AND vmaf_score > 0 THEN vmaf_score END), 0),
 		       COUNT(CASE WHEN %s AND quality_metric = 'vmaf' AND vmaf_score > 0 THEN 1 END)
 		FROM conversions`,
-		keptRowCond, keptRowCond, keptRowCond, keptRowCond, keptRowCond,
+		keptRowCond, keptRowCond, keptRowCond,
+		keptHEVCCond, keptAV1Cond,
+		keptHEVCCond, keptHEVCCond, keptAV1Cond, keptAV1Cond,
 		keptRowCond, keptRowCond, keptRowCond, keptRowCond,
 	)
 
@@ -58,6 +68,10 @@ func (s *SQLiteStore) GetStats(ctx context.Context, driveRoot string) (*Stats, e
 		&st.SuccessCount,
 		&st.KeptHEVC,
 		&st.KeptAV1,
+		&st.KeptHEVCOriginal,
+		&st.KeptHEVCConverted,
+		&st.KeptAV1Original,
+		&st.KeptAV1Converted,
 		&st.AvgVMAF,
 		&st.MinVMAF,
 		&st.VMAFCount,

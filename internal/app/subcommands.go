@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"text/tabwriter"
 
 	"github.com/sirupsen/logrus"
@@ -73,18 +74,6 @@ func RenderStats(ctx context.Context, w io.Writer, store database.Store, drive s
 		return err
 	}
 
-	origBase := st.KeptOriginal
-	convBase := st.KeptConverted
-	if origBase == 0 && st.TotalOriginal > 0 && st.SuccessCount > 0 {
-		origBase = st.TotalOriginal
-		convBase = st.TotalConverted
-	}
-	savedBytes := origBase - convBase
-	savedPct := 0.0
-	if origBase > 0 {
-		savedPct = float64(savedBytes) / float64(origBase) * 100
-	}
-
 	fmt.Fprintln(w, i18n.T("Conversion Statistics"))
 	fmt.Fprintln(w, "─────────────────────────────────")
 	fmt.Fprint(w, i18n.T("Total files:      %d\n", st.TotalFiles))
@@ -106,13 +95,30 @@ func RenderStats(ctx context.Context, w io.Writer, store database.Store, drive s
 		fmt.Fprint(w, i18n.T("  Dolby Vision:   %d\n", st.SkippedDolbyVision))
 	}
 	fmt.Fprintln(w, "─────────────────────────────────")
-	fmt.Fprint(w, i18n.T("Kept original:    %s\n", formatBytes(origBase)))
-	fmt.Fprint(w, i18n.T("Kept converted:   %s\n", formatBytes(convBase)))
-	fmt.Fprint(w, i18n.T("Space saved:      %s (%.1f%%)\n", formatBytes(savedBytes), savedPct))
+	renderSizesByCodec(w, st)
 	if st.VMAFCount > 0 {
 		fmt.Fprint(w, i18n.T("Quality (VMAF):   avg %.1f  (min %.1f across %d file(s))\n", st.AvgVMAF, st.MinVMAF, st.VMAFCount))
 	}
 	return nil
+}
+
+// renderSizesByCodec writes a table with the size of the kept conversions before
+// and after, for each codec and in total.
+func renderSizesByCodec(w io.Writer, st *database.Stats) {
+	// fmt pads by characters, so translated titles with accents stay aligned.
+	const columns = "%-12s %8s %10s %10s   %s\n"
+	row := func(name string, files int, before, after int64) {
+		pct := 0.0
+		if before > 0 {
+			pct = float64(before-after) / float64(before) * 100
+		}
+		fmt.Fprintf(w, columns, name, strconv.Itoa(files), formatBytes(before), formatBytes(after),
+			fmt.Sprintf("%s (%.1f%%)", formatBytes(before-after), pct))
+	}
+	fmt.Fprintf(w, columns, i18n.T("Converted to"), i18n.T("Files"), i18n.T("Before"), i18n.T("After"), i18n.T("Saved"))
+	row("H265 (HEVC)", st.KeptHEVC, st.KeptHEVCOriginal, st.KeptHEVCConverted)
+	row("AV1", st.KeptAV1, st.KeptAV1Original, st.KeptAV1Converted)
+	row("Total", st.SuccessCount, st.KeptOriginal, st.KeptConverted)
 }
 
 // RenderErrors writes the list of failed conversions.
@@ -327,7 +333,7 @@ func RunStats(args []string) {
 	store, cleanup := openStore(*dbPath)
 	defer cleanup()
 
-	if err := RenderStats(context.Background(), os.Stdout, store, *drive); err != nil {
+	if err := RenderStats(context.Background(), os.Stdout, store, fileutil.NormalizeDriveRoot(*drive)); err != nil {
 		fmt.Fprint(os.Stderr, i18n.T("Error: %v\n", err))
 		os.Exit(1)
 	}
@@ -343,7 +349,7 @@ func RunErrors(args []string) {
 	store, cleanup := openStore(*dbPath)
 	defer cleanup()
 
-	if err := RenderErrors(context.Background(), os.Stdout, store, *drive, *pathFilter); err != nil {
+	if err := RenderErrors(context.Background(), os.Stdout, store, fileutil.NormalizeDriveRoot(*drive), *pathFilter); err != nil {
 		fmt.Fprint(os.Stderr, i18n.T("Error: %v\n", err))
 		os.Exit(1)
 	}
@@ -373,7 +379,7 @@ func RunNotBeneficial(args []string) {
 	store, cleanup := openStore(*dbPath)
 	defer cleanup()
 
-	if err := RenderNotBeneficial(context.Background(), os.Stdout, store, *drive); err != nil {
+	if err := RenderNotBeneficial(context.Background(), os.Stdout, store, fileutil.NormalizeDriveRoot(*drive)); err != nil {
 		fmt.Fprint(os.Stderr, i18n.T("Error: %v\n", err))
 		os.Exit(1)
 	}
@@ -388,7 +394,7 @@ func RunFormats(args []string) {
 	store, cleanup := openStore(*dbPath)
 	defer cleanup()
 
-	if err := RenderFormats(context.Background(), os.Stdout, store, *drive); err != nil {
+	if err := RenderFormats(context.Background(), os.Stdout, store, fileutil.NormalizeDriveRoot(*drive)); err != nil {
 		fmt.Fprint(os.Stderr, i18n.T("Error: %v\n", err))
 		os.Exit(1)
 	}
