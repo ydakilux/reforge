@@ -1,0 +1,62 @@
+# Web interface
+
+[← Back to the README](../README.md)
+
+Follow and control Reforge from a browser, on the PC itself or on your phone. It is built into the program: there is nothing else to install.
+
+- **During any conversion**, it is available at `http://localhost:8300`. The terminal shows the address, and both stay in step. After the run it stays open until you press `Esc` in the terminal, so you can start the next folders from the browser.
+- **As a permanent server**, with `reforge.exe serve`: Reforge waits for you to start conversions from the browser.
+
+```bash
+reforge.exe serve                             # This PC only
+reforge.exe serve --addr 0.0.0.0:8300 --open  # Your whole network, protected by a PIN
+```
+
+The pages exist in English and French (`EN / FR` at the top). The charts load a library from the internet (jsDelivr).
+
+> The screenshots show demo data. File names, sizes and savings are made up.
+
+## Live
+
+Progress of each file, pause, stop, and the waiting queue, from which you can remove files or folders. **PC Activity Mode** sets what happens while someone uses the PC. The chart shows how many files were converted at once.
+
+![Live page](../assets/webui-live.png)
+
+## New Run
+
+Browse the drives of the PC, pick folders, and choose the codec and quality. If a conversion is running, the folders wait for their turn.
+
+![New Run page](../assets/webui-new-run.png)
+
+## Runs History
+
+Every run, with the space saved per folder, and the codec, quality score and size of each file.
+
+![Runs History page](../assets/webui-runs.png)
+
+## Stats & Dashboard
+
+Total space saved, savings per day, results and source formats, for one drive or all of them. `reforge.exe dashboard` makes a similar page as a single HTML file.
+
+![Stats page](../assets/webui-dashboard.png)
+
+## Settings
+
+Edit the defaults of [`reforge.json`](CONFIGURATION.md). **Test this PC & Recommend** measures your encoders in about 20 to 30 seconds and suggests a profile.
+
+![Settings page](../assets/webui-settings.png)
+
+## On your phone
+
+<img src="../assets/webui-mobile.png" alt="Live page on a phone" width="300">
+
+By default, only the PC itself can open the pages. To open them to your network, set `web.listen_addr` to `0.0.0.0:8300` in `reforge.json`, or pass `--web-addr 0.0.0.0:8300` (`--addr` with `serve`). Then open `http://<address of the PC>:8300` on the phone and enter the PIN.
+
+- **PIN**: when the address is open to the network and no token is set, Reforge creates a PIN, saves it as `web.auth_token` and shows it next to the address in the terminal. Set `web.auth_token` yourself to choose your own; prefer a long one.
+- **Reverse proxy**: set `web.auth_token` even if the proxy runs on the same machine. Without a token, Reforge only answers to `localhost` and IP addresses, not to host names.
+- Several different wrong PINs from one address lock that address for 1 to 15 minutes. Requests sent by other web sites are refused.
+- The connection is plain HTTP: outside a trusted network, use a reverse proxy with HTTPS.
+
+### Behind a reverse proxy
+
+It works behind Nginx, Nginx Proxy Manager, Caddy and Traefik: live updates are sent unbuffered (`X-Accel-Buffering: no`) and pages are compressed with gzip.

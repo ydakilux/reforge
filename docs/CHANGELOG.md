@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- **Documentation**: the README is a short overview now. The details moved to separate pages in `docs/`: usage, web interface, encoders, configuration, quality, troubleshooting and development. New screenshots of version 0.15.0 with made-up file names.
+
 ---
 
 ## [0.15.0] - 2026-12-30

@@ -1,0 +1,178 @@
+# Using Reforge
+
+[← Back to the README](../README.md)
+
+How to start a conversion, every command-line option, the reports, and where the files go. For the browser interface, see [Web interface](WEB_UI.md).
+
+- [Ways to start](#ways-to-start)
+- [During a conversion](#during-a-conversion)
+- [Using the PC while it converts](#using-the-pc-while-it-converts)
+- [Where the files go](#where-the-files-go)
+- [What is skipped, kept or rejected](#what-is-skipped-kept-or-rejected)
+- [Command-line options](#command-line-options)
+- [Examples](#examples)
+- [Reports](#reports)
+
+## Ways to start
+
+- **Drop folders or files** on `reforge.exe`.
+- **Command line**: `reforge.exe D:\Videos\`
+- **Main menu**: start `reforge.exe` without arguments.
+- **Browser**: `reforge.exe serve`, see [Web interface](WEB_UI.md).
+
+![Main menu in the terminal](../assets/terminal-menu.png)
+
+The menu also gives access to the reports, the PC test, the web server and the language. It comes back after each report, until you start a conversion or quit. Any argument on the command line skips the menu.
+
+### The questions at the start
+
+By default (**Express Mode**), Reforge uses your saved settings and asks only for what is missing: the folder and the output drive. Set `express_setup` to `false` in [`reforge.json`](CONFIGURATION.md) to choose the codec, the quality, the parallel jobs and the points below at each start.
+
+1. **Force re-conversion?** `N` skips the files that were already processed. `Y` processes everything again. `R` tries again only the files that an earlier run rejected, see [Retrying rejected files](TROUBLESHOOTING.md#retrying-rejected-files).
+2. **Test files that are already HEVC?** `N` skips them, `Y` compresses them again.
+3. **Output drive**: the drive of the source, or another one.
+
+`--non-interactive` asks nothing at all.
+
+## During a conversion
+
+| Key | Action |
+|-----|--------|
+| `p` | Pause / resume (running FFmpeg processes are suspended; timers and ETA exclude paused time) |
+| `e` | Cycle the PC-in-use mode: `eco` → `auto-pause` → `100%` |
+| `s` | Finish the current files, then stop (also works while paused) |
+| `q` / `Ctrl+C` | Cancel everything now — asks for confirmation (`y` or a second `Ctrl+C`); any other key keeps going |
+| `↑` `↓` `PgUp` `PgDn` `G` | Scroll the log |
+
+A cancelled file is not recorded as an error and its temporary file is removed, so it is picked up again on the next run.
+
+If a GPU encoder fails during a run, Reforge switches to the CPU for the **rest of the run** and says so in the log. To use the GPU again, start a new run.
+
+## Using the PC while it converts
+
+Reforge watches keyboard/mouse input and fullscreen games/videos. While someone uses the PC:
+
+| `activity.mode` | Behaviour while the PC is in use |
+|-----------------|-----------------------------------|
+| `eco` *(default)* | FFmpeg runs at idle priority + EcoQoS on the upper half of the logical CPUs, with only 1 active job (frees GPU/NVENC) |
+| `pause` | FFmpeg processes are suspended (0% CPU/GPU) — a manual `[p]` pause is never overridden |
+| `off` | Always 100% |
+
+Full speed is restored after `activity.idle_minutes` (default `3`) of inactivity. Set it in `reforge.json` (`"activity": {"mode": "eco", "idle_minutes": 3}`), with `--activity-mode` / `--idle-minutes`, with `[e]` in the TUI, or live from the **PC Activity Mode** card in the Web UI.
+
+## Where the files go
+
+Everything goes to a `REFORGED` folder on the drive you chose. The folders are kept, **from the one you dropped onwards**:
+
+```
+Input:  Drop C:\Temp\Movies on the program
+        File: C:\Temp\Movies\Action\2024\video.mkv
+
+Output: C:\REFORGED\Movies\Action\2024\video.mkv
+```
+
+A folder is only created once a file in it was converted, so there are no empty folders.
+
+### Output formats
+- MKV files stay `.mkv`.
+- All other formats become `.mp4`.
+
+In MP4 files, audio that MP4 cannot hold (such as DTS or TrueHD) is converted to AAC, and image subtitles (PGS, DVD) are left out. MKV files keep every track unchanged.
+
+## What is skipped, kept or rejected
+
+- **Already processed**: every result is saved in `conversions.db`, by content. A file that you rename, or move on the same drive, is still recognised, and identical files are converted once per run.
+- **Already HEVC or AV1**: skipped, unless you add `--force-hevc` or `--force-av1`.
+- **Converted to HEVC earlier, AV1 chosen now**: converted again from the original, because AV1 is smaller. Both converted files are kept. The reverse is skipped.
+- **Dolby Vision**: skipped, because a conversion would lose its dynamic metadata.
+- **Not smaller** (`not_beneficial`) or **below the quality floor** (`low_quality`): the new file is deleted, the original stays.
+- **Damaged source** (`incomplete`): the new file is deleted, the original stays.
+- **The `REFORGED` folder** is never used as a source, so you can give Reforge a whole drive.
+
+## Command-line options
+
+```
+reforge.exe [flags] <directory>
+```
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--config` | `reforge.json` | Path to config file |
+| `--dry-run` | `false` | Preview mode, no actual conversion |
+| `--encoder` | `auto` | Encoder: `auto`, `auto_av1`, `hevc_nvenc`, `hevc_amf`, `hevc_qsv`, `libx265`, `av1_nvenc`, `av1_amf`, `av1_qsv`, `libsvtav1` |
+| `--preset` | *(config)* | Quality preset: `auto_vmaf`, `high_quality`, `balanced`, `space_saver` |
+| `--auto-crf` | `false` | Shortcut for `--preset auto_vmaf` (per-file VMAF binary search) |
+| `--target-vmaf` | `95.0` | Target VMAF score when using `--auto-crf` / `auto_vmaf` |
+| `--min-vmaf` | `92.0` | Minimum acceptable post-encode VMAF score (discards output as `low_quality` if below) |
+| `--no-verify` | `false` | Skip post-encode VMAF/SSIM quality verification |
+| `--film-grain` | *(config)* | SVT-AV1 film grain synthesis level `0–50` (`0` = off, `6` = light cinema, `10` = strong) |
+| `--bypass` | `false` | Re-convert files already recorded in the cache database |
+| `--retry-rejected` | `false` | Convert only the files that an earlier run rejected (`not_beneficial` or `low_quality`), and leave all others alone. Takes precedence over `--bypass` |
+| `--force-hevc` | `false` | Re-compress files that are already H.265/HEVC (when targeting HEVC or AV1) |
+| `--force-av1` | `false` | Re-compress files that are already AV1 (when targeting AV1) |
+| `--same-drive` | `false` | Write output to the same drive as source (skips drive prompt) |
+| `--jobs` | `0` | Parallel conversion jobs; `0` uses benchmark recommendation |
+| `--non-interactive` | `false` | Ask nothing: use the saved settings, write to the source drive unless `default_output_drive` is set, and exit at the end |
+| `--rebenchmark` | `false` | Force GPU tests and benchmark even if cached results exist (not needed after a card, driver or FFmpeg change) |
+| `--lang` | *(config)* | Display language: `en` or `fr` |
+| `--web` / `--no-web` | `true` (config) | Enable or disable the embedded HTTP/SSE Web UI during conversion |
+| `--web-addr` | `127.0.0.1:8300` | Bind address for the embedded Web UI server; `0.0.0.0:8300` opens it to your network with a PIN |
+| `--web-token` | *(config)* | PIN / Bearer token required to unlock the Web UI |
+| `--activity-mode` | `eco` (config) | PC-in-use adaptive mode: `eco` (low priority, 1 job), `pause` (suspend FFmpeg), `off` (always 100%) |
+| `--idle-minutes` | `3` (config) | Minutes of keyboard/mouse inactivity before restoring 100% speed |
+| `--db-path` | `conversions.db` (next to exe) | Path to SQLite conversion database |
+
+`reforge.exe --help` shows the same list.
+
+## Examples
+
+```bash
+# Convert all videos in a directory (auto-detects best encoder)
+reforge.exe D:\Videos\
+
+# Dry run (preview without converting)
+reforge.exe --dry-run D:\Videos\
+
+# Use custom config
+reforge.exe --config myconfig.json D:\Videos\
+
+# Force a specific encoder
+reforge.exe --encoder libx265 D:\Videos\
+
+# Re-convert everything, even already-cached or already-HEVC files
+reforge.exe --bypass --force-hevc D:\Videos\
+
+# Try again only the files that an earlier run rejected, without any question
+reforge.exe --non-interactive --retry-rejected D:\Videos\
+
+# Use 4 parallel jobs and write output to the same drive (no prompts)
+reforge.exe --jobs 4 --same-drive D:\Videos\
+
+# Non-interactive mode (good for scripts/scheduled tasks)
+reforge.exe --non-interactive D:\Videos\
+
+# Re-run GPU benchmark
+reforge.exe --rebenchmark D:\Videos\
+```
+
+## Reports
+
+These commands read the conversion database and convert nothing:
+
+```bash
+reforge.exe stats                        # Overall conversion statistics
+reforge.exe errors                       # List failed conversions
+reforge.exe recent                       # Show 10 most recent conversions
+reforge.exe recent --limit 25            # Show 25 most recent
+reforge.exe not-beneficial               # Files where output was larger than input
+reforge.exe formats                      # Breakdown by source codec/container
+reforge.exe space-saved                  # Total space saved
+reforge.exe space-saved --period week    # Space saved in the last week
+reforge.exe dashboard                    # Generate interactive HTML dashboard and open in browser
+reforge.exe dashboard --no-browser       # Generate without opening
+reforge.exe dashboard --output report.html  # Custom output path
+```
+
+All subcommands accept `--db-path` to specify a custom database location. The `stats`, `errors`, `not-beneficial`, and `formats` subcommands also accept `--drive` to filter by drive root (e.g. `--drive D:\`).
+
+The `dashboard` subcommand generates a self-contained HTML file with interactive ECharts visualizations: KPI cards, space savings donut chart, conversion timeline, format breakdown, sortable recent conversions table, error list, and not-beneficial list — all filterable by drive via an in-page dropdown.
