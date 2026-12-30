@@ -80,11 +80,14 @@ var french = map[string]string{
 	"  [Auto-CRF %d/%d] %s: q=%d → VMAF %.1f (min %.1f)":                             "  [Auto-CRF %d/%d] %s : q=%d → VMAF %.1f (min %.1f)",
 	"  [Enter/Space] Start   [b/Backspace] Back   [q] Cancel":                        "  [Entrée/Espace] Démarrer   [b/Retour arrière] Revenir   [q] Annuler",
 
-	"  [Esc] cancel":                            "  [Échap] annuler",
-	"  [Tab] switch drive":                      "  [Tab] changer de disque",
-	"  [d] remove last  [c] Confirm":            "  [d] retirer le dernier  [c] Valider",
-	"  [showing last %d]":                       "  [%d derniers affichés]",
-	"  [y] Yes   [n / Enter] No   [Esc] cancel": "  [y] Oui   [n / Entrée] Non   [Échap] annuler",
+	"  [Esc] cancel":                 "  [Échap] annuler",
+	"  [Tab] switch drive":           "  [Tab] changer de disque",
+	"  [d] remove last  [c] Confirm": "  [d] retirer le dernier  [c] Valider",
+	"  [showing last %d]":            "  [%d derniers affichés]",
+	"  [y] Yes, all   [r] Only the rejected ones (no gain or low quality)   [n / Enter] No   [Esc] cancel": "  [y] Oui, tous   [r] Seulement les rejetés (pas de gain ou qualité basse)   [n / Entrée] Non   [Échap] annuler",
+	"Only the rejected ones":                            "Seulement les rejetés",
+	"Files rejected by an earlier run to try again: %d": "Fichiers rejetés auparavant à réessayer : %d",
+	"  [y] Yes   [n / Enter] No   [Esc] cancel":         "  [y] Oui   [n / Entrée] Non   [Échap] annuler",
 
 	"  [y] Yes   [n / Enter] No — use source drive   [Esc] cancel": "  [y] Oui   [n / Entrée] Non, garder le disque source   [Échap] annuler",
 

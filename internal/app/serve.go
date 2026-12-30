@@ -23,7 +23,6 @@ import (
 	"github.com/ydakilux/reforge/internal/encoder"
 	"github.com/ydakilux/reforge/internal/fallback"
 	"github.com/ydakilux/reforge/internal/gpu/benchmark"
-	"github.com/ydakilux/reforge/internal/gpu/hardware"
 	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/logging"
 	"github.com/ydakilux/reforge/internal/pipeline"
@@ -293,6 +292,7 @@ func RunServe(args []string) {
 		_ = store.RecordConcurrencySample(context.Background(), runID, s)
 	})
 	hub.SetCapabilities(webCapabilities(bestHEVC, bestAV1, qCaps))
+	thisPC := newMachine(machineInfo{hardware: hw, bestHEVC: bestHEVC, bestAV1: bestAV1, qCaps: qCaps})
 
 	active := &activeHeadlessRun{}
 	storeProvider := func() (database.Store, func(), error) {
@@ -316,7 +316,7 @@ func RunServe(args []string) {
 		OnSetLanguage:    cfgStore.setLanguage,
 		OnRunAdvisor: func(callCtx context.Context) (*webui.AdvisorReport, error) {
 			// No encoder names: a card or driver may have changed since the start.
-			return RunPCAdvisor(callCtx, ffmpegExe, cfgPath, "", "", qCaps, logger, nil)
+			return RunPCAdvisor(callCtx, ffmpegExe, cfgPath, "", "", thisPC.get().qCaps, logger, nil)
 		},
 		StoreProvider:   storeProvider,
 		DrivesProvider:  driveEntriesFromTUI,
@@ -352,10 +352,7 @@ func RunServe(args []string) {
 				cfgPath:       cfgPath,
 				config:        cfgStore.get,
 				ffmpegExe:     ffmpegExe,
-				bestHEVC:      bestHEVC,
-				bestAV1:       bestAV1,
-				hardware:      hw,
-				qCaps:         qCaps,
+				machine:       thisPC,
 				storeProvider: storeProvider,
 				hub:           hub,
 				active:        active,
@@ -409,10 +406,8 @@ type batchRunner struct {
 	cfgPath       string
 	config        func() (types.Config, error) // latest saved settings
 	ffmpegExe     string
-	bestHEVC      string
-	bestAV1       string
-	hardware      hardware.Info // what bestHEVC and bestAV1 were detected on
-	qCaps         quality.Capabilities
+	machine       *machine // shared with the other batches
+	machineInfo            // what the current batch uses, set by refreshHardware
 	storeProvider func() (database.Store, func(), error)
 	hub           *webui.Hub
 	active        *activeHeadlessRun
@@ -638,6 +633,7 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 			Log:           runLog,
 			TargetCodec:   encoder.CodecOf(selEnc),
 			ForceAV1:      req.ForceAV1,
+			RetryRejected: req.RetryRejected,
 			RunID:         runID,
 			OnFileSkipped: ui.FileSkipped,
 			OnFileStatus: func(fileNum int, status, detail string, heightP int) {

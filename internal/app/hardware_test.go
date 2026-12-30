@@ -16,6 +16,7 @@ import (
 	"github.com/ydakilux/reforge/internal/encoder"
 	"github.com/ydakilux/reforge/internal/gpu/benchmark"
 	"github.com/ydakilux/reforge/internal/gpu/hardware"
+	"github.com/ydakilux/reforge/internal/webui"
 )
 
 // fakePC simulates a computer: its cards, and an FFmpeg script in which only
@@ -177,7 +178,7 @@ func TestWebRunNoticesChange(t *testing.T) {
 	pc.become("8", "10de:2d18=1", "hevc_nvenc")
 	hevc, av1 := probeBestEncoders(pc.ffmpeg, pc.cfgPath, pc.info, log)
 	b := &batchRunner{ctx: context.Background(), cfgPath: pc.cfgPath, ffmpegExe: pc.ffmpeg,
-		bestHEVC: hevc, bestAV1: av1, hardware: pc.info, logDest: io.Discard}
+		machine: newMachine(machineInfo{hardware: pc.info, bestHEVC: hevc, bestAV1: av1}), logDest: io.Discard}
 	reg := encoder.NewRegistry()
 	encoder.RegisterAll(reg, 0)
 	nvenc, _ := reg.Get("hevc_nvenc")
@@ -211,5 +212,31 @@ func TestWebRunNoticesChange(t *testing.T) {
 	b.refreshParallel(nvenc)
 	if n := pc.encodes(); n != 0 {
 		t.Errorf("%d encodes ran again without a change", n)
+	}
+}
+
+// Every batch has its own runner: only the first one after a change may say so.
+func TestChangeIsNoticedByOneBatchOnly(t *testing.T) {
+	pc := newFakePC(t)
+	pc.become("8", "10de:2d18=1", "hevc_nvenc")
+	hub := webui.NewHub("test", "serve")
+	shared := newMachine(machineInfo{hardware: pc.info, bestHEVC: "hevc_nvenc", bestAV1: "libsvtav1"})
+	pc.become("8", "10de:2d18=2", "hevc_nvenc av1_nvenc")
+	for i := 0; i < 3; i++ {
+		b := &batchRunner{ctx: context.Background(), cfgPath: pc.cfgPath, ffmpegExe: pc.ffmpeg,
+			machine: shared, hub: hub, logDest: io.Discard}
+		b.refreshHardware()
+		if b.bestAV1 != "av1_nvenc" {
+			t.Errorf("batch %d uses %s, want av1_nvenc", i, b.bestAV1)
+		}
+	}
+	n := 0
+	for _, l := range hub.Snapshot().Logs {
+		if strings.Contains(l.Text, "testing again") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("change announced %d times, want once", n)
 	}
 }

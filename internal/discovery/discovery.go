@@ -121,6 +121,9 @@ type ProducerConfig struct {
 	TargetCodec encoder.CodecFamily
 	// ForceAV1 allows re-compressing files that are already encoded in AV1 when TargetCodec == CodecAV1.
 	ForceAV1 bool
+	// RetryRejected limits the run to files whose earlier conversion was
+	// discarded. It takes precedence over bypass, which would redo good ones too.
+	RetryRejected bool
 	// RunID, when non-zero, is stamped onto every conversion record this
 	// producer writes (currently only the "already_hevc" prescan rows).
 	// Leaving it zero preserves the pre-runs behaviour of writing run_id
@@ -224,6 +227,7 @@ func scanFiles(ctx context.Context, files []string, fileToBaseDir map[string]str
 	totalFolders := len(ordered)
 	totalFiles := len(files)
 	globalFileNumber := 0
+	retried := 0
 
 scan:
 	for folderIdx, group := range ordered {
@@ -285,7 +289,19 @@ scan:
 			seenHashes[dupKey] = true
 
 			targetAV1 := cfg.TargetCodec == encoder.CodecAV1
-			if !bypass {
+			forceHevc, forceAV1 := forceHevc, cfg.ForceAV1
+			if cfg.RetryRejected {
+				if !rejectedEarlier(driveRoot, fileHash, filePath, cfg) {
+					cfg.Log.Debugf("Skipping %s (not rejected by an earlier run)", filePath)
+					cfg.Stats.IncrFilesSkipped()
+					notifyStatus(globalFileNumber, "skipped", "not_rejected", 0)
+					notifySkipped(info.Size())
+					continue
+				}
+				// A source that is already HEVC or AV1 was only tried because it
+				// was forced then; asking for a retry covers it.
+				forceHevc, forceAV1 = true, true
+			} else if !bypass {
 				rec, err := cfg.DB.GetRecord(context.Background(), driveRoot, fileHash)
 				if err != nil {
 					cfg.Log.Warn(i18n.T("Failed to check DB for %s: %v", filePath, err))
@@ -293,7 +309,7 @@ scan:
 				// An "already_hevc" note only means "skipped because HEVC"; it must not
 				// block a run where the user explicitly forces HEVC re-encoding (or HEVC→AV1).
 				alreadyHEVCSkip := rec != nil && rec.Note == "already_hevc" && !forceHevc
-				alreadyAV1Skip := rec != nil && rec.Note == "already_av1" && !(targetAV1 && cfg.ForceAV1)
+				alreadyAV1Skip := rec != nil && rec.Note == "already_av1" && !(targetAV1 && forceAV1)
 				dolbyVisionSkip := rec != nil && rec.Note == "dolby_vision"
 				if rec != nil && (alreadyConverted(rec, driveRoot, fileHash, cfg) || alreadyHEVCSkip || alreadyAV1Skip || dolbyVisionSkip) {
 					cfg.Log.Debugf("Skipping %s (already processed)", filePath)
@@ -365,7 +381,7 @@ scan:
 			}
 
 			// Never re-encode AV1 -> HEVC (regression), and skip AV1 -> AV1 unless ForceAV1 is set.
-			if ffmpeg.IsAV1(videoInfo.Format, videoInfo.CodecID) && !(targetAV1 && cfg.ForceAV1) {
+			if ffmpeg.IsAV1(videoInfo.Format, videoInfo.CodecID) && !(targetAV1 && forceAV1) {
 				cfg.Log.Info(i18n.T("Skipping %s (already AV1)", filePath))
 				codecRec := ffmpeg.ReadableCodec(videoInfo.Format, videoInfo.CodecID)
 				if err := cfg.DB.UpdateRecord(context.Background(), driveRoot, fileHash, types.Record{
@@ -413,6 +429,7 @@ scan:
 			duration := ffmpeg.GetDuration(filePath, ffprobeExe, cfg.Log)
 			notifyStatus(globalFileNumber, "ready", strings.ToUpper(videoInfo.Format), videoInfo.Height)
 
+			retried++
 			jobs <- types.Job{
 				FilePath:        filePath,
 				BaseDir:         fileToBaseDir[filePath],
@@ -433,6 +450,37 @@ scan:
 			}
 		}
 	}
+	if cfg.RetryRejected {
+		cfg.Log.Info(i18n.T("Files rejected by an earlier run to try again: %d", retried))
+	}
+}
+
+// rejectedEarlier reports whether an earlier run converted the file but did not
+// keep the result, so that a retry with the target codec of cfg makes sense.
+func rejectedEarlier(driveRoot, fileHash, filePath string, cfg ProducerConfig) bool {
+	rec, err := cfg.DB.GetRecord(context.Background(), driveRoot, fileHash)
+	if err != nil {
+		cfg.Log.Warn(i18n.T("Failed to check DB for %s: %v", filePath, err))
+	}
+	if rec == nil {
+		return false
+	}
+	targetAV1 := cfg.TargetCodec == encoder.CodecAV1
+	if !targetAV1 && ffmpeg.IsAV1(rec.SourceCodec, rec.SourceCodec) {
+		return false // AV1 is never converted to HEVC
+	}
+	if database.IsDiscardNote(rec.Note) {
+		return true
+	}
+	// A discarded AV1 attempt does not replace the record of a kept HEVC output.
+	if rec.Output == "" || !targetAV1 || rec.TargetCodec == string(encoder.CodecAV1) {
+		return false
+	}
+	rejected, err := cfg.DB.WasRejectedWithCodec(context.Background(), driveRoot, fileHash, string(encoder.CodecAV1))
+	if err != nil {
+		cfg.Log.Warn(i18n.T("Failed to check the history of %s: %v", filePath, err))
+	}
+	return rejected
 }
 
 // alreadyConverted reports whether an earlier conversion makes a new one

@@ -61,6 +61,7 @@ type StartRunRequest struct {
 	ParallelJobs  int      `json:"parallelJobs"`
 	OutputDrive   string   `json:"outputDrive"` // "" = same drive as source
 	Bypass        bool     `json:"bypass"`
+	RetryRejected bool     `json:"retryRejected"` // only files rejected earlier; wins over Bypass
 	ForceHevc     bool     `json:"forceHevc"`
 	ForceAV1      bool     `json:"forceAv1"`
 	NoVerify      bool     `json:"noVerify"`

@@ -90,6 +90,14 @@ func (e *produceEnv) produce(t *testing.T, bypass, forceHevc bool) []types.Job {
 
 func (e *produceEnv) produceFor(t *testing.T, bypass, forceHevc bool, target encoder.CodecFamily) []types.Job {
 	t.Helper()
+	return e.produceWith(t, bypass, forceHevc, discovery.ProducerConfig{TargetCodec: target})
+}
+
+// produceWith completes cfg with the settings of the test environment.
+func (e *produceEnv) produceWith(t *testing.T, bypass, forceHevc bool, cfg discovery.ProducerConfig) []types.Job {
+	t.Helper()
+	cfg.Config = &types.Config{UsePartialHash: true, FFprobePath: e.probe}
+	cfg.DB, cfg.Stats, cfg.Log = e.store, e.stats, newTestLogger()
 	pipe := pipeline.NewPipeline(context.Background(), 1, 4)
 	var (
 		mu   sync.Mutex
@@ -106,15 +114,7 @@ func (e *produceEnv) produceFor(t *testing.T, bypass, forceHevc bool, target enc
 		}
 	}()
 
-	discovery.Produce([]string{e.file}, map[string]string{e.file: filepath.Dir(e.file)}, pipe, bypass, forceHevc,
-		discovery.ProducerConfig{
-			Config: &types.Config{UsePartialHash: true, FFprobePath: e.probe},
-			DB:     e.store,
-			Stats:  e.stats,
-			Log:    newTestLogger(),
-
-			TargetCodec: target,
-		})
+	discovery.Produce([]string{e.file}, map[string]string{e.file: filepath.Dir(e.file)}, pipe, bypass, forceHevc, cfg)
 
 	mu.Lock()
 	defer mu.Unlock()
