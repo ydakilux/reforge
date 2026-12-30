@@ -53,6 +53,11 @@ Edit the defaults of [`reforge.json`](CONFIGURATION.md). **Test this PC & Recomm
 By default, only the PC itself can open the pages. To open them to your network, set `web.listen_addr` to `0.0.0.0:8300` in `reforge.json`, or pass `--web-addr 0.0.0.0:8300` (`--addr` with `serve`). Then open `http://<address of the PC>:8300` on the phone and enter the PIN.
 
 - **PIN**: when the address is open to the network and no token is set, Reforge creates a PIN, saves it as `web.auth_token` and shows it next to the address in the terminal. Set `web.auth_token` yourself to choose your own; prefer a long one.
+- **No PIN on networks you trust**: two boxes in **Settings**, off by default and applied as soon as you save.
+  - **No PIN through Tailscale** (`web.no_pin_tailscale`)
+  - **No PIN from this PC and its local network** (`web.no_pin_local`). Leave it off on a laptop used on public Wi-Fi, or if a reverse proxy that does not send `X-Forwarded-For` publishes Reforge.
+
+  Any device on a network you tick can control Reforge and browse the folders of the PC. The PIN is still asked from other networks, through a proxy that names its visitor, and under a public domain name.
 - **Reverse proxy**: set `web.auth_token` even if the proxy runs on the same machine. Without a token, Reforge only answers to `localhost` and IP addresses, not to host names.
 - Several different wrong PINs from one address lock that address for 1 to 15 minutes. Requests sent by other web sites are refused.
 - The connection is plain HTTP: outside a trusted network, use a reverse proxy with HTTPS.

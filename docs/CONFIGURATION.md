@@ -15,7 +15,9 @@ Reforge creates `reforge.json` next to the program at the first start. Edit it b
   },
   "web": {
     "enabled": true,
-    "listen_addr": "127.0.0.1:8300"
+    "listen_addr": "127.0.0.1:8300",
+    "no_pin_local": false,
+    "no_pin_tailscale": false
   },
   "activity": {
     "mode": "eco",
@@ -52,6 +54,7 @@ On Windows, `ffmpeg_path` is `ffmpeg\\bin\\ffmpeg.exe` by default.
 | `default_output_drive` | `""` | `""` = ask in TUI, `"same"` = same drive as source, or drive root (e.g. `"D:\\"`) |
 | `activity.mode` / `idle_minutes` | `"eco"` / `3` | PC-in-use throttling (`eco`, `pause`, `off`) and idle minutes to restore 100% |
 | `web.enabled` / `web.listen_addr` | `true` / `"127.0.0.1:8300"` | Embedded Web UI server settings (`web.auth_token` is the PIN/Bearer token, created automatically when the address is open to the network) |
+| `web.no_pin_tailscale` / `web.no_pin_local` | `false` | No PIN through Tailscale / from this PC and its local network. Read [the limits](WEB_UI.md#on-your-phone) first |
 | `max_queue_size` | `3` | Job queue buffer size |
 | `max_parallel_jobs` | `1` | Concurrent conversions (0 = use benchmark recommendation) |
 | `use_partial_hash` | `true` | Fast file identification using a partial BLAKE3 hash |
