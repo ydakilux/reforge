@@ -167,6 +167,7 @@ reforge.exe [flags] <directory>
 | `--no-verify` | `false` | Skip post-encode VMAF/SSIM quality verification |
 | `--film-grain` | *(config)* | SVT-AV1 film grain synthesis level `0–50` (`0` = off, `6` = light cinema, `10` = strong) |
 | `--bypass` | `false` | Re-convert files already recorded in the cache database |
+| `--retry-rejected` | `false` | Convert only the files that an earlier run rejected (`not_beneficial` or `low_quality`), and leave all others alone. Takes precedence over `--bypass` |
 | `--force-hevc` | `false` | Re-compress files that are already H.265/HEVC (when targeting HEVC or AV1) |
 | `--force-av1` | `false` | Re-compress files that are already AV1 (when targeting AV1) |
 | `--same-drive` | `false` | Write output to the same drive as source (skips drive prompt) |
@@ -263,6 +264,9 @@ reforge.exe --encoder libx265 D:\Videos\
 # Re-convert everything, even already-cached or already-HEVC files
 reforge.exe --bypass --force-hevc D:\Videos\
 
+# Try again only the files that an earlier run rejected, without any question
+reforge.exe --non-interactive --retry-rejected D:\Videos\
+
 # Use 4 parallel jobs and write output to the same drive (no prompts)
 reforge.exe --jobs 4 --same-drive D:\Videos\
 
@@ -279,6 +283,7 @@ When you run the tool, it will ask:
 1. **Force re-conversion (bypass DB check)?** [y/N]
    - `N` (default): Skip files already processed (cached). A file converted to HEVC is still converted again, from the original, when you choose AV1, because AV1 is smaller. Both converted files are kept. The reverse is skipped.
    - `Y`: Re-process everything, ignoring cache
+   - `R`: Try again only the files that an earlier run rejected, see [Retrying rejected files](#retrying-rejected-files)
 
 2. **Test re-compression even if file is already HEVC?** [y/N]
    - `N` (default): Skip files already in HEVC format
@@ -493,12 +498,21 @@ reforge.exe --non-interactive --encoder auto D:\Videos\
 }
 ```
 
+### Retrying rejected files
+Reforge deletes a conversion that saves nothing (`not_beneficial`) or looks worse than allowed (`low_quality`), and does not try that file again. A retry makes sense after an update that improves the measurement (such as 0.14.0), or with another encoder or preset:
+
+- **Terminal**: `reforge.exe --retry-rejected D:\Videos\`, or answer `r` to the re-conversion question (Express Mode does not ask it).
+- **Web page**: tick **Retry only the rejected files** in **New Run**. The box is cleared once the run is started.
+- **Scripts**: `reforge.exe --non-interactive --retry-rejected D:\Videos\`
+
+Only rejected files in the given folders are converted: good conversions, new files and failed files are left alone. Sources in HEVC or AV1 need no `--force-hevc` or `--force-av1`, but AV1 is never converted to HEVC. Do not leave the option in a task that runs every day: a file that is rejected again would be converted again each time.
+
 ### All conversions are discarded
 **Problem:** Videos may already be optimally compressed.
 
 **Solution:** 
 - This is normal. Original files are already efficient.
-- Use `--bypass --force-hevc` flags to re-encode anyway (may not improve size)
+- Use `--retry-rejected` with another `--preset` or `--encoder` to try those files again (may not improve size)
 
 ### FFmpeg not found
 **Problem:** FFmpeg executable not in expected location.

@@ -55,6 +55,7 @@ The 5-tab interface (**EN / FR**, hash-routed `#live`, `#launch`, `#runs`, `#das
 |------|---------|-------------|
 | `--dry-run` | off | Preview what would be converted without writing any files |
 | `--bypass` | off | Re-convert files already recorded in the database |
+| `--retry-rejected` | off | Convert only the files that an earlier run rejected (`not_beneficial` or `low_quality`), and leave all others alone. Takes precedence over `--bypass` |
 | `--force-hevc` | off | Re-compress files that are already H.265/HEVC |
 | `--force-av1` | off | Re-compress files that are already AV1 |
 | `--same-drive` | off | Write output to the same drive as the source (skips drive prompt) |
@@ -90,7 +91,7 @@ The 5-tab interface (**EN / FR**, hash-routed `#live`, `#launch`, `#runs`, `#das
 
 On each run you will be asked:
 
-1. **Force re-conversion?** — Re-process files already in the database (`y/N`)
+1. **Force re-conversion?** — Re-process files already in the database (`y/N`), or `r` for only the ones that were rejected
 2. **Test already-HEVC files?** — Re-compress files that are already H.265 (`y/N`)
 3. **Parallel jobs** — How many files to encode simultaneously (pre-filled from benchmark)
 4. **Output drive** — Write results to a different drive than the source (`y/N`)

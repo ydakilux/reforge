@@ -350,3 +350,25 @@ func TestOutputDriveEnterIgnoredUntilDrivesLoaded(t *testing.T) {
 		t.Errorf("OutputDrive = %q, want E:\\", m3.answers.OutputDrive)
 	}
 }
+
+// "r" retries the rejected files only, and the question about HEVC files, which
+// a retry does not depend on, is left out.
+func TestBypassStepRetryRejected(t *testing.T) {
+	m := newSetupModel(SetupOptions{NeedBypass: true, NeedForceHevc: true, NeedParallelJobs: true})
+	if m.step != stepBypass {
+		t.Fatalf("first step = %d, want stepBypass", m.step)
+	}
+	m, _ = m.updateStepYesNo(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	if !m.answers.RetryRejected || m.answers.Bypass {
+		t.Errorf("answers = %+v, want RetryRejected only", m.answers)
+	}
+	if m.step != stepParallelJobs {
+		t.Errorf("step = %d, want stepParallelJobs", m.step)
+	}
+
+	m = newSetupModel(SetupOptions{NeedForceHevc: true})
+	m, _ = m.updateStepYesNo(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	if m.answers.RetryRejected || m.step != stepForceHevc {
+		t.Error("r must do nothing in the HEVC question")
+	}
+}

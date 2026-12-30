@@ -1188,6 +1188,7 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
         <label class="check-item"><input type="checkbox" id="cfgForceHevc"> <span data-i18n="chk_force_hevc">Convertir aussi les fichiers déjà HEVC</span></label>
         <label class="check-item"><input type="checkbox" id="cfgForceAv1"> <span data-i18n="chk_force_av1">Convertir aussi les fichiers déjà AV1</span></label>
         <label class="check-item"><input type="checkbox" id="cfgBypass"> <span data-i18n="chk_bypass">Ignorer le cache SQLite (Bypass)</span></label>
+        <label class="check-item"><input type="checkbox" id="cfgRetryRejected" onchange="onRetryRejectedChange()"> <span data-i18n="chk_retry_rejected">Réessayer seulement les fichiers rejetés (pas de gain ou VMAF bas)</span></label>
         <label class="check-item"><input type="checkbox" id="cfgNoVerify"> <span data-i18n="chk_no_verify">Désactiver la vérification VMAF post-encodage</span></label>
         <label class="check-item"><input type="checkbox" id="cfgDryRun"> <span data-i18n="chk_dry_run">Simulation (Dry-run)</span></label>
       </div>
@@ -1635,6 +1636,7 @@ const I18N = {
     chk_force_hevc: 'Convertir aussi les fichiers déjà HEVC',
     chk_force_av1: 'Convertir aussi les fichiers déjà AV1',
     chk_bypass: 'Ignorer le cache SQLite (Bypass)',
+    chk_retry_rejected: 'Réessayer seulement les fichiers rejetés (pas de gain ou VMAF bas)',
     chk_no_verify: 'Désactiver la vérification VMAF post-encodage',
     chk_dry_run: 'Simulation (Dry-run)',
     runs_title: 'Historique des campagnes d\'encodage (Runs)',
@@ -1888,6 +1890,7 @@ const I18N = {
     chk_force_hevc: 'Also re-encode files already in HEVC',
     chk_force_av1: 'Also re-encode files already in AV1',
     chk_bypass: 'Ignore SQLite cache (Bypass)',
+    chk_retry_rejected: 'Retry only the rejected files (no gain or low VMAF)',
     chk_no_verify: 'Disable post-encode VMAF verification',
     chk_dry_run: 'Dry-run (simulation)',
     runs_title: 'Encoding Campaigns History (Runs)',
@@ -3056,6 +3059,15 @@ function onEncoderChange() {
   document.getElementById('fieldFilmGrain').style.opacity = showGrain ? '1' : '0.4';
 }
 
+// A retry handles the rejected files only, whatever their codec: the options
+// that widen the selection do not apply to it.
+function onRetryRejectedChange() {
+  const on = document.getElementById('cfgRetryRejected').checked;
+  for (const id of ['cfgForceHevc', 'cfgForceAv1', 'cfgBypass']) {
+    document.getElementById(id).disabled = on;
+  }
+}
+
 async function startRemoteRun() {
   if (selectedPaths.length === 0) {
     showToast(t('need_folder'));
@@ -3073,6 +3085,7 @@ async function startRemoteRun() {
     forceHevc: document.getElementById('cfgForceHevc').checked,
     forceAv1: document.getElementById('cfgForceAv1').checked,
     bypass: document.getElementById('cfgBypass').checked,
+    retryRejected: document.getElementById('cfgRetryRejected').checked,
     noVerify: document.getElementById('cfgNoVerify').checked,
     dryRun: document.getElementById('cfgDryRun').checked
   };
@@ -3089,6 +3102,8 @@ async function startRemoteRun() {
     }
     selectedPaths = [];
     renderSelectedPaths();
+    document.getElementById('cfgRetryRejected').checked = false; // asked for once, not for the next run
+    onRetryRejectedChange();
     showToast(t(d.queued ? 'run_queued' : 'run_started'));
     document.querySelector('[data-tab="live"]').click();
   } catch (e) {

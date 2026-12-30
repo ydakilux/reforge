@@ -127,6 +127,7 @@ type SetupAnswers struct {
 	FilmGrain       int
 	FilmGrainChosen bool
 	Bypass          bool
+	RetryRejected   bool // convert only the files rejected earlier
 	ForceHevc       bool
 	ParallelJobs    int    // 0 when NeedParallelJobs was false
 	OutputDrive     string // "" = same drive
@@ -321,7 +322,7 @@ func (m *setupModel) nextStepAfter(s setupStep) setupStep {
 				return next
 			}
 		case stepForceHevc:
-			if m.opts.NeedForceHevc {
+			if m.opts.NeedForceHevc && !m.answers.RetryRejected {
 				return next
 			}
 		case stepParallelJobs:

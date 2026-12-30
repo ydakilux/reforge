@@ -13,7 +13,7 @@ import (
 )
 
 var (
-	version = "0.13.0" // overridden at release time via -ldflags "-X main.version=x.y.z"
+	version = "0.14.0" // overridden at release time via -ldflags "-X main.version=x.y.z"
 	commit  = "none"
 	date    = "unknown"
 )
@@ -74,6 +74,7 @@ func main() {
 		configFile     = flag.String("config", "reforge.json", "Path to config file")
 		dryRun         = flag.Bool("dry-run", false, "Dry run mode")
 		bypassFlag     = flag.Bool("bypass", false, "Re-convert files already in the database (bypass DB check)")
+		retryFlag      = flag.Bool("retry-rejected", false, "Convert only the files that an earlier run rejected (not beneficial or low quality); takes precedence over --bypass")
 		forceHevcFlag  = flag.Bool("force-hevc", false, "Re-compress files that are already H.265/HEVC")
 		forceAV1Flag   = flag.Bool("force-av1", false, "Re-compress files that are already AV1 (when targeting AV1)")
 		sameDrive      = flag.Bool("same-drive", false, "Write output to the same drive as the source (skip drive prompt)")
@@ -134,6 +135,7 @@ func main() {
 		ConfigFile:        *configFile,
 		DryRun:            *dryRun,
 		Bypass:            *bypassFlag,
+		RetryRejected:     *retryFlag,
 		ForceHevc:         *forceHevcFlag,
 		ForceAV1:          *forceAV1Flag,
 		SameDrive:         *sameDrive,

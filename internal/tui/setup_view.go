@@ -188,7 +188,11 @@ func (m setupModel) viewStepYesNo() string {
 		question = i18n.T("Re-compress files that are already HEVC/H.265?")
 	}
 	b.WriteString(setupStyleLabel.Render(question) + "\n")
-	b.WriteString(setupStyleHint.Render(i18n.T("  [y] Yes   [n / Enter] No   [Esc] cancel")) + "\n")
+	hint := i18n.T("  [y] Yes   [n / Enter] No   [Esc] cancel")
+	if m.step == stepBypass {
+		hint = i18n.T("  [y] Yes, all   [r] Only the rejected ones (no gain or low quality)   [n / Enter] No   [Esc] cancel")
+	}
+	b.WriteString(setupStyleHint.Render(hint) + "\n")
 	return b.String()
 }
 
@@ -280,11 +284,13 @@ func (m *setupModel) renderAnsweredAbove() string {
 		val := i18n.T("No")
 		if m.answers.Bypass {
 			val = i18n.T("Yes")
+		} else if m.answers.RetryRejected {
+			val = i18n.T("Only the rejected ones")
 		}
 		b.WriteString(setupStyleHint.Render(i18n.T("  Bypass DB check  ")) +
 			setupStyleAnswer.Render(val) + "\n")
 	}
-	if m.step > stepForceHevc && m.opts.NeedForceHevc {
+	if m.step > stepForceHevc && m.opts.NeedForceHevc && !m.answers.RetryRejected {
 		val := i18n.T("No")
 		if m.answers.ForceHevc {
 			val = i18n.T("Yes")

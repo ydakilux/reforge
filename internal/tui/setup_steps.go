@@ -206,6 +206,11 @@ func (m setupModel) updateStepYesNo(msg tea.KeyMsg) (setupModel, tea.Cmd) {
 			m.answers.ForceHevc = true
 		}
 		return m.advanceAndReturn()
+	case "r":
+		if m.step == stepBypass {
+			m.answers.RetryRejected = true
+			return m.advanceAndReturn()
+		}
 	case "n", "enter":
 		return m.advanceAndReturn()
 	case "ctrl+c", "esc":

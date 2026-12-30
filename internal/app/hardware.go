@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -138,9 +139,39 @@ func webCapabilities(bestHEVC, bestAV1 string, caps quality.Capabilities) webui.
 	}
 }
 
+// machineInfo is what Reforge found out about this computer.
+type machineInfo struct {
+	hardware hardware.Info // what the encoders were detected on
+	bestHEVC string
+	bestAV1  string
+	qCaps    quality.Capabilities
+}
+
+// machine holds the latest machineInfo. Every batch started through the Web UI
+// shares it, so that a change is noticed once and not again by each batch.
+type machine struct {
+	mu   sync.Mutex
+	info machineInfo
+}
+
+func newMachine(info machineInfo) *machine { return &machine{info: info} }
+
+func (m *machine) get() machineInfo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.info
+}
+
+func (m *machine) set(info machineInfo) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.info = info
+}
+
 // refreshHardware detects the encoders again if the hardware changed since the
-// server started, which can stay up for weeks.
+// last batch: the server can stay up for weeks.
 func (b *batchRunner) refreshHardware() {
+	b.machineInfo = b.machine.get()
 	now := queryHardware(b.ffmpegExe)
 	before := b.hardware.Stamp()
 	if now.Stamp().Matches(&before) {
@@ -150,6 +181,7 @@ func (b *batchRunner) refreshHardware() {
 	b.hardware = now
 	b.bestHEVC, b.bestAV1 = probeBestEncoders(b.ffmpegExe, b.cfgPath, now, b.logger())
 	b.qCaps = quality.ProbeCapabilities(b.ffmpegExe)
+	b.machine.set(b.machineInfo)
 	if b.hub != nil {
 		b.hub.SetCapabilities(webCapabilities(b.bestHEVC, b.bestAV1, b.qCaps))
 	}

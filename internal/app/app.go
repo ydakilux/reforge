@@ -59,6 +59,7 @@ type Options struct {
 	ConfigFile        string
 	DryRun            bool
 	Bypass            bool
+	RetryRejected     bool
 	ForceHevc         bool
 	ForceAV1          bool
 	SameDrive         bool
@@ -92,6 +93,8 @@ type setupResult struct {
 	paths     []string
 	bypass    bool
 	forceHevc bool
+	// retryRejected limits the run to files that an earlier run rejected.
+	retryRejected bool
 }
 
 // App holds all runtime state, replacing the package-level globals in main.go.
@@ -116,6 +119,7 @@ type App struct {
 	ui              *tui.UI
 	webHub          *webui.Hub
 	webSrv          *webui.Server
+	machine         *machine // what batches of the Web UI know about this computer
 	remoteActive    *activeHeadlessRun
 	mainRunReserved bool // this run holds remoteActive's reservation
 	activity        *activityBridge
@@ -176,6 +180,8 @@ func (a *App) startCompanionWebServer() {
 		Encoders: cfgpkg.ValidEncoders(),
 	})
 
+	a.machine = newMachine(machineInfo{hardware: a.hardware, bestHEVC: a.bestHEVCEncoder, bestAV1: a.bestAV1Encoder, qCaps: a.qualityCaps})
+	thisPC := a.machine
 	a.remoteActive = &activeHeadlessRun{}
 	remoteActive := a.remoteActive
 	ffmpegExe := cfgpkg.ResolveExecutable(a.config.FFmpegPath, cfgpkg.ExeName("ffmpeg"), a.execDir)
@@ -195,7 +201,8 @@ func (a *App) startCompanionWebServer() {
 		OnSaveConfig:     cfgStore.save,
 		OnSetLanguage:    cfgStore.setLanguage,
 		OnRunAdvisor: func(ctx context.Context) (*webui.AdvisorReport, error) {
-			return RunPCAdvisor(ctx, ffmpegExe, a.configFilePath, a.bestHEVCEncoder, a.bestAV1Encoder, a.qualityCaps, a.log, nil)
+			pc := thisPC.get()
+			return RunPCAdvisor(ctx, ffmpegExe, a.configFilePath, pc.bestHEVC, pc.bestAV1, pc.qCaps, a.log, nil)
 		},
 		OnControl: func(action string) error {
 			remoteActive.mu.Lock()
@@ -263,10 +270,7 @@ func (a *App) newBatchRunner(config func() (types.Config, error)) *batchRunner {
 		cfgPath:       a.configFilePath,
 		config:        config,
 		ffmpegExe:     cfgpkg.ResolveExecutable(a.config.FFmpegPath, cfgpkg.ExeName("ffmpeg"), a.execDir),
-		bestHEVC:      a.bestHEVCEncoder,
-		bestAV1:       a.bestAV1Encoder,
-		hardware:      a.hardware,
-		qCaps:         a.qualityCaps,
+		machine:       a.machine,
 		storeProvider: a.borrowStoreForWeb,
 		hub:           a.webHub,
 		active:        a.remoteActive,
@@ -409,8 +413,8 @@ func (a *App) runSetupPhase() (setupResult, error) {
 		HasVMAF:              a.qualityCaps.HasVMAF,
 		NeedFilmGrain:        ask && !a.opts.FilmGrainExplicit,
 		DefaultFilmGrain:     a.config.AV1FilmGrain,
-		NeedBypass:           ask && !a.opts.Bypass,
-		NeedForceHevc:        ask && !a.opts.ForceHevc,
+		NeedBypass:           ask && !a.opts.Bypass && !a.opts.RetryRejected,
+		NeedForceHevc:        ask && !a.opts.ForceHevc && !a.opts.RetryRejected,
 		NeedParallelJobs:     ask && a.opts.ParallelJobs == 0,
 		DefaultParallel:      a.config.MaxParallelJobs,
 		NeedOutputDrive:      interactive && !a.opts.SameDrive && strings.TrimSpace(a.config.DefaultOutputDrive) == "",
@@ -559,9 +563,10 @@ func (a *App) runSetupPhase() (setupResult, error) {
 	}
 
 	return setupResult{
-		paths:     paths,
-		bypass:    a.opts.Bypass || a.config.BypassByDefault || answers.Bypass,
-		forceHevc: a.opts.ForceHevc || a.config.ForceHevcByDefault || answers.ForceHevc,
+		paths:         paths,
+		bypass:        a.opts.Bypass || a.config.BypassByDefault || answers.Bypass,
+		forceHevc:     a.opts.ForceHevc || a.config.ForceHevcByDefault || answers.ForceHevc,
+		retryRejected: a.opts.RetryRejected || answers.RetryRejected,
 	}, nil
 }
 
@@ -727,6 +732,7 @@ func (a *App) runConversionPhase(sr setupResult) error {
 			GPUAssigner:   gpuAssigner,
 			TargetCodec:   encoder.CodecOf(a.selectedEncoder),
 			ForceAV1:      a.opts.ForceAV1 || a.config.ForceAV1ByDefault,
+			RetryRejected: sr.retryRejected,
 			RunID:         a.runID,
 			OnFileSkipped: a.ui.FileSkipped,
 			OnFileStatus: func(fileNum int, status, detail string, heightP int) {

@@ -187,6 +187,21 @@ func (s *SQLiteStore) WasTriedWithCodec(ctx context.Context, driveRoot, fileHash
 	return tried, nil
 }
 
+// WasRejectedWithCodec implements Store.
+func (s *SQLiteStore) WasRejectedWithCodec(ctx context.Context, driveRoot, fileHash, targetCodec string) (bool, error) {
+	var note sql.NullString
+	err := s.db.QueryRowContext(ctx, `
+		SELECT note FROM run_files
+		WHERE file_hash = ? AND drive_root = ? AND target_codec = ? AND error IS NULL
+		ORDER BY run_id DESC LIMIT 1`,
+		fileHash, driveRoot, targetCodec,
+	).Scan(&note)
+	if err != nil && err != sql.ErrNoRows {
+		return false, fmt.Errorf("query run files: %w", err)
+	}
+	return IsDiscardNote(note.String), nil
+}
+
 func (s *SQLiteStore) Close() error {
 	return s.db.Close()
 }

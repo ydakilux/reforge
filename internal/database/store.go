@@ -202,6 +202,9 @@ type Store interface {
 	GetRecord(ctx context.Context, driveRoot, fileHash string) (*types.Record, error)
 	UpdateRecord(ctx context.Context, driveRoot, fileHash string, rec types.Record) error
 	WasTriedWithCodec(ctx context.Context, driveRoot, fileHash, targetCodec string) (bool, error)
+	// WasRejectedWithCodec reports whether the latest attempt with targetCodec
+	// that did not fail was discarded.
+	WasRejectedWithCodec(ctx context.Context, driveRoot, fileHash, targetCodec string) (bool, error)
 	// KnownHash returns the hash saved for path, or "" when the file is new or
 	// its stamp differs. partial tells partial hashes from full ones.
 	KnownHash(ctx context.Context, path string, partial bool, stamp fileutil.Stamp) (string, error)
