@@ -188,21 +188,111 @@ func TestVerifyWindowsForContainer(t *testing.T) {
 }
 
 func TestBuildQualityFilter(t *testing.T) {
-	got0 := buildQualityFilter(MetricVMAF, 8, 3, false, 0, 0)
+	got0 := buildQualityFilter(MetricVMAF, 8, 3, false, "", 0, 0)
 	want0 := "[0:v]setpts=PTS-STARTPTS[d];[1:v]setpts=PTS-STARTPTS[r];[d][r]libvmaf=n_threads=8:n_subsample=3"
 	if got0 != want0 {
 		t.Errorf("unshifted filter = %q, want %q", got0, want0)
 	}
 
-	gotEnc := buildQualityFilter(MetricVMAF, 8, 3, true, 1, 0)
+	gotEnc := buildQualityFilter(MetricVMAF, 8, 3, true, "", 1, 0)
 	wantEnc := "[0:v]trim=start_frame=1,setpts=PTS-STARTPTS[d];[1:v]setpts=PTS-STARTPTS[r];[d][r]libvmaf=n_threads=8:n_subsample=3:model=version=vmaf_4k_v0.6.1"
 	if gotEnc != wantEnc {
 		t.Errorf("enc-shifted filter = %q, want %q", gotEnc, wantEnc)
 	}
 
-	gotSrc := buildQualityFilter(MetricSSIM, 4, 3, false, 0, 2)
-	wantSrc := "[0:v]setpts=PTS-STARTPTS[d];[1:v]trim=start_frame=2,setpts=PTS-STARTPTS[r];[d][r]ssim"
+	gotSrc := buildQualityFilter(MetricSSIM, 4, 3, false, "ts_sync_mode=nearest", 0, 2)
+	wantSrc := "[0:v]setpts=PTS-STARTPTS[d];[1:v]trim=start_frame=2,setpts=PTS-STARTPTS[r];[d][r]ssim=ts_sync_mode=nearest"
 	if gotSrc != wantSrc {
 		t.Errorf("src-shifted filter = %q, want %q", gotSrc, wantSrc)
+	}
+}
+
+// MKV rounds times to the millisecond, so an encoded frame can seem a little
+// earlier than its source frame. It must still be compared with that frame.
+func TestMeasureComparesMatchingFrames(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping real FFmpeg test in short mode")
+	}
+	ff, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not found in PATH")
+	}
+	metric := ProbeCapabilities(ff).PreferredMetric()
+	if metric == MetricNone || frameMatching(ff) == "" {
+		t.Skip("ffmpeg cannot match frames by nearest time")
+	}
+	dir := t.TempDir()
+	src, enc := filepath.Join(dir, "src.mp4"), filepath.Join(dir, "enc.mkv")
+	run := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command(ff, append([]string{"-y", "-hide_banner", "-v", "error"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("ffmpeg %v: %v: %s", args, err, out)
+		}
+	}
+	run("-f", "lavfi", "-i", "testsrc2=s=640x360:r=24:d=2", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-qp", "0", src)
+	run("-i", src, "-c:v", "libx264", "-qp", "0", enc)
+
+	score, err := measureWindow(context.Background(), ff, enc, src, Window{}, 2, metric, 2, 1, false, logrus.New(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	perfect := map[Metric]float64{MetricVMAF: 96, MetricSSIM: 0.999}[metric]
+	if score < perfect {
+		t.Errorf("%s of a lossless copy = %.3f, want at least %.3f", metric, score, perfect)
+	}
+}
+
+func TestCPUShare(t *testing.T) {
+	for _, c := range []struct{ cpus, running, want int }{{24, 1, 24}, {24, 2, 12}, {24, 3, 8}, {4, 1, 4}, {2, 3, 1}, {1, 1, 1}} {
+		if got := cpuShare(c.cpus, c.running); got != c.want {
+			t.Errorf("cpuShare(%d, %d) = %d, want %d", c.cpus, c.running, got, c.want)
+		}
+	}
+}
+
+func TestNextCRF(t *testing.T) {
+	for name, c := range map[string]struct {
+		tried     []qualityPoint
+		low, high int
+		want      int
+	}{
+		"one point uses the usual slope": {[]qualityPoint{{30, 1.8}}, 31, 36, 33},
+		"below target goes down":         {[]qualityPoint{{30, -3}}, 18, 29, 25},
+		"two points give the slope":      {[]qualityPoint{{27, 2}, {32, -0.5}}, 28, 31, 31},
+		"never outside the bounds":       {[]qualityPoint{{30, -30}}, 18, 29, 18},
+		"always moves, even on target":   {[]qualityPoint{{30, -0.1}}, 18, 29, 29},
+		"a flat slope is not trusted":    {[]qualityPoint{{24, -0.62}, {23, -0.51}}, 15, 22, 21},
+	} {
+		if got := nextCRF(c.tried, c.low, c.high); got != c.want {
+			t.Errorf("%s: got %d, want %d", name, got, c.want)
+		}
+	}
+}
+
+func TestAtQualityLimit(t *testing.T) {
+	for name, c := range map[string]struct {
+		tried []qualityPoint
+		want  bool
+	}{
+		"first round":               {[]qualityPoint{{27, -15}}, false},
+		"no gain far from target":   {[]qualityPoint{{27, -15}, {18, -14.9}}, true},
+		"clear gain":                {[]qualityPoint{{27, -15}, {18, -8}}, false},
+		"small step proves nothing": {[]qualityPoint{{27, -2}, {26, -1.9}}, false},
+		"close to target":           {[]qualityPoint{{27, -0.8}, {24, -0.7}}, false},
+	} {
+		if got := atQualityLimit(c.tried); got != c.want {
+			t.Errorf("%s: got %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+func TestSimultaneousWindows(t *testing.T) {
+	for _, c := range []struct{ cpus, running, width, want int }{
+		{4, 0, 1920, 1}, {8, 0, 1920, 1}, {16, 0, 1920, 2}, {24, 0, 1920, 3}, {64, 0, 1920, 3},
+		{24, 0, 3840, 1}, {24, 1, 1920, 1}, {1, 0, 1920, 1},
+	} {
+		if got := simultaneousWindows(c.cpus, c.running, c.width); got != c.want {
+			t.Errorf("simultaneousWindows(%d, %d, %d) = %d, want %d", c.cpus, c.running, c.width, got, c.want)
+		}
 	}
 }

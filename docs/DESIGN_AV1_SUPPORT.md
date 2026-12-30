@@ -211,17 +211,18 @@ Nouveau package dédié : `internal/quality/` (compatible avec tous les encodeur
      ffmpeg -hide_banner [-export_side_data film_grain] \
        -ss <T> -t <D> -i <encoded> \
        -ss <T> -t <D> -i <source> \
-       -lavfi "[0:v]setpts=PTS-STARTPTS[d];[1:v]setpts=PTS-STARTPTS[r];[d][r]libvmaf=n_threads=<N>:n_subsample=3" \
+       -lavfi "[0:v]setpts=PTS-STARTPTS[d];[1:v]setpts=PTS-STARTPTS[r];[d][r]libvmaf=n_threads=<N>:n_subsample=3:ts_sync_mode=nearest" \
        -f null -
      ```
+   - `ts_sync_mode=nearest` (FFmpeg ≥ 5.0) compare chaque image à l'image source la plus proche dans le temps. Sans cette option, l'arrondi à la milliseconde du MKV décale une image sur trois et fausse le score.
    - L'option `-export_side_data film_grain` évite que le grain synthétique AV1 ne soit compté à tort comme du bruit d'erreur pixel-par-pixel.
    - Intégration complète avec `registerSuspend` (Pause TUI) et `ctx` (Stop immédiat).
 
-### 7.2 Niveau 2 — « Auto-CRF » par Recherche Dichotomique Pré-Encodage (style `ab-av1`)
+### 7.2 Niveau 2 — « Auto-CRF » par Recherche Pré-Encodage (style `ab-av1`)
 Permet de trouver automatiquement, **pour chaque film**, la compression maximale qui respecte la cible de transparence visuelle (ex. `target_vmaf = 95.0`) :
 
 1. **Échantillons de calibrage** : **3 extraits de 8 secondes** répartis à `20 %`, `50 %` et `75 %` du film (24 s au total par itération).
-2. **Recherche dichotomique bornée (max 4 itérations, coût ~40–60 s par film 1080p)** :
+2. **Recherche bornée (max 4 itérations)** : le premier essai utilise la valeur du preset `balanced`, les suivants visent la cible par interpolation linéaire. La recherche s'arrête si une valeur plus basse n'améliore plus la qualité.
    - Plages de recherche par famille d'encodeur :
      - `libsvtav1` : CRF `[16 .. 38]`
      - `libx265` : CRF `[16 .. 34]`

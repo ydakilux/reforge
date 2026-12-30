@@ -8,7 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- **Quality scores were often far too low, because frames were compared with the wrong frame.** MKV rounds times to the millisecond, so up to one frame in three was compared with the previous picture. Videos with a variable frame rate had the same problem in the Auto-VMAF search. Auto-VMAF then searched longer, chose larger files than needed, or rejected good conversions as "Low VMAF" or "already optimal". Files rejected by an earlier version are not tried again by themselves; use `--bypass` for that. Needs FFmpeg 5.0 or later, and older versions measure as before.
+- **A video that is too small or too large for the GPU encoder no longer moves the whole run to the CPU.** Only that file is encoded on the CPU. A real GPU failure still switches the run.
+
 ### Changed
+- **Faster Auto-VMAF**: the search starts from the balanced preset, aims for the target instead of halving the range, stops when a lower setting brings nothing, and no longer encodes up to 10 extra seconds per test clip. The measurement adapts to the number of CPU cores: with many cores it decodes in software and measures several samples at once, with few cores it decodes on the GPU. A 4K measurement needs about half the memory on a PC with 24 CPU threads. Test encodes stay on the GPU with NVIDIA.
 - **Faster NVIDIA encodes**: the decoded frames stay on the GPU instead of passing through system memory. On an RTX 5070 Laptop, a 4K HDR HEVC video took 28% less time, a 4K H.264 video 6% less, and the video, audio and subtitles were identical. Applies to H.264, HEVC and VP9 sources in 4:2:0. Other files, such as rotated ones, are decoded as before, and a file that does not work this way is encoded again the usual way.
 - **Faster re-runs**: the hash of each file is saved with its size and dates, so unchanged files are no longer read again. A changed file is still detected, even if its size and modification date are the same. The first run after the update reads every file once more. Drives without a change time (FAT, exFAT) are read as before.
 

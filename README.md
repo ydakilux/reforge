@@ -545,10 +545,13 @@ Driver does not support the required nvenc API version.
 
 Reforge detects this error and switches to the CPU automatically.
 
+### One small video is encoded on the CPU
+GPU encoders have a minimum and a maximum picture size (for example, NVENC refuses 100x100). Reforge encodes such a file on the CPU and keeps using the GPU for the others.
+
 ### Files marked `~ low_quality`
 **What it means:** Post-encode VMAF verification checks the converted file against the original and discards outputs below `min_vmaf` (default `92.0`) so you never silently lose visual quality; the original file stays untouched.
 
-Reforge automatically snaps seek windows to whole seconds, retries ±1/±2 frame alignment (`trim=start_frame`) when a window drops below VMAF `88.0` (fixing edit-list / VFR MP4 offsets), and verifies indexless `mpegts` / HLS files from frame 0 (`0..15s`) so frames stay aligned.
+Reforge automatically snaps seek windows to whole seconds, retries ±1/±2 frame alignment (`trim=start_frame`) when a window drops below VMAF `88.0` (fixing edit-list / VFR MP4 offsets), and verifies indexless `mpegts` / HLS files from frame 0 (`0..15s`) so frames stay aligned. With FFmpeg 5.0 or later, each frame is compared with the source frame nearest in time.
 
 ### MPEG-TS / HLS downloads saved with a `.mp4` extension
 Reforge probes the real container format via FFprobe (`-show_format`) rather than trusting file extensions alone. Concatenated MPEG-TS / HLS files (even named `.mp4`) automatically re-encode ADTS AAC audio (`-c:a aac`), omit `-err_detect explode`, tolerate benign segment-boundary demuxer warnings, normalize raw codec tags (`[27][0][0][0]` → `H264`), and verify VMAF from frame 0.

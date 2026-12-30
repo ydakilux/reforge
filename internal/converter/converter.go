@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -217,6 +218,12 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		extEnc, isExt := activeEnc.(encoder.ExtendedEncoder)
 		if isExt && caps.HasVMAF && customQ <= 0 {
 			c.UI.SetJobStage(jobID, i18n.T("Auto-CRF · preparing…"), true)
+			var keepOnGPU func(qualityArgs []string) (decodeArgs, encodeArgs []string)
+			if !c.Config.DisableHWDecode && canKeepFramesOnGPU(encoderName, job.VideoInfo, job.FilePath) {
+				keepOnGPU = func(qualityArgs []string) ([]string, []string) {
+					return inputDecodingArgs(DecodeKeepOnGPU, deviceArgs), convertOnGPU(qualityArgs)
+				}
+			}
 			calRes, calErr := quality.FindOptimalCRF(ctx, quality.CalibrateOptions{
 				FFmpegExe:       ffmpegExe,
 				SourcePath:      job.FilePath,
@@ -231,6 +238,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 				Caps:            caps,
 				Logger:          c.Log,
 				RegisterSuspend: registerSuspend,
+				KeepOnGPU:       keepOnGPU,
 				OnStage: func(stage string) {
 					c.UI.SetJobStage(jobID, stage, false)
 				},
@@ -339,7 +347,18 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 
 	// GPU fallback
 	if rc != 0 && !isCPU {
-		if c.FallbackManager.HandleGPUError(stderrOut, activeEnc, &jobStringer{job}) {
+		useCPU := false
+		if isGPUError, _ := activeEnc.ParseError(stderrOut); isGPUError {
+			trialArgs := slices.Concat(deviceArgs, qualityArgs)
+			if gpuRejectsSize(ctx, ffmpegExe, activeEnc, job, trialArgs) {
+				// The GPU is fine: only this file needs the CPU.
+				c.Log.Warn(i18n.T("%s cannot encode a %dx%d picture — using the CPU for %s only", encoderName, job.Width, job.Height, fileName))
+				useCPU = true
+			} else if ctx.Err() == nil {
+				useCPU = c.FallbackManager.HandleGPUError(stderrOut, activeEnc, &jobStringer{job})
+			}
+		}
+		if useCPU {
 			fbName := encoder.CPUFallbackName(activeEnc)
 			cpuEncoder, ok := c.EncoderRegistry.Get(fbName)
 			if !ok && fbName != "libx265" {
@@ -682,6 +701,17 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 
 		c.Stats.AddConverted(false, job.OriginalSize, job.OriginalSize)
 	}
+}
+
+// gpuRejectsSize reports whether the picture size of job is the reason why the
+// GPU encoder enc failed. FFmpeg turns rotated videos upright before encoding,
+// so both orientations are tried for those.
+func gpuRejectsSize(ctx context.Context, ffmpegExe string, enc encoder.Encoder, job types.Job, args []string) bool {
+	if encoder.RejectsSize(ctx, ffmpegExe, enc, job.Width, job.Height, args) {
+		return true
+	}
+	return job.VideoInfo != nil && job.VideoInfo.HasRotation &&
+		encoder.RejectsSize(ctx, ffmpegExe, enc, job.Height, job.Width, args)
 }
 
 // removeTemp deletes a temporary output file, logging (not hiding) failures

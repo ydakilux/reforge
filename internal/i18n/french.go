@@ -270,6 +270,7 @@ var french = map[string]string{
 	"GPU %d: %.0f FPS":          "GPU %d : %.0f FPS",
 	"GPU %d: %.0f FPS (cached)": "GPU %d : %.0f FPS (en cache)",
 
+	"%s cannot encode a %dx%d picture — using the CPU for %s only":            "%s ne peut pas encoder une image de %dx%d. Le CPU est utilisé pour %s seulement",
 	"GPU encoding failed for %s: %s — using the CPU for the rest of this run": "Échec de l'encodage GPU de %s : %s. Le CPU est utilisé pour la suite de ce run",
 	"Generate HTML dashboard and open in browser":                             "Créer le tableau de bord HTML et l'ouvrir dans le navigateur",
 

@@ -10,9 +10,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -171,7 +173,7 @@ type VerifyOptions struct {
 	EncodedPath     string
 	TotalDuration   float64
 	Width           int
-	Threads         int
+	Threads         int // 0 = automatic
 	Caps            Capabilities
 	Logger          *logrus.Logger
 	RegisterSuspend func(fn func(suspend bool)) (unregister func())
@@ -241,14 +243,6 @@ func Verify(ctx context.Context, opts VerifyOptions) (ScoreResult, error) {
 	if metric == MetricNone {
 		return ScoreResult{}, fmt.Errorf("neither libvmaf nor ssim filter is available in ffmpeg")
 	}
-	threads := opts.Threads
-	if threads <= 0 {
-		threads = runtime.NumCPU()
-		if threads < 1 {
-			threads = 1
-		}
-	}
-
 	windows := VerifyWindowsForContainer(opts.TotalDuration, opts.SourceContainer, opts.SourcePath)
 	use4KModel := metric == MetricVMAF && opts.Width > 1920
 	subsample := 3
@@ -256,97 +250,174 @@ func Verify(ctx context.Context, opts VerifyOptions) (ScoreResult, error) {
 		subsample = 5
 	}
 
-	var sum, minScore float64
-	var count int
 	nWin := len(windows)
-
+	parallel := min(simultaneousWindows(ffmpeg.UsableCPUs(), int(running.Load()), opts.Width), nWin)
+	// The first failed window stops the others.
+	runCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	var (
+		wg       sync.WaitGroup
+		progress = windowProgress{pct: make([]int, nWin), report: opts.OnPctProgress}
+		scores   = make([]float64, nWin)
+		slots    = make(chan struct{}, parallel)
+	)
 	for i, w := range windows {
-		if ctx.Err() != nil {
-			return ScoreResult{}, ctx.Err()
+		slots <- struct{}{}
+		if runCtx.Err() != nil {
+			break
 		}
 		if opts.OnProgress != nil {
 			opts.OnProgress(i+1, nWin)
 		}
-		winDur := w.DurationSec
-		if winDur <= 0 {
-			winDur = opts.TotalDuration
-		}
-		var subProgress func(int)
-		if opts.OnPctProgress != nil && nWin > 0 {
-			idx := i
-			subProgress = func(subPct int) {
-				if subPct < 0 {
-					subPct = 0
-				}
-				if subPct > 100 {
-					subPct = 100
-				}
-				overall := (idx*100 + subPct) / nWin
-				if overall < 1 && subPct > 0 {
-					overall = 1
-				}
-				opts.OnPctProgress(overall)
+		wg.Go(func() {
+			defer func() { <-slots }()
+			score, err := verifyWindow(runCtx, opts, w, metric, opts.Threads, subsample, use4KModel, func(pct int) { progress.set(i, pct) })
+			if err != nil {
+				cancel(err)
+				return
 			}
-			opts.OnPctProgress((idx * 100) / nWin)
-		}
-
-		score, err := measureWindow(ctx, opts.FFmpegExe, opts.EncodedPath, opts.SourcePath, w, winDur, metric, threads, subsample, use4KModel, opts.Logger, subProgress, opts.RegisterSuspend)
-		if err != nil && use4KModel {
-			// Graceful fallback if FFmpeg lacks the built-in 4K VMAF model file.
-			use4KModel = false
-			score, err = measureWindow(ctx, opts.FFmpegExe, opts.EncodedPath, opts.SourcePath, w, winDur, metric, threads, subsample, false, opts.Logger, subProgress, opts.RegisterSuspend)
-		}
-		if err != nil {
-			return ScoreResult{}, err
-		}
-
-		// When a sought window scores suspiciously low on VMAF, test small ±1/±2
-		// frame shifts to recover from sub-frame seek-boundary mismatches (e.g.
-		// edit-list start_time offsets or VFR gaps where encoded and source land
-		// 1 frame apart). Shifting a genuinely low-quality encode only lowers
-		// VMAF further, so taking the maximum cannot mask true degradation.
-		if metric == MetricVMAF && w.StartSec > 0 && score < 88.0 {
-			origScore := score
-			for _, sh := range [][2]int{{1, 0}, {0, 1}, {2, 0}, {0, 2}} {
-				if ctx.Err() != nil {
-					break
-				}
-				alt, altErr := measureWindowShifted(ctx, opts.FFmpegExe, opts.EncodedPath, opts.SourcePath, w, winDur, metric, threads, subsample, use4KModel, sh[0], sh[1], opts.Logger, nil, opts.RegisterSuspend)
-				if altErr == nil && alt > score {
-					score = alt
-					if score >= 92.0 {
-						break
-					}
-				}
-			}
-			if score > origScore && opts.Logger != nil {
-				opts.Logger.Debugf("VMAF window %d/%d realigned: %.1f → %.1f", i+1, nWin, origScore, score)
-			}
-		}
-
-		sum += score
-		if count == 0 || score < minScore {
-			minScore = score
-		}
-		count++
+			scores[i] = score
+			progress.set(i, 100)
+		})
 	}
-	if opts.OnPctProgress != nil {
-		opts.OnPctProgress(100)
+	wg.Wait()
+	if ctx.Err() != nil {
+		return ScoreResult{}, ctx.Err()
 	}
-
-	if count == 0 {
+	if err := context.Cause(runCtx); err != nil {
+		return ScoreResult{}, err
+	}
+	if nWin == 0 {
 		return ScoreResult{}, fmt.Errorf("no quality samples measured")
 	}
 
+	var sum float64
+	for _, score := range scores {
+		sum += score
+	}
 	return ScoreResult{
 		Metric:  metric,
-		Mean:    sum / float64(count),
-		Min:     minScore,
-		Samples: count,
+		Mean:    sum / float64(nWin),
+		Min:     slices.Min(scores),
+		Samples: nWin,
 	}, nil
 }
 
-func buildQualityFilter(metric Metric, threads, subsample int, use4KModel bool, encShift, srcShift int) string {
+// simultaneousWindows returns how many windows of one video to measure at once.
+// One FFmpeg cannot keep many cores busy, but below about 8 logical CPUs each
+// more of them bring little. Above 1080p they need too much memory.
+func simultaneousWindows(cpus, alreadyRunning, width int) int {
+	if width > 1920 {
+		return 1
+	}
+	return min(max(1, cpuShare(cpus, alreadyRunning+1)/measureThreads), 3)
+}
+
+// windowProgress combines the progress of windows measured at the same time.
+type windowProgress struct {
+	mu     sync.Mutex
+	pct    []int
+	report func(pct int)
+}
+
+func (p *windowProgress) set(window, pct int) {
+	if p.report == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pct[window] = min(max(pct, p.pct[window]), 100)
+	sum := 0
+	for _, v := range p.pct {
+		sum += v
+	}
+	p.report(sum / len(p.pct))
+}
+
+// verifyWindow measures one window of the encoded video.
+func verifyWindow(ctx context.Context, opts VerifyOptions, w Window, metric Metric, threads, subsample int, use4KModel bool, onProgress func(int)) (float64, error) {
+	winDur := w.DurationSec
+	if winDur <= 0 {
+		winDur = opts.TotalDuration
+	}
+	score, err := measureWindow(ctx, opts.FFmpegExe, opts.EncodedPath, opts.SourcePath, w, winDur, metric, threads, subsample, use4KModel, opts.Logger, onProgress, opts.RegisterSuspend)
+	if err != nil && use4KModel && ctx.Err() == nil {
+		// Graceful fallback if FFmpeg lacks the built-in 4K VMAF model file.
+		use4KModel = false
+		score, err = measureWindow(ctx, opts.FFmpegExe, opts.EncodedPath, opts.SourcePath, w, winDur, metric, threads, subsample, false, opts.Logger, onProgress, opts.RegisterSuspend)
+	}
+	if err != nil {
+		return 0, err
+	}
+
+	// When a sought window scores suspiciously low on VMAF, test small ±1/±2
+	// frame shifts to recover from sub-frame seek-boundary mismatches (e.g.
+	// edit-list start_time offsets or VFR gaps where encoded and source land
+	// 1 frame apart). Shifting a genuinely low-quality encode only lowers
+	// VMAF further, so taking the maximum cannot mask true degradation.
+	if metric == MetricVMAF && w.StartSec > 0 && score < 88.0 {
+		origScore := score
+		for _, sh := range [][2]int{{1, 0}, {0, 1}, {2, 0}, {0, 2}} {
+			if ctx.Err() != nil {
+				break
+			}
+			alt, altErr := measureWindowShifted(ctx, opts.FFmpegExe, opts.EncodedPath, opts.SourcePath, w, winDur, metric, threads, subsample, use4KModel, sh[0], sh[1], opts.Logger, nil, opts.RegisterSuspend)
+			if altErr == nil && alt > score {
+				score = alt
+				if score >= 92.0 {
+					break
+				}
+			}
+		}
+		if score > origScore && opts.Logger != nil {
+			opts.Logger.Debugf("VMAF window at %.0fs realigned: %.1f → %.1f", w.StartSec, origScore, score)
+		}
+	}
+	return score, nil
+}
+
+// frameMatching returns the filter option that compares each encoded frame with
+// the source frame nearest in time, or "" when FFmpeg does not offer it (before
+// 5.0). The default takes the last source frame that is not later. MKV rounds
+// times to the millisecond, so that is often the previous picture, and the
+// score comes out far too low.
+func frameMatching(ffmpegExe string) string {
+	if cached, ok := frameMatchingCache.Load(ffmpegExe); ok {
+		return cached.(string)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	option := ""
+	// libvmaf and ssim share this option, and ssim is part of every build.
+	out, err := exec.CommandContext(ctx, ffmpegExe, "-hide_banner", "-h", "filter=ssim").CombinedOutput()
+	if err == nil && strings.Contains(string(out), "ts_sync_mode") {
+		option = "ts_sync_mode=nearest"
+	}
+	frameMatchingCache.Store(ffmpegExe, option)
+	return option
+}
+
+var frameMatchingCache sync.Map // ffmpegExe -> string
+
+// measureThreads is the most VMAF threads of one measurement. More are not
+// faster, and each one keeps frames in memory: a 4K measurement needs 5 GB with
+// 8 threads and 11 GB with 24.
+//
+// It is also the number of logical CPUs from which a measurement decodes the
+// source in software. Frames decoded on the GPU have to be copied back, which
+// costs more than decoding on many cores; with few cores the GPU is faster.
+// Both give the same pictures. Timed with 4, 8 and 24 CPUs.
+const measureThreads = 8
+
+// running counts the measurements in progress, which share the CPU.
+var running atomic.Int32
+
+// cpuShare returns the logical CPUs that one of n simultaneous measurements gets.
+func cpuShare(cpus, n int) int {
+	return max(1, cpus/max(1, n))
+}
+
+func buildQualityFilter(metric Metric, threads, subsample int, use4KModel bool, matching string, encShift, srcShift int) string {
 	encChain := "[0:v]setpts=PTS-STARTPTS[d]"
 	if encShift > 0 {
 		encChain = fmt.Sprintf("[0:v]trim=start_frame=%d,setpts=PTS-STARTPTS[d]", encShift)
@@ -360,9 +431,16 @@ func buildQualityFilter(metric Metric, threads, subsample int, use4KModel bool, 
 		if use4KModel {
 			vmaf += ":model=version=vmaf_4k_v0.6.1"
 		}
+		if matching != "" {
+			vmaf += ":" + matching
+		}
 		return encChain + ";" + srcChain + ";" + vmaf
 	}
-	return encChain + ";" + srcChain + ";[d][r]ssim"
+	ssim := "[d][r]ssim"
+	if matching != "" {
+		ssim += "=" + matching
+	}
+	return encChain + ";" + srcChain + ";" + ssim
 }
 
 func measureWindow(
@@ -399,6 +477,12 @@ func measureWindowShifted(
 	if subsample <= 0 {
 		subsample = 3
 	}
+	share := cpuShare(ffmpeg.UsableCPUs(), int(running.Add(1)))
+	defer running.Add(-1)
+	if threads <= 0 {
+		threads = measureThreads
+	}
+	threads = min(threads, share)
 	useCodecCrop := ffmpeg.SupportsApplyCropping(ffmpegExe)
 	args := []string{
 		"-hide_banner", "-nostats",
@@ -415,7 +499,9 @@ func measureWindowShifted(
 		args = append(args, "-t", fmt.Sprintf("%.3f", w.DurationSec))
 	}
 	args = append(args, "-i", encodedPath)
-	args = append(args, "-hwaccel", "auto")
+	if threads < measureThreads {
+		args = append(args, "-hwaccel", "auto")
+	}
 	if useCodecCrop {
 		args = append(args, "-apply_cropping", "codec")
 	}
@@ -427,7 +513,7 @@ func measureWindowShifted(
 	}
 	args = append(args, "-i", sourcePath)
 
-	filter := buildQualityFilter(metric, threads, subsample, use4KModel, encShift, srcShift)
+	filter := buildQualityFilter(metric, threads, subsample, use4KModel, frameMatching(ffmpegExe), encShift, srcShift)
 
 	args = append(args, "-lavfi", filter, "-f", "null", "-")
 
@@ -447,19 +533,23 @@ func measureWindowShifted(
 
 // CalibrateOptions configures pre-encode Auto-CRF binary search.
 type CalibrateOptions struct {
-	FFmpegExe         string
-	SourcePath        string
-	TempDir           string
-	JobTag            string
-	Encoder           encoder.ExtendedEncoder
-	DeviceArgs        []string
-	Preset            string
-	Width             int
-	TotalDuration     float64
-	TargetVMAF        float64
-	MaxIterations     int
-	Caps              Capabilities
-	Logger            *logrus.Logger
+	FFmpegExe     string
+	SourcePath    string
+	TempDir       string
+	JobTag        string
+	Encoder       encoder.ExtendedEncoder
+	DeviceArgs    []string
+	Preset        string
+	Width         int
+	TotalDuration float64
+	TargetVMAF    float64
+	MaxIterations int
+	Caps          Capabilities
+	Logger        *logrus.Logger
+	// KeepOnGPU, when set, returns the decoding options and the quality options
+	// for test encodes that keep the frames on the GPU. When such an encode does
+	// not work, the usual way is used instead.
+	KeepOnGPU         func(qualityArgs []string) (decodeArgs, encodeArgs []string)
 	RegisterSuspend   func(fn func(suspend bool)) (unregister func())
 	OnAttempt         func(iter, maxIter, crf int)
 	OnStage           func(stage string)
@@ -495,11 +585,6 @@ func FindOptimalCRF(ctx context.Context, opts CalibrateOptions) (CalibrateResult
 	if target <= 0 {
 		target = 95.0
 	}
-	threads := runtime.NumCPU()
-	if threads < 1 {
-		threads = 1
-	}
-
 	windows := CalibrateWindowsForWidth(opts.TotalDuration, opts.Width)
 	nWin := len(windows)
 	refClips := make([]string, 0, nWin)
@@ -564,6 +649,13 @@ func FindOptimalCRF(ctx context.Context, opts CalibrateOptions) (CalibrateResult
 		if rc != 0 {
 			return CalibrateResult{}, fmt.Errorf("extract calibration clip %d failed (rc=%d): %s", i, rc, stderr)
 		}
+		if w.StartSec > 0 && w.DurationSec > 0 {
+			cutPath := filepath.Join(opts.TempDir, fmt.Sprintf("__vmaf_cut_%s_%d.mkv", opts.JobTag, i))
+			cleanupPaths = append(cleanupPaths, cutPath)
+			if cutClip(ctx, opts, refPath, cutPath, w.DurationSec) {
+				refPath = cutPath
+			}
+		}
 		st, err := os.Stat(refPath)
 		if err != nil || st.Size() == 0 {
 			return CalibrateResult{}, fmt.Errorf("calibration clip %d empty or missing", i)
@@ -607,11 +699,14 @@ func FindOptimalCRF(ctx context.Context, opts CalibrateOptions) (CalibrateResult
 		totalUnits = 1
 	}
 
+	// The balanced preset suits most videos, so it is the best first guess.
+	mid := min(max(opts.Encoder.DefaultQuality("balanced", opts.Width), low), high)
+	var tried []qualityPoint
+	keepOnGPU := opts.KeepOnGPU != nil
 	for iter := 1; iter <= maxIter && low <= high; iter++ {
 		if ctx.Err() != nil {
 			return CalibrateResult{}, ctx.Err()
 		}
-		mid := (low + high) / 2
 		if opts.OnAttempt != nil {
 			opts.OnAttempt(iter, maxIter, mid)
 		}
@@ -631,32 +726,23 @@ func FindOptimalCRF(ctx context.Context, opts CalibrateOptions) (CalibrateResult
 			encPath := filepath.Join(opts.TempDir, fmt.Sprintf("__vmaf_enc_%s_%d_%d.mkv", opts.JobTag, iter, i))
 			cleanupPaths = append(cleanupPaths, encPath)
 
-			encArgs := []string{"-hide_banner", "-y", "-nostats", "-progress", "pipe:1", "-hwaccel", "auto"}
-			if ffmpeg.SupportsApplyCropping(opts.FFmpegExe) {
-				encArgs = append(encArgs, "-apply_cropping", "codec")
-			}
-			encArgs = append(encArgs, "-i", refPath)
-			if len(opts.DeviceArgs) > 0 {
-				encArgs = append(encArgs, opts.DeviceArgs...)
-			}
-			encArgs = append(encArgs, "-c:v", opts.Encoder.Name())
-			encArgs = append(encArgs, qArgs...)
-			encArgs = append(encArgs, "-an", "-sn", encPath)
-
 			uEnc := unitBase
-			rc, stderr := ffmpeg.Run(ctx, opts.FFmpegExe, encArgs, refPath, clipDurs[i], opts.Logger, func(subPct int) {
-				emitPct(10 + ((uEnc*100+subPct)*89)/(totalUnits*100))
-			}, opts.RegisterSuspend)
+			encode := func(onGPU bool) (int, string) {
+				return ffmpeg.Run(ctx, opts.FFmpegExe, probeArgs(opts, qArgs, refPath, encPath, onGPU), refPath, clipDurs[i], opts.Logger, func(subPct int) {
+					emitPct(10 + ((uEnc*100+subPct)*89)/(totalUnits*100))
+				}, opts.RegisterSuspend)
+			}
+			rc, stderr := encode(keepOnGPU)
+			if keepOnGPU && ctx.Err() == nil && (rc != 0 || strings.Contains(stderr, "Reconfiguring filter graph")) {
+				keepOnGPU = false
+				rc, stderr = encode(false)
+			}
 			if ctx.Err() != nil {
 				return CalibrateResult{}, ctx.Err()
 			}
 			if rc != 0 {
 				_ = os.Remove(encPath)
 				return CalibrateResult{}, fmt.Errorf("auto-crf probe encode failed at q=%d (rc=%d): %s", mid, rc, stderr)
-			}
-
-			if st, err := os.Stat(encPath); err == nil {
-				encBytes += st.Size()
 			}
 
 			uVmaf := unitBase + 1
@@ -666,10 +752,23 @@ func FindOptimalCRF(ctx context.Context, opts CalibrateOptions) (CalibrateResult
 				emitPct(10 + ((uVmaf*100+subPct)*89)/(totalUnits*100))
 			}
 
-			score, err := measureWindow(ctx, opts.FFmpegExe, encPath, refPath, Window{}, clipDurs[i], MetricVMAF, threads, calSubsample, use4KModel, opts.Logger, vmafProgress, opts.RegisterSuspend)
+			measure := func() (float64, error) {
+				return measureWindow(ctx, opts.FFmpegExe, encPath, refPath, Window{}, clipDurs[i], MetricVMAF, 0, calSubsample, use4KModel, opts.Logger, vmafProgress, opts.RegisterSuspend)
+			}
+			score, err := measure()
+			if err != nil && keepOnGPU && ctx.Err() == nil {
+				// A cropped picture comes out of the GPU in the wrong size.
+				keepOnGPU = false
+				if rc, _ = encode(false); rc == 0 {
+					score, err = measure()
+				}
+			}
 			if err != nil && use4KModel {
 				use4KModel = false
-				score, err = measureWindow(ctx, opts.FFmpegExe, encPath, refPath, Window{}, clipDurs[i], MetricVMAF, threads, calSubsample, false, opts.Logger, vmafProgress, opts.RegisterSuspend)
+				score, err = measure()
+			}
+			if st, err := os.Stat(encPath); err == nil {
+				encBytes += st.Size()
 			}
 			_ = os.Remove(encPath)
 			if err != nil {
@@ -707,6 +806,14 @@ func FindOptimalCRF(ctx context.Context, opts CalibrateOptions) (CalibrateResult
 			// Quality below target -> need lower CRF (better quality).
 			high = mid - 1
 		}
+		// Both conditions of meetsTarget, as one distance to the target.
+		tried = append(tried, qualityPoint{crf: mid, margin: min(mean-target, minVMAF-(target-2.5))})
+		if atQualityLimit(tried) {
+			break
+		}
+		if low <= high {
+			mid = nextCRF(tried, low, high)
+		}
 	}
 
 	chosen := bestValid
@@ -718,6 +825,76 @@ func FindOptimalCRF(ctx context.Context, opts CalibrateOptions) (CalibrateResult
 	}
 
 	return finalizeCalibration(chosen.crf, chosen.meanVMAF, chosen.minVMAF, chosen.encBytes, refVideoBytes, maxIter), nil
+}
+
+// probeArgs returns the FFmpeg arguments that encode the clip refPath to encPath.
+func probeArgs(opts CalibrateOptions, qArgs []string, refPath, encPath string, onGPU bool) []string {
+	args := []string{"-hide_banner", "-y", "-nostats", "-progress", "pipe:1"}
+	if onGPU {
+		var decodeArgs []string
+		decodeArgs, qArgs = opts.KeepOnGPU(qArgs)
+		args = append(args, decodeArgs...)
+	} else {
+		args = append(args, "-hwaccel", "auto")
+	}
+	if ffmpeg.SupportsApplyCropping(opts.FFmpegExe) {
+		args = append(args, "-apply_cropping", "codec")
+	}
+	args = append(args, "-i", refPath)
+	args = append(args, opts.DeviceArgs...)
+	args = append(args, "-c:v", opts.Encoder.Name())
+	args = append(args, qArgs...)
+	// By default the frame times are rounded to the average frame rate, which
+	// moves the frames of variable frame rate videos away from their source.
+	args = append(args, "-enc_time_base", "1:90000")
+	return append(args, "-an", "-sn", encPath)
+}
+
+// cutClip copies the first durationSec seconds of clip to dst. A clip copied
+// from the middle of a video starts at the keyframe before the wanted position,
+// up to 10 seconds early, and every search round would encode and measure that
+// too. It reports false when the clip has to be used as it is.
+func cutClip(ctx context.Context, opts CalibrateOptions, clip, dst string, durationSec float64) bool {
+	args := []string{"-hide_banner", "-y", "-nostats",
+		"-t", fmt.Sprintf("%.3f", durationSec), "-i", clip, "-map", "0:v:0", "-c:v", "copy", dst}
+	rc, _ := ffmpeg.Run(ctx, opts.FFmpegExe, args, clip, durationSec, opts.Logger, nil, opts.RegisterSuspend)
+	st, err := os.Stat(dst)
+	return rc == 0 && err == nil && st.Size() > 0
+}
+
+// qualityPoint is a tested CRF and how far its VMAF is above the target.
+type qualityPoint struct {
+	crf    int
+	margin float64
+}
+
+// typicalVMAFStep is the usual VMAF loss per CRF step, used until two tested
+// values give the real one.
+const typicalVMAFStep = 0.6
+
+// atQualityLimit reports whether the last step to a lower CRF brought next to
+// nothing while the target is still missed. Very grainy videos do this: the
+// encoder is at its limit and more search rounds would not reach the target.
+func atQualityLimit(tried []qualityPoint) bool {
+	if len(tried) < 2 {
+		return false
+	}
+	prev, last := tried[len(tried)-2], tried[len(tried)-1]
+	return last.margin < -1 && prev.crf-last.crf >= 2 && last.margin-prev.margin < 0.2
+}
+
+// nextCRF returns the CRF from low to high that should come closest to the
+// target, on a straight line through the last two tested points.
+func nextCRF(tried []qualityPoint, low, high int) int {
+	last := tried[len(tried)-1]
+	step := typicalVMAFStep
+	if len(tried) > 1 {
+		prev := tried[len(tried)-2]
+		// Two close values can give a slope that is mostly noise.
+		step = min(max((prev.margin-last.margin)/float64(last.crf-prev.crf), 0.3), 1.5)
+	}
+	next := last.crf + int(math.Round(last.margin/step))
+	return min(max(next, low), high)
 }
 
 func finalizeCalibration(crf int, meanVMAF, minVMAF float64, encBytes, refBytes int64, iterations int) CalibrateResult {

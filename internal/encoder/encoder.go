@@ -5,6 +5,7 @@ package encoder
 
 import (
 	"context"
+	"fmt"
 	"os/exec"
 	"strings"
 	"time"
@@ -27,16 +28,21 @@ const (
 // given codec and optional extra flags to verify that the encoder is available
 // and functional. Returns true only when FFmpeg exits cleanly without encoder errors.
 func trialEncode(ffmpegPath, codec string, extraArgs ...string) bool {
+	return trialEncodeSize(context.Background(), ffmpegPath, codec, 256, 256, extraArgs...)
+}
+
+// trialEncodeSize is trialEncode for a given picture size.
+func trialEncodeSize(ctx context.Context, ffmpegPath, codec string, width, height int, extraArgs ...string) bool {
 	if ffmpegPath == "" {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), TrialEncodeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, TrialEncodeTimeout)
 	defer cancel()
 
 	args := []string{
 		"-hide_banner",
 		"-f", "lavfi",
-		"-i", "color=c=black:s=256x256:d=0.1",
+		"-i", fmt.Sprintf("color=c=black:s=%dx%d:d=0.1", width, height),
 		"-frames:v", "1",
 		"-c:v", codec,
 	}
@@ -55,6 +61,17 @@ func trialEncode(ffmpegPath, codec string, extraArgs ...string) bool {
 		return false
 	}
 	return true
+}
+
+// RejectsSize reports whether enc works but refuses the given picture size, as
+// GPU encoders do below a minimum and above a maximum that depend on the GPU.
+// It runs two trial encodes with args, so call it only after an encode failed.
+func RejectsSize(ctx context.Context, ffmpegPath string, enc Encoder, width, height int, args []string) bool {
+	if width <= 0 || height <= 0 {
+		return false
+	}
+	return !trialEncodeSize(ctx, ffmpegPath, enc.Name(), width, height, args...) &&
+		trialEncodeSize(ctx, ffmpegPath, enc.Name(), 256, 256, args...)
 }
 
 // Encoder abstracts a video encoder's FFmpeg argument generation and availability probing.
