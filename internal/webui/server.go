@@ -883,7 +883,7 @@ func (s *Server) handleRunFiles(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	s.withStore(w, r, func(store database.Store) {
-		data, err := dashboard.CollectData(r.Context(), store)
+		data, err := dashboard.CollectData(r.Context(), store, r.URL.Query().Get("drive"))
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
 			return

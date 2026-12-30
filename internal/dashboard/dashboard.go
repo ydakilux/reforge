@@ -25,7 +25,10 @@ type DashboardData struct {
 	Timeline        []database.TimelinePoint       `json:"timeline"`
 }
 
-func collectData(ctx context.Context, store database.Store) (*DashboardData, error) {
+// CollectData gathers the metrics of the dashboard page and of its JSON API.
+// driveRoot limits them to one drive, "" means all. The list of drives and the
+// timeline, which names the drive of each point, always hold all drives.
+func CollectData(ctx context.Context, store database.Store, driveRoot string) (*DashboardData, error) {
 	data := &DashboardData{
 		GeneratedAt: time.Now().Format("2006-01-02 15:04:05"),
 	}
@@ -37,42 +40,42 @@ func collectData(ctx context.Context, store database.Store) (*DashboardData, err
 		return nil, fmt.Errorf("get drive roots: %w", err)
 	}
 
-	data.Stats, err = store.GetStats(ctx, "")
+	data.Stats, err = store.GetStats(ctx, driveRoot)
 	if err != nil {
 		return nil, fmt.Errorf("get stats: %w", err)
 	}
 
-	data.Errors, err = store.GetErrors(ctx, "", "")
+	data.Errors, err = store.GetErrors(ctx, driveRoot, "")
 	if err != nil {
 		return nil, fmt.Errorf("get errors: %w", err)
 	}
 
-	data.Recent, err = store.GetRecent(ctx, 100)
+	data.Recent, err = store.GetRecent(ctx, driveRoot, 100)
 	if err != nil {
 		return nil, fmt.Errorf("get recent: %w", err)
 	}
 
-	data.NotBeneficial, err = store.GetNotBeneficial(ctx, "")
+	data.NotBeneficial, err = store.GetNotBeneficial(ctx, driveRoot)
 	if err != nil {
 		return nil, fmt.Errorf("get not beneficial: %w", err)
 	}
 
-	data.Formats, err = store.GetFormatBreakdown(ctx, "")
+	data.Formats, err = store.GetFormatBreakdown(ctx, driveRoot)
 	if err != nil {
 		return nil, fmt.Errorf("get formats: %w", err)
 	}
 
-	data.SpaceSaved, err = store.GetSpaceSaved(ctx, "total")
+	data.SpaceSaved, err = store.GetSpaceSaved(ctx, driveRoot, "total")
 	if err != nil {
 		return nil, fmt.Errorf("get space saved total: %w", err)
 	}
 
-	data.SpaceSavedWeek, err = store.GetSpaceSaved(ctx, "week")
+	data.SpaceSavedWeek, err = store.GetSpaceSaved(ctx, driveRoot, "week")
 	if err != nil {
 		return nil, fmt.Errorf("get space saved week: %w", err)
 	}
 
-	data.SpaceSavedMonth, err = store.GetSpaceSaved(ctx, "month")
+	data.SpaceSavedMonth, err = store.GetSpaceSaved(ctx, driveRoot, "month")
 	if err != nil {
 		return nil, fmt.Errorf("get space saved month: %w", err)
 	}
@@ -85,14 +88,8 @@ func collectData(ctx context.Context, store database.Store) (*DashboardData, err
 	return data, nil
 }
 
-// CollectData gathers all aggregate, timeline, format, recent, error, and
-// not-beneficial metrics from store for dashboard rendering or JSON API responses.
-func CollectData(ctx context.Context, store database.Store) (*DashboardData, error) {
-	return collectData(ctx, store)
-}
-
 func Generate(ctx context.Context, store database.Store, outputPath string) (string, error) {
-	data, err := collectData(ctx, store)
+	data, err := CollectData(ctx, store, "")
 	if err != nil {
 		return "", fmt.Errorf("collect dashboard data: %w", err)
 	}
