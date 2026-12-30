@@ -12,6 +12,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **The web interface can skip the PIN on networks you trust.** Two options in Settings, both off by default and applied at once: "No PIN through Tailscale" (`web.no_pin_tailscale`) and "No PIN from this PC and its local network" (`web.no_pin_local`). The PIN is still asked from every other network, behind a reverse proxy that names its visitor (`X-Forwarded-For` and similar), and under a public domain name. Leave the local network off if a reverse proxy without these headers publishes Reforge, or on a laptop used on public Wi-Fi.
 - **Sizes per codec in the statistics**: the number of files, the size before, the size after and the space saved, for H265, for AV1 and in total. Shown under **Stats** in the terminal, by `reforge stats` and in the Web UI under **Stats & Dashboard**. In the terminal this table replaces the lines "Kept original", "Kept converted" and "Space saved".
 
+### Changed
+- **Documentation**: the README is a short overview now. The details moved to separate pages in `docs/`: usage, web interface, encoders, configuration, quality, troubleshooting and development. New screenshots with made-up file names.
+
 ### Fixed
 - **The worker charts of the Web UI show local time** instead of UTC.
 - **`d:\` and `D:\` count as one drive.** The drive letter was stored as typed, so the same drive could appear twice in the statistics, and a file converted from `d:\` was converted again from `D:\`. The database is corrected at the first start. A file that was stored under both spellings then counts once.

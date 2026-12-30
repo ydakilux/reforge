@@ -1,4 +1,6 @@
-# Reforge - Quality Settings Guide
+# Quality settings
+
+[← Back to the README](../README.md)
 
 ## Overview
 
@@ -8,19 +10,19 @@ When `"video_encoder"` is set to `"auto"` (the default), the tool picks the best
 
 ## Configuration Location
 
-Edit `reforge.json` (next to the executable)
+Edit `reforge.json` (next to the executable), or use **Settings** in the [web interface](WEB_UI.md). Every field is listed in [Configuration](CONFIGURATION.md).
 
 ## Quality Presets
 
-### 0. **auto_vmaf** (Per-File Perceptual Calibration)
-Extracts short video-only sample clips and runs a fast binary search (up to 4 iterations) using Netflix `libvmaf` to find the highest CRF/CQ value (smallest file) that still achieves `target_vmaf` (default `95.0` — visually indistinguishable). Also aborts early as `not_beneficial` when a video is already optimally compressed.
+### 0. **auto_vmaf** (Default)
+Encodes short sample clips of each video and measures them with Netflix `libvmaf` (up to 4 rounds) to find the highest CRF/CQ value (smallest file) that still achieves `target_vmaf` (default `95.0` — hard to tell from the original). It needs an FFmpeg with `libvmaf`. Also aborts early as `not_beneficial` when a video is already optimally compressed.
 
 ```json
 "quality_preset": "auto_vmaf",
 "target_vmaf": 95.0
 ```
 
-**Use when:** You want guaranteed visual transparency with maximum safe compression across heterogeneous libraries (clean digital, noisy cinema, animation).
+**Use when:** You want the smallest files that still look like the original, also with a mixed library (clean digital, noisy cinema, animation).
 
 ---
 
@@ -35,7 +37,7 @@ Prioritizes quality over file size. May result in larger files on heavily compre
 
 ---
 
-### 2. **balanced** (Default)
+### 2. **balanced**
 Balance between quality and file size reduction.
 
 ```json
@@ -61,7 +63,7 @@ Prioritizes file size reduction over quality.
 
 By default (`"verify_quality": true`), Reforge verifies every smaller output file before moving it into `REFORGED\`:
 
-- Uses **smart sampling** (`6 × 15s` whole-second windows skipping intro logos and end credits on long videos; full measurement on clips ≤ 90s) with `libvmaf` (`n_subsample=3`, automatic `vmaf_4k_v0.6.1` on >1920px width, and `ssim` fallback if `libvmaf` is absent).
+- Uses **smart sampling** (`6 × 15s` whole-second windows skipping intro logos and end credits on long videos; full measurement on clips ≤ 90s) with `libvmaf` (`n_subsample=3`, automatic `vmaf_4k_v0.6.1` on >1920px width, and `ssim` fallback if `libvmaf` is absent). An SSIM score is only shown: it never rejects a file.
 - **Automatic frame-shift & container alignment**:
   - For indexless containers (`mpegts` / `mpeg`, detected via FFprobe even when named `.mp4`), verifies an unseeked `0..15s` window from frame 0 so both streams stay frame-exact.
   - On indexed containers (`mp4`, `mkv`, `mov`), if a sought window scores `< 88.0` on VMAF, automatically retries ±1 and ±2 frame shifts (`trim=start_frame`) to recover from B-frame / edit-list `start_time` or VFR boundary mismatches without ever masking genuine quality degradation.
@@ -239,7 +241,7 @@ Let the tool pick the best encoder for your hardware:
 ```json
 {
   "video_encoder": "auto",
-  "quality_preset": "balanced"
+  "quality_preset": "auto_vmaf"
 }
 ```
 
@@ -344,7 +346,7 @@ This is expected. GPU encoders trade a small amount of quality for speed. If you
 ```json
 {
   "video_encoder": "auto",
-  "quality_preset": "balanced",
+  "quality_preset": "auto_vmaf",
   "custom_quality_sd": 0,
   "custom_quality_720p": 0,
   "custom_quality_1080p": 0,
