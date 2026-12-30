@@ -4,7 +4,7 @@ This document provides coding standards and development commands for AI agents w
 
 ## Project Overview
 
-A CLI batch video conversion tool for Windows that converts videos to MP4 (HEVC/H.265) using FFmpeg, with per-drive caching, producer-consumer pipeline, optional Seq logging, and detailed per-file conversion reporting with size comparisons.
+A batch video conversion tool for Windows and Linux (CLI, terminal UI and web UI) that converts videos to HEVC or AV1 using FFmpeg, with an SQLite conversion database, a producer-consumer pipeline, quality verification (VMAF/SSIM), optional Seq logging, and detailed per-file reporting.
 
 ## Build & Run Commands
 
@@ -26,7 +26,7 @@ go mod verify
 go build -o reforge.exe
 
 # Production build (optimized, smaller binary)
-go build -ldflags="-s -w" -o video-converter.exe
+go build -ldflags="-s -w" -o reforge.exe
 
 # Cross-compile (if needed)
 GOOS=windows GOARCH=amd64 go build -o reforge.exe
@@ -128,7 +128,7 @@ import (
 - **Variables**: camelCase (`fileHash`, `driveRoot`, `totalDuration`)
 - **Constants**: PascalCase or UPPER_SNAKE_CASE (`MaxQueueSize`, `DEFAULT_CHUNK_SIZE`)
 - **Functions**: camelCase for private, PascalCase for exported (`getFileHash`, `ProcessConversion`)
-- **Structs**: PascalCase (`Config`, `DatabaseManager`, `VideoInfo`)
+- **Structs**: PascalCase (`Config`, `Converter`, `VideoInfo`)
 - **Interfaces**: PascalCase ending in -er when possible (`Reader`, `Converter`, `Hook`)
 - **Acronyms**: Maintain case consistency (URL, ID, JSON, HTTP not Url, Id, Json, Http)
 
@@ -160,7 +160,7 @@ info, _ := os.Stat(filePath)
 ```
 
 ### Concurrency Patterns
-- Use sync.Mutex for protecting shared state (DatabaseManager)
+- Use sync.Mutex for protecting shared state
 - Prefer channels for goroutine communication
 - Close channels when done producing: `defer close(jobQueue)`
 - Use sync.WaitGroup for coordinating goroutine completion
@@ -184,7 +184,7 @@ info, _ := os.Stat(filePath)
 
 ### Context & Timeouts
 - Use context.WithTimeout for external command execution
-- Default timeout for MediaInfo/FFprobe: 30 seconds
+- Default timeout for FFprobe: 30 seconds
 - Always defer cancel(): `defer cancel()`
 - Pass context to long-running operations
 
@@ -225,21 +225,20 @@ info, _ := os.Stat(filePath)
 - Hash is hex-encoded string
 
 ### Database Management
-- One JSON cache per drive root: `D:\converted_files.json`
-- Thread-safe access via DatabaseManager with RWMutex
-- Atomic writes using .tmp + rename pattern
-- Flush after each job completion for safety
-- Key is file hash, value is Record struct
+- One SQLite database, `conversions.db`, next to the executable (or `--db-path`), in WAL mode
+- Access it through `database.Store` (`internal/database`)
+- `conversions` holds the latest result per file hash; `runs` and `run_files` hold the history
+- Save each result as soon as its job completes
 
 ### FFmpeg Integration
 - Parse progress via stdout: `out_time_ms`, `out_time_us`, `out_time`
 - Report progress every 5% increment
 - Use flags: `-hide_banner`, `-y`, `-nostats`, `-progress pipe:1`
-- Container format: always MP4 with `-movflags +faststart`
-- Quality parameter: use `-crf` for libx265, `-cq` for nvenc encoders
+- Container format: MKV sources stay MKV, other sources become MP4 with `-movflags +faststart`
+- Quality parameter: each encoder in `internal/encoder` builds its own (`-crf` for libx265 and libsvtav1, `-cq` for NVENC, `-qp_i`/`-qp_p` for AMF, `-global_quality` for QSV)
 
 ### Output Organization
-- Final location: `<Drive>\REFORGED\<ParentFolder>\<filename>.mp4`
+- Final location: `<Drive>\REFORGED\<ParentFolder>\<filename>.mp4` (or `.mkv`)
 - Temp location: `<Drive>\REFORGED\_TEMP\<ParentFolder>\__tmp__<hash8>.mp4`
 - Sanitize folder names: replace `[\/:*?"<>|]` with `_`
 - Handle duplicate filenames by appending hash
@@ -250,12 +249,17 @@ info, _ := os.Stat(filePath)
 - Uses X-Seq-ApiKey header when API key provided
 - Gracefully continues if Seq is unavailable
 
+### Terminal and Web UI
+- While the terminal UI runs, it owns the terminal: never write to stdout/stderr or read stdin; use the logger
+- In the web page, never put names or paths into inline handlers; use `data-` attributes and `this.dataset`
+- Never log the web token
+
 ## Testing Requirements
 
 - Test file discovery with various extensions (case-insensitive)
 - Test hash consistency (same file = same hash)
-- Mock external executables (MediaInfo, FFmpeg, FFprobe)
-- Test database load/save atomicity
+- Mock external executables (FFmpeg, FFprobe)
+- Test database reads and writes
 - Test concurrent producer/consumer pipeline
 - Validate output path construction on Windows
 - Test drive root detection with filepath.VolumeName

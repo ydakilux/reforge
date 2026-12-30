@@ -1,6 +1,6 @@
 # Design : Intégration Professionnelle de l'AV1 dans Reforge
 
-Statut : **Spécification validée & Audit complet effectué (Prête pour implémentation)** — toutes les décisions (§11) et vérifications inter-systèmes (§8 & §9) sont figées ; aucune modification de code Go n'est encore appliquée.  
+Statut : **Implémenté**. Ce document garde la trace de la conception ; le code et le [CHANGELOG](CHANGELOG.md) font foi en cas de différence.  
 Base de code analysée : commit `ef0d41c` (inclut `runs` / `run_files`, `GPUSlots`, fallback CPU persistant par run, déduplication et protection `already_hevc`).
 
 ---

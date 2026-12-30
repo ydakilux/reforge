@@ -8,6 +8,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+- **The Web UI answers on this machine only by default** (`127.0.0.1:8300`). A saved `web.listen_addr` is kept. When the address is open to the network and no token is set, Reforge creates a PIN, saves it and shows it in the terminal header.
+- **A GPU encoding failure switches the run to the CPU automatically**, with one log message. The former question froze the terminal UI, because the answer could never reach it.
+
+### Fixed
+- **Truncated and damaged sources are no longer kept as good conversions**: an output that lacks footage fails with `incomplete` and the original is left untouched.
+- **MP4 audio tracks**: with several tracks, each one now gets its own codec option in source order. Previously a file with a DTS track before an AAC track had its tracks swapped.
+- **Web UI batches are never lost** when several are started at the same moment.
+- **Stray log lines** no longer appear below the terminal UI.
+- **FFmpeg 6** works again: `-apply_cropping` is only used when FFmpeg offers it as a file option (7.1 and later).
+
+### Security
+- The Web UI refuses requests sent by other web sites and, without a token, unknown host names; it locks addresses that guess PINs, no longer runs script hidden in folder names, and keeps the token out of the log. `reforge.json` is readable by its owner only.
+
+### Removed
+- Unused code and the unused settings `mediainfo_path` and `gpu_preset`. Existing config files still load. MediaInfo is not needed.
+
+### Developer
+- `Test` workflow, started by hand from the GitHub Actions page.
+
 ---
 
 ## [0.12.5] - 2026-12-23
