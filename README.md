@@ -21,12 +21,13 @@
 
 Drop a folder on Reforge. It finds the best setting for **each video**, converts it on your graphics card, **measures the quality** against the original, and keeps the new file only if it is smaller and still looks good.
 
-| Test clips, RTX 5070 Laptop | File size | Quality (VMAF, out of 100) |
-|---|---|---|
-| **H.265** | **73% smaller** | around 95 |
-| **AV1** | **83% smaller** | around 95 |
+**Real result, from the author's own library:**
 
-<sub>Short sample clips. Your savings depend on your videos: old or lightly compressed files shrink a lot, and files that are already well compressed shrink little. A file that would not get smaller is left alone.</sub>
+| Videos converted | Before | After | Space saved |
+|---|---|---|---|
+| **815** | 905.8 GB | 420.6 GB | **485.3 GB (53.6%)** |
+
+<sub>H.265 and AV1 together, with several versions of Reforge up to December 2026. Only converted files are counted: videos that would not get smaller, or were already in H.265 or AV1, were left alone. The 173 files with a quality score average 95.5 out of 100 (VMAF). Your savings depend on your videos.</sub>
 
 ## Why Reforge?
 
