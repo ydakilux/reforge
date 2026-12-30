@@ -11,6 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 - **Sizes per codec in the statistics**: the number of files, the size before, the size after and the space saved, for H265, for AV1 and in total. Shown under **Stats** in the terminal, by `reforge stats` and in the Web UI under **Stats & Dashboard**. In the terminal this table replaces the lines "Kept original", "Kept converted" and "Space saved".
 
+### Changed
+- **The drive filter of the Web UI applies to the whole dashboard**: the totals, the sizes per codec, both small charts and the recent conversions. Before, only the history chart and the recent conversions followed it, and a drive without recent conversions showed an empty list.
+
 ### Fixed
 - **The worker charts of the Web UI show local time** instead of UTC.
 - **`d:\` and `D:\` count as one drive.** The drive letter was stored as typed, so the same drive could appear twice in the statistics, and a file converted from `d:\` was converted again from `D:\`. The database is corrected at the first start. A file that was stored under both spellings then counts once.

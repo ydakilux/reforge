@@ -146,7 +146,7 @@ func RenderErrors(ctx context.Context, w io.Writer, store database.Store, drive,
 // summarising the unique source/destination drive roots and aggregate space
 // totals across the displayed records.
 func RenderRecent(ctx context.Context, w io.Writer, store database.Store, limit int) error {
-	records, err := store.GetRecent(ctx, limit)
+	records, err := store.GetRecent(ctx, "", limit)
 	if err != nil {
 		return err
 	}
@@ -309,7 +309,7 @@ var periodLabels = map[string]string{
 
 // RenderSpaceSaved writes the space-saved report for the given period.
 func RenderSpaceSaved(ctx context.Context, w io.Writer, store database.Store, period string) error {
-	result, err := store.GetSpaceSaved(ctx, period)
+	result, err := store.GetSpaceSaved(ctx, "", period)
 	if err != nil {
 		return err
 	}

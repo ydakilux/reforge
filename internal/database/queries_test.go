@@ -318,7 +318,7 @@ func TestGetRecent(t *testing.T) {
 	seedTestDB(t, store)
 	ctx := context.Background()
 
-	recs, err := store.GetRecent(ctx, 3)
+	recs, err := store.GetRecent(ctx, "", 3)
 	if err != nil {
 		t.Fatalf("GetRecent: %v", err)
 	}
@@ -340,7 +340,7 @@ func TestGetRecent_AllRecords(t *testing.T) {
 	seedTestDB(t, store)
 	ctx := context.Background()
 
-	recs, err := store.GetRecent(ctx, 100)
+	recs, err := store.GetRecent(ctx, "", 100)
 	if err != nil {
 		t.Fatalf("GetRecent(100): %v", err)
 	}
@@ -353,7 +353,7 @@ func TestGetRecent_EmptyDB(t *testing.T) {
 	store := newTestSQLiteStore(t)
 	ctx := context.Background()
 
-	recs, err := store.GetRecent(ctx, 10)
+	recs, err := store.GetRecent(ctx, "", 10)
 	if err != nil {
 		t.Fatalf("GetRecent on empty DB: %v", err)
 	}
@@ -367,7 +367,7 @@ func TestGetRecent_FieldPopulation(t *testing.T) {
 	seedTestDB(t, store)
 	ctx := context.Background()
 
-	recs, err := store.GetRecent(ctx, 100)
+	recs, err := store.GetRecent(ctx, "", 100)
 	if err != nil {
 		t.Fatalf("GetRecent: %v", err)
 	}
@@ -478,7 +478,7 @@ func TestGetSpaceSaved_Total(t *testing.T) {
 	seedTestDB(t, store)
 	ctx := context.Background()
 
-	res, err := store.GetSpaceSaved(ctx, "total")
+	res, err := store.GetSpaceSaved(ctx, "", "total")
 	if err != nil {
 		t.Fatalf("GetSpaceSaved(total): %v", err)
 	}
@@ -502,7 +502,7 @@ func TestGetSpaceSaved_Week(t *testing.T) {
 	seedTestDB(t, store)
 	ctx := context.Background()
 
-	res, err := store.GetSpaceSaved(ctx, "week")
+	res, err := store.GetSpaceSaved(ctx, "", "week")
 	if err != nil {
 		t.Fatalf("GetSpaceSaved(week): %v", err)
 	}
@@ -523,7 +523,7 @@ func TestGetSpaceSaved_Month(t *testing.T) {
 	seedTestDB(t, store)
 	ctx := context.Background()
 
-	res, err := store.GetSpaceSaved(ctx, "month")
+	res, err := store.GetSpaceSaved(ctx, "", "month")
 	if err != nil {
 		t.Fatalf("GetSpaceSaved(month): %v", err)
 	}
@@ -542,7 +542,7 @@ func TestGetSpaceSaved_EmptyDB(t *testing.T) {
 	store := newTestSQLiteStore(t)
 	ctx := context.Background()
 
-	res, err := store.GetSpaceSaved(ctx, "total")
+	res, err := store.GetSpaceSaved(ctx, "", "total")
 	if err != nil {
 		t.Fatalf("GetSpaceSaved on empty DB: %v", err)
 	}
@@ -558,7 +558,7 @@ func TestGetSpaceSaved_InvalidPeriod(t *testing.T) {
 	store := newTestSQLiteStore(t)
 	ctx := context.Background()
 
-	_, err := store.GetSpaceSaved(ctx, "invalid")
+	_, err := store.GetSpaceSaved(ctx, "", "invalid")
 	if err == nil {
 		t.Fatal("expected error for invalid period")
 	}
@@ -716,7 +716,7 @@ func TestGetSpaceSaved_WeekBoundaryHourPrecision(t *testing.T) {
 	add("inside", now.Add(-7*24*time.Hour+2*time.Hour))
 	add("outside", now.Add(-7*24*time.Hour-2*time.Hour))
 
-	res, err := store.GetSpaceSaved(ctx, "week")
+	res, err := store.GetSpaceSaved(ctx, "", "week")
 	if err != nil {
 		t.Fatalf("GetSpaceSaved: %v", err)
 	}

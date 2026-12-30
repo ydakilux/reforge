@@ -1233,7 +1233,7 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
     <div class="card-header" style="margin-bottom:0.75rem;">
       <div class="card-title" data-i18n="db_title">Statistiques globales (SQLite conversions.db)</div>
       <div class="controls-bar">
-        <select id="dbDriveFilter" onchange="applyDashboardFilters()" style="padding:0.35rem 0.65rem; background:var(--surface2); border:1px solid var(--border); border-radius:8px;">
+        <select id="dbDriveFilter" onchange="loadDashboard()" style="padding:0.35rem 0.65rem; background:var(--surface2); border:1px solid var(--border); border-radius:8px;">
           <option value="" data-i18n="all_drives">Tous les disques</option>
         </select>
         <button class="btn btn-sm" onclick="loadDashboard()" data-i18n="btn_refresh">↻ Actualiser</button>
@@ -3485,18 +3485,20 @@ function onTlDateInput() {
   renderDashboardTimeline();
 }
 
-function applyDashboardFilters() {
-  if (cachedDashboard) renderDashboardData(cachedDashboard);
-}
+let dashboardRequest = 0;
 
+// loadDashboard loads the numbers of the chosen drive, or of all drives.
 async function loadDashboard() {
+  const request = ++dashboardRequest;
+  const drvSel = document.getElementById('dbDriveFilter');
+  const prevDrv = drvSel.value;
   try {
-    const r = await apiFetch('./api/dashboard');
+    const r = await apiFetch('./api/dashboard?drive=' + encodeURIComponent(prevDrv));
     const d = await r.json();
+    if (request !== dashboardRequest) return; // another drive was chosen meanwhile
+    if (!r.ok) { showToast(d.error); return; }
     cachedDashboard = d;
 
-    const drvSel = document.getElementById('dbDriveFilter');
-    const prevDrv = drvSel.value;
     drvSel.innerHTML = '<option value="" data-i18n="all_drives">' + esc(t('all_drives')) + '</option>';
     (d.driveRoots || []).forEach(dr => {
       const opt = document.createElement('option');
@@ -3540,12 +3542,9 @@ function renderDashboardData(d) {
     sizeRow('<span class="badge b-av1">AV1</span>', st.KeptAV1, st.KeptAV1Original, st.KeptAV1Converted) +
     sizeRow('Total', st.SuccessCount, st.KeptOriginal, st.KeptConverted);
 
-  const selDrive = document.getElementById('dbDriveFilter').value;
-
   // Recent table
   const tbody = document.getElementById('dbRecentBody');
-  let rec = d.recent || [];
-  if (selDrive) rec = rec.filter(x => x.DriveRoot === selDrive);
+  const rec = d.recent || [];
   tbody.innerHTML = rec.slice(0, 40).map(x => {
     const name = (x.SourcePath || '').split(/[\\/]/).pop();
     const isKept = !x.Error && !x.Note && x.ConvertedSize > 0;

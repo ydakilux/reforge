@@ -175,16 +175,18 @@ func (s *SQLiteStore) GetNotBeneficial(ctx context.Context, driveRoot string) ([
 }
 
 // GetRecent returns the most recent conversion records, ordered by converted_at descending.
-func (s *SQLiteStore) GetRecent(ctx context.Context, limit int) ([]RecentRecord, error) {
+// Pass driveRoot="" for all drives.
+func (s *SQLiteStore) GetRecent(ctx context.Context, driveRoot string, limit int) ([]RecentRecord, error) {
 	query := `
 		SELECT file_hash, drive_root, source_path, original_size, converted_size,
 		       output_path, note, error, source_codec, target_codec,
 		       effective_crf, vmaf_score, vmaf_min, quality_metric, converted_at
 		FROM conversions
+		WHERE ? = '' OR drive_root = ?
 		ORDER BY converted_at DESC
 		LIMIT ?`
 
-	rows, err := s.db.QueryContext(ctx, query, limit)
+	rows, err := s.db.QueryContext(ctx, query, driveRoot, driveRoot, limit)
 	if err != nil {
 		return nil, fmt.Errorf("get recent: %w", err)
 	}
@@ -282,7 +284,8 @@ func (s *SQLiteStore) GetFormatBreakdown(ctx context.Context, driveRoot string) 
 
 // GetSpaceSaved returns total space saved for a given time period.
 // period: "week" (7 days), "month" (30 days), "total" (all time).
-func (s *SQLiteStore) GetSpaceSaved(ctx context.Context, period string) (*SpaceSavedResult, error) {
+// Pass driveRoot="" for all drives.
+func (s *SQLiteStore) GetSpaceSaved(ctx context.Context, driveRoot, period string) (*SpaceSavedResult, error) {
 	var conditions []string
 	conditions = append(conditions, `(error IS NULL OR error = '')`)
 	conditions = append(conditions, `(note IS NULL OR note = '')`)
@@ -297,6 +300,11 @@ func (s *SQLiteStore) GetSpaceSaved(ctx context.Context, period string) (*SpaceS
 		// no time filter
 	default:
 		return nil, fmt.Errorf("invalid period %q: must be week, month, or total", period)
+	}
+
+	if driveRoot != "" {
+		conditions = append(conditions, `drive_root = ?`)
+		args = append(args, driveRoot)
 	}
 
 	query := `
