@@ -263,6 +263,9 @@ var french = map[string]string{
 	"Fast hardware/CPU encoding, universal compatibility": "Encodage rapide GPU/CPU, compatible partout",
 
 	"Files":            "Fichiers",
+	"Before":           "Avant",
+	"After":            "Après",
+	"Converted to":     "Converti en",
 	"Files:      %d\n": "Fichiers:   %d\n",
 
 	"Fixed low CRF/CQ prioritizing visual transparency":                                                    "CRF/CQ bas et fixe, priorité à la qualité visuelle",
@@ -291,8 +294,6 @@ var french = map[string]string{
 	"High Quality":            "Haute qualité",
 	"Increase %":              "Hausse %",
 	"Initialising…":           "Initialisation…",
-	"Kept converted:   %s\n":  "Taille après:     %s\n",
-	"Kept original:    %s\n":  "Taille avant:     %s\n",
 	"Language":                "Langue",
 	"List failed conversions": "Liste des conversions en erreur",
 	"Loading…":                "Chargement…",
@@ -387,7 +388,6 @@ var french = map[string]string{
 	"Space Saver":                                                            "Gain de place",
 	"Space Savings":                                                          "Gain de place",
 	"Space saved":                                                            "Espace gagné",
-	"Space saved:      %s (%.1f%%)\n":                                        "Espace gagné:     %s (%.1f%%)\n",
 
 	"Start HTTP/SSE server for remote control & launching": "Démarrer le serveur Web pour lancer et contrôler à distance",
 

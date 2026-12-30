@@ -30,7 +30,7 @@ const HashChunkSize = 16 * 1024 * 1024 // 16 MB
 func GetDriveRoot(filePath string) string {
 	vol := filepath.VolumeName(filePath)
 	if vol != "" {
-		return vol + string(filepath.Separator)
+		return NormalizeDriveRoot(vol + string(filepath.Separator))
 	}
 
 	if runtime.GOOS == "windows" {
@@ -62,11 +62,20 @@ func GetDriveRoot(filePath string) string {
 	return "/"
 }
 
+// NormalizeDriveRoot writes a Windows drive letter in upper case, because "d:\"
+// and "D:\" are the same drive. Other roots stay as they are.
+func NormalizeDriveRoot(root string) string {
+	if len(root) >= 2 && root[1] == ':' {
+		return strings.ToUpper(root[:1]) + root[1:]
+	}
+	return root
+}
+
 // GetParentFolderName returns the immediate parent folder name of filePath
 // relative to driveRoot. Returns "ROOT" when the file sits directly on the drive.
 func GetParentFolderName(filePath, driveRoot string) string {
-	dir := filepath.Dir(filePath)
-	cleanRoot := filepath.Clean(driveRoot)
+	dir := NormalizeDriveRoot(filepath.Dir(filePath))
+	cleanRoot := filepath.Clean(NormalizeDriveRoot(driveRoot))
 	if filepath.Clean(dir) == cleanRoot {
 		return "ROOT"
 	}
