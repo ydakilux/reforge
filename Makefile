@@ -183,6 +183,7 @@ clean:  ## Remove build artifacts and coverage files
 	rm -f $(BENCHMARK_WIN) $(BENCHMARK_LINUX) $(BENCHMARK_DARWIN)
 	rm -f $(COVERAGE)
 	rm -f rsrc_windows_*.syso
+	rm -f THIRD_PARTY_LICENSES.txt
 
 # ──────────────────────────────────────────────────────────────────
 # Sample video download (Big Buck Bunny)

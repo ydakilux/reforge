@@ -648,7 +648,7 @@ Copyright (C) 2026 Ydakilux
 
 Reforge is free software: you can redistribute it and modify it under the terms of the [GNU General Public License, version 3](LICENSE). It comes without any warranty.
 
-The Go libraries it is built with use the MIT, BSD and CC0 licenses, which are compatible with the GPL v3. FFmpeg is a separate program with its own license.
+The Go libraries it is built with use the MIT, BSD and CC0 licenses, which are compatible with the GPL v3. Each download contains their texts in `THIRD_PARTY_LICENSES.txt`. FFmpeg is a separate program with its own license.
 
 ## 🙏 Acknowledgments
 

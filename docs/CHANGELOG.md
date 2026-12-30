@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 - **The whole display is available in English and French**: the web pages, the terminal, the reports, the messages of a run and the HTML dashboard. The language follows the system; change it with the EN / FR buttons of the Web UI, **Language** in the main menu, `--lang` or the `language` setting. It is one choice for the whole program, and it applies at once. The command-line help and the technical start-up log stay in English.
-- **License**: Reforge is released under the GNU GPL, version 3.
+- **License**: Reforge is released under the GNU GPL, version 3. The downloads include the license texts of the libraries it uses (`THIRD_PARTY_LICENSES.txt`).
 
 ### Changed
 - **The Web UI answers on this machine only by default** (`127.0.0.1:8300`). A saved `web.listen_addr` is kept. When the address is open to the network and no token is set, Reforge creates a PIN, saves it and shows it in the terminal header.
