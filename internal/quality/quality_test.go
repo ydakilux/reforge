@@ -189,19 +189,19 @@ func TestVerifyWindowsForContainer(t *testing.T) {
 
 func TestBuildQualityFilter(t *testing.T) {
 	got0 := buildQualityFilter(MetricVMAF, 8, 3, false, "", 0, 0)
-	want0 := "[0:v]setpts=PTS-STARTPTS[d];[1:v]setpts=PTS-STARTPTS[r];[d][r]libvmaf=n_threads=8:n_subsample=3"
+	want0 := "[0:v]" + ignoreColorTags + ",setpts=PTS-STARTPTS[d];[1:v]" + ignoreColorTags + ",setpts=PTS-STARTPTS[r];[d][r]libvmaf=n_threads=8:n_subsample=3"
 	if got0 != want0 {
 		t.Errorf("unshifted filter = %q, want %q", got0, want0)
 	}
 
 	gotEnc := buildQualityFilter(MetricVMAF, 8, 3, true, "", 1, 0)
-	wantEnc := "[0:v]trim=start_frame=1,setpts=PTS-STARTPTS[d];[1:v]setpts=PTS-STARTPTS[r];[d][r]libvmaf=n_threads=8:n_subsample=3:model=version=vmaf_4k_v0.6.1"
+	wantEnc := "[0:v]" + ignoreColorTags + ",trim=start_frame=1,setpts=PTS-STARTPTS[d];[1:v]" + ignoreColorTags + ",setpts=PTS-STARTPTS[r];[d][r]libvmaf=n_threads=8:n_subsample=3:model=version=vmaf_4k_v0.6.1"
 	if gotEnc != wantEnc {
 		t.Errorf("enc-shifted filter = %q, want %q", gotEnc, wantEnc)
 	}
 
 	gotSrc := buildQualityFilter(MetricSSIM, 4, 3, false, "ts_sync_mode=nearest", 0, 2)
-	wantSrc := "[0:v]setpts=PTS-STARTPTS[d];[1:v]trim=start_frame=2,setpts=PTS-STARTPTS[r];[d][r]ssim=ts_sync_mode=nearest"
+	wantSrc := "[0:v]" + ignoreColorTags + ",setpts=PTS-STARTPTS[d];[1:v]" + ignoreColorTags + ",trim=start_frame=2,setpts=PTS-STARTPTS[r];[d][r]ssim=ts_sync_mode=nearest"
 	if gotSrc != wantSrc {
 		t.Errorf("src-shifted filter = %q, want %q", gotSrc, wantSrc)
 	}
@@ -230,7 +230,8 @@ func TestMeasureComparesMatchingFrames(t *testing.T) {
 		}
 	}
 	run("-f", "lavfi", "-i", "testsrc2=s=640x360:r=24:d=2", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-qp", "0", src)
-	run("-i", src, "-c:v", "libx264", "-qp", "0", enc)
+	// Color tags that only the encoded video has must not change its score.
+	run("-i", src, "-vf", "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709", "-c:v", "libx264", "-qp", "0", enc)
 
 	score, err := measureWindow(context.Background(), ff, enc, src, false, Window{}, 2, metric, 2, 1, false, logrus.New(), nil, nil)
 	if err != nil {

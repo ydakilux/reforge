@@ -418,15 +418,21 @@ func cpuShare(cpus, n int) int {
 	return max(1, cpus/max(1, n))
 }
 
+// ignoreColorTags removes the color tags before a comparison. An encoder can name
+// colors that the source leaves out. FFmpeg would then convert one of the two
+// videos, which costs several VMAF points although the pictures are the same.
+const ignoreColorTags = "setparams=color_primaries=unknown:color_trc=unknown:colorspace=unknown"
+
 func buildQualityFilter(metric Metric, threads, subsample int, use4KModel bool, matching string, encShift, srcShift int) string {
-	encChain := "[0:v]setpts=PTS-STARTPTS[d]"
-	if encShift > 0 {
-		encChain = fmt.Sprintf("[0:v]trim=start_frame=%d,setpts=PTS-STARTPTS[d]", encShift)
+	chain := func(input, output string, shift int) string {
+		trim := ""
+		if shift > 0 {
+			trim = fmt.Sprintf("trim=start_frame=%d,", shift)
+		}
+		return input + ignoreColorTags + "," + trim + "setpts=PTS-STARTPTS" + output
 	}
-	srcChain := "[1:v]setpts=PTS-STARTPTS[r]"
-	if srcShift > 0 {
-		srcChain = fmt.Sprintf("[1:v]trim=start_frame=%d,setpts=PTS-STARTPTS[r]", srcShift)
-	}
+	encChain := chain("[0:v]", "[d]", encShift)
+	srcChain := chain("[1:v]", "[r]", srcShift)
 	if metric == MetricVMAF {
 		vmaf := fmt.Sprintf("[d][r]libvmaf=n_threads=%d:n_subsample=%d", threads, subsample)
 		if use4KModel {
