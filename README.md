@@ -173,6 +173,7 @@ reforge.exe [flags] <directory>
 | `--jobs` | `0` | Parallel conversion jobs; `0` uses benchmark recommendation |
 | `--non-interactive` | `false` | Ask nothing: use the saved settings, write to the source drive unless `default_output_drive` is set, and exit at the end |
 | `--rebenchmark` | `false` | Force GPU benchmark even if cached results exist |
+| `--lang` | *(config)* | Display language: `en` or `fr` |
 | `--web` / `--no-web` | `true` (config) | Enable or disable the embedded HTTP/SSE Web UI during conversion |
 | `--web-addr` | `127.0.0.1:8300` | Bind address for the embedded Web UI server; `0.0.0.0:8300` opens it to your network with a PIN |
 | `--web-token` | *(config)* | PIN / Bearer token required to unlock the Web UI |
@@ -212,6 +213,7 @@ Set `web.listen_addr` to `0.0.0.0:8300` in `reforge.json`, or pass `--web-addr 0
 Running `reforge.exe` with no arguments opens an interactive launcher menu instead of starting a conversion. From the menu you can:
 
 - **Start conversion** — fall through to the normal conversion flow (Express Mode asks only for folder and output drive when defaults are saved)
+- **Language** — switch between English and French
 - **Web remote server** — start `reforge serve`
 - **Test PC & Recommend** — benchmark this PC's encoders (~20–30s: 1080p speed, VMAF, and 1–4 stream GPU parallelism sweep cached to `benchmark_cache.json`) and apply the recommended Fast GPU or Archive AV1 profile to `reforge.json`
 - **Recent runs** — open the two-pane runs browser (Tab to switch pane, PgUp/PgDn to scroll, Esc to return)
@@ -310,7 +312,7 @@ Reforge watches keyboard/mouse input and fullscreen games/videos. While someone 
 | `pause` | FFmpeg processes are suspended (0% CPU/GPU) — a manual `[p]` pause is never overridden |
 | `off` | Always 100% |
 
-Full speed is restored after `activity.idle_minutes` (default `3`) of inactivity. Set it in `reforge.json` (`"activity": {"mode": "eco", "idle_minutes": 3}`), with `--activity-mode` / `--idle-minutes`, with `[e]` in the TUI, or live from the **Mode d'activité PC** card in the Web UI.
+Full speed is restored after `activity.idle_minutes` (default `3`) of inactivity. Set it in `reforge.json` (`"activity": {"mode": "eco", "idle_minutes": 3}`), with `--activity-mode` / `--idle-minutes`, with `[e]` in the TUI, or live from the **PC Activity Mode** card in the Web UI.
 
 ## ⚙️ Configuration
 
@@ -352,6 +354,7 @@ The tool auto-creates `reforge.json` on first run. Here is the full set of avail
 | `max_queue_size` | `3` | Job queue buffer size |
 | `max_parallel_jobs` | `1` | Concurrent conversions (0 = use benchmark recommendation) |
 | `use_partial_hash` | `true` | Fast file identification using a partial BLAKE3 hash |
+| `language` | `""` | Display language: `"en"`, `"fr"`, or `""` = the language of the system (French or English) |
 | `log_level` | `"INFO"` | Log verbosity: `DEBUG`, `INFO`, `WARN`, `ERROR` |
 | `ffmpeg_path` | `""` | Path to `ffmpeg.exe`; leave empty to resolve from PATH |
 | `ffprobe_path` | `""` | Path to `ffprobe.exe`; leave empty to resolve from PATH |
@@ -641,7 +644,11 @@ This is a personal project, but suggestions and bug reports are welcome! Please 
 
 ## 📝 License
 
-[Specify your license here - e.g., MIT, GPL-3.0, etc.]
+Copyright (C) 2026 Ydakilux
+
+Reforge is free software: you can redistribute it and modify it under the terms of the [GNU General Public License, version 3](LICENSE). It comes without any warranty.
+
+The Go libraries it is built with use the MIT, BSD and CC0 licenses, which are compatible with the GPL v3. FFmpeg is a separate program with its own license.
 
 ## 🙏 Acknowledgments
 
