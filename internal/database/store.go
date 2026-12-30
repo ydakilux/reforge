@@ -23,6 +23,10 @@ type Stats struct {
 	SuccessCount       int
 	KeptHEVC           int
 	KeptAV1            int
+	KeptHEVCOriginal   int64
+	KeptHEVCConverted  int64
+	KeptAV1Original    int64
+	KeptAV1Converted   int64
 	AvgVMAF            float64
 	MinVMAF            float64
 	VMAFCount          int
