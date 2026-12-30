@@ -384,30 +384,31 @@ func (a *App) runSetupPhase() (setupResult, error) {
 
 	drivesCh := make(chan []tui.DriveInfo, 1)
 
-	express := a.config.ExpressSetup
-	needOutputDrive := !a.opts.SameDrive && strings.TrimSpace(a.config.DefaultOutputDrive) == ""
+	// ask: setup questions beyond the input folder and the output drive.
+	interactive := !a.config.NonInteractive
+	ask := interactive && !a.config.ExpressSetup
 
 	setupOpts := tui.SetupOptions{
 		StartupCh:            startupCh,
 		DrivesCh:             drivesCh,
 		NeedFolder:           len(a.opts.Paths) == 0,
 		VideoExtensions:      a.config.FileExtensions,
-		NeedCodec:            !express && !a.opts.EncoderExplicit && !a.config.NonInteractive,
+		NeedCodec:            ask && !a.opts.EncoderExplicit,
 		DefaultCodec:         defaultCodec,
 		HEVCEncoderLabel:     a.bestHEVCEncoder,
 		AV1EncoderLabel:      a.bestAV1Encoder,
 		HEVCDefaultParallel:  hevcParallel,
 		AV1DefaultParallel:   av1Parallel,
-		NeedQualityPreset:    !express && !a.opts.PresetExplicit && !a.opts.AutoCRF && !a.config.NonInteractive,
+		NeedQualityPreset:    ask && !a.opts.PresetExplicit && !a.opts.AutoCRF,
 		DefaultQualityPreset: a.config.QualityPreset,
 		HasVMAF:              a.qualityCaps.HasVMAF,
-		NeedFilmGrain:        !express && !a.opts.FilmGrainExplicit && !a.config.NonInteractive,
+		NeedFilmGrain:        ask && !a.opts.FilmGrainExplicit,
 		DefaultFilmGrain:     a.config.AV1FilmGrain,
-		NeedBypass:           !express && !a.opts.Bypass,
-		NeedForceHevc:        !express && !a.opts.ForceHevc,
-		NeedParallelJobs:     !express && a.opts.ParallelJobs == 0,
+		NeedBypass:           ask && !a.opts.Bypass,
+		NeedForceHevc:        ask && !a.opts.ForceHevc,
+		NeedParallelJobs:     ask && a.opts.ParallelJobs == 0,
 		DefaultParallel:      a.config.MaxParallelJobs,
-		NeedOutputDrive:      needOutputDrive,
+		NeedOutputDrive:      interactive && !a.opts.SameDrive && strings.TrimSpace(a.config.DefaultOutputDrive) == "",
 		TotalFileSizeBytes:   preDiscoveredTotalBytes,
 		BytesPerDrive:        preBytesPerDrive,
 	}
@@ -713,18 +714,16 @@ func (a *App) runConversionPhase(sr setupResult) error {
 
 	go func() {
 		discovery.Produce(files, fileToBaseDir, a.pipeline, sr.bypass, sr.forceHevc, discovery.ProducerConfig{
-			Config:      &a.config,
-			ExecDir:     a.execDir,
-			DB:          a.store,
-			Stats:       &a.stats,
-			Log:         a.log,
-			GPUAssigner: gpuAssigner,
-			TargetCodec: encoder.CodecOf(a.selectedEncoder),
-			ForceAV1:    a.opts.ForceAV1 || a.config.ForceAV1ByDefault,
-			RunID:       a.runID,
-			OnFileFinished: func(sizeBytes int64) {
-				a.ui.FileFinished(sizeBytes)
-			},
+			Config:        &a.config,
+			ExecDir:       a.execDir,
+			DB:            a.store,
+			Stats:         &a.stats,
+			Log:           a.log,
+			GPUAssigner:   gpuAssigner,
+			TargetCodec:   encoder.CodecOf(a.selectedEncoder),
+			ForceAV1:      a.opts.ForceAV1 || a.config.ForceAV1ByDefault,
+			RunID:         a.runID,
+			OnFileSkipped: a.ui.FileSkipped,
 			OnFileStatus: func(fileNum int, status, detail string, heightP int) {
 				if a.webHub != nil {
 					a.webHub.UpdateFileStatus(fileNum, status, detail, heightP)
@@ -776,7 +775,7 @@ func (a *App) runSummaryPhase() {
 		a.log.Info(line)
 	}
 
-	a.ui.ShowSummary(tuiSummary)
+	a.ui.ShowSummary(tuiSummary, !a.config.NonInteractive)
 
 	boxSummary := a.buildStatsSummaryBox(elapsed)
 	a.ui.PrintSummary(boxSummary)
@@ -1473,8 +1472,12 @@ func openREFORGEDFolders(touchedDrives map[string]bool, outputDriveOverride stri
 	}
 }
 
-// ExitWithPause pauses before exit so users can read the last output.
-func ExitWithPause(code int) {
+// ExitWithPause exits with code. If pause is set, it first waits for Enter, so
+// that a window opened by a double click does not close at once.
+func ExitWithPause(code int, pause bool) {
+	if !pause {
+		os.Exit(code)
+	}
 	fmt.Fprintln(os.Stderr, "\nPress Enter to exit...")
 	bufio.NewReader(os.Stdin).ReadBytes('\n') //nolint:errcheck
 	os.Exit(code)

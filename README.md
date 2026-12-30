@@ -171,7 +171,7 @@ reforge.exe [flags] <directory>
 | `--force-av1` | `false` | Re-compress files that are already AV1 (when targeting AV1) |
 | `--same-drive` | `false` | Write output to the same drive as source (skips drive prompt) |
 | `--jobs` | `0` | Parallel conversion jobs; `0` uses benchmark recommendation |
-| `--non-interactive` | `false` | Skip the setup questions about codec, quality preset and film grain, and use the saved settings |
+| `--non-interactive` | `false` | Ask nothing: use the saved settings, write to the source drive unless `default_output_drive` is set, and exit at the end |
 | `--rebenchmark` | `false` | Force GPU benchmark even if cached results exist |
 | `--web` / `--no-web` | `true` (config) | Enable or disable the embedded HTTP/SSE Web UI during conversion |
 | `--web-addr` | `127.0.0.1:8300` | Bind address for the embedded Web UI server; `0.0.0.0:8300` opens it to your network with a PIN |

@@ -70,7 +70,7 @@ The 5-tab interface (**EN / FR**, hash-routed `#live`, `#launch`, `#runs`, `#das
 | `--activity-mode <m>` | `eco` | Adaptive PC-in-use mode: `eco` (low priority, 1 job), `pause`, or `off` |
 | `--idle-minutes <n>` | `3` | Minutes of keyboard/mouse inactivity before restoring 100% speed |
 | `--config <path>` | `reforge.json` | Path to config file |
-| `--non-interactive` | off | Skip the setup questions about codec, quality preset and film grain |
+| `--non-interactive` | off | Ask nothing: use the saved settings, write to the source drive unless `default_output_drive` is set, and exit at the end |
 | `--rebenchmark` | off | Force GPU benchmark even if a cached result exists |
 | `--db-path <path>` | `conversions.db` (next to exe) | Path to SQLite conversion database |
 
@@ -131,8 +131,8 @@ reforge.exe --config D:\my-settings.json D:\Videos\
 # Re-run benchmark before starting (after driver update, etc.)
 reforge.exe --rebenchmark D:\Videos\
 
-# No setup questions (--same-drive answers the output drive question)
-reforge.exe --non-interactive --same-drive D:\Videos\
+# No questions, for scripts and scheduled tasks
+reforge.exe --non-interactive D:\Videos\
 ```
 
 ## 📁 Output Location

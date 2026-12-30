@@ -127,10 +127,10 @@ type ProducerConfig struct {
 	// "legacy" run for these rows, so callers should always pass the
 	// current run id when one exists.
 	RunID int64
-	// OnFileFinished is called whenever a file is fully handled (converted,
-	// skipped, or errored) so external callers (e.g. the TUI) can update
-	// progress. sizeBytes is the original file size (0 if unknown). May be nil.
-	OnFileFinished func(sizeBytes int64)
+	// OnFileSkipped is called for every file that will not be encoded, because it
+	// needs no conversion or cannot be read, so that callers can take it out of
+	// the progress. sizeBytes is the file size (0 if unknown). May be nil.
+	OnFileSkipped func(sizeBytes int64)
 	// OnFileStatus is an optional observer notified as each numbered file moves
 	// through prescan ("analyzing", "ready", "skipped", "error").
 	OnFileStatus func(fileNum int, status, detail string, heightP int)
@@ -173,12 +173,40 @@ func OrderFilesByFolder(files []string) []OrderedFolder {
 
 // Produce analyses files, filters already-processed ones, and submits Jobs to
 // the pipeline. It calls pipe.Wait() when done. Run in a goroutine.
+//
+// The analysis does not wait for the encoder, so that the number of files to
+// encode, and with it the remaining time, is known early.
 func Produce(files []string, fileToBaseDir map[string]string, pipe *pipeline.Pipeline, bypass, forceHevc bool, cfg ProducerConfig) {
 	defer pipe.Wait()
 
-	notifyFinished := func(size int64) {
-		if cfg.OnFileFinished != nil {
-			cfg.OnFileFinished(size)
+	ctx, cancel := context.WithCancel(context.Background())
+	jobs := make(chan types.Job, len(files)) // never full: scanFiles cannot block on it
+	go func() {
+		defer close(jobs)
+		scanFiles(ctx, files, fileToBaseDir, pipe.Controller(), bypass, forceHevc, cfg, jobs)
+	}()
+
+	for job := range jobs {
+		if pipe.Controller().IsFileSkipped(job.FileNumber) {
+			cfg.Log.Infof("Skipping %s (removed from queue)", filepath.Base(job.FilePath))
+			continue
+		}
+		if err := pipe.Submit(job); err != nil {
+			cfg.Log.Infof("Stopping file scan: %v", err)
+			break
+		}
+	}
+	cancel()
+	for range jobs { // wait for the scan: it uses the database, which closes after the run
+	}
+}
+
+// scanFiles analyses files in order and sends those to encode to jobs. It stops
+// early when ctx is done or the run is told to stop.
+func scanFiles(ctx context.Context, files []string, fileToBaseDir map[string]string, ctrl *pipeline.Controller, bypass, forceHevc bool, cfg ProducerConfig, jobs chan<- types.Job) {
+	notifySkipped := func(size int64) {
+		if cfg.OnFileSkipped != nil {
+			cfg.OnFileSkipped(size)
 		}
 	}
 	notifyStatus := func(num int, status, detail string, heightP int) {
@@ -208,12 +236,12 @@ scan:
 			// Stop scanning as soon as the user asked to stop: otherwise every
 			// remaining file would still be hashed/probed (and written to the
 			// DB) before the pipeline could drain.
-			if pipe.Controller().Mode() != pipeline.StopModeNone {
+			if !ctrl.WaitWhilePaused() || ctx.Err() != nil {
 				cfg.Log.Info("Stop requested — ending file scan")
 				break scan
 			}
 			globalFileNumber++
-			if pipe.Controller().IsFileSkipped(globalFileNumber) {
+			if ctrl.IsFileSkipped(globalFileNumber) {
 				cfg.Log.Infof("Skipping %s (removed from queue)", filepath.Base(filePath))
 				continue
 			}
@@ -227,7 +255,7 @@ scan:
 				cfg.Log.Warnf("Failed to stat %s: %v", filePath, err)
 				cfg.Stats.IncrFilesErrored()
 				notifyStatus(globalFileNumber, "error", "stat_failed", 0)
-				notifyFinished(0)
+				notifySkipped(0)
 				continue
 			}
 
@@ -239,7 +267,7 @@ scan:
 				cfg.Log.Warnf("Failed to hash %s: %v", filePath, err)
 				cfg.Stats.IncrFilesErrored()
 				notifyStatus(globalFileNumber, "error", "hash_failed", 0)
-				notifyFinished(info.Size())
+				notifySkipped(info.Size())
 				continue
 			}
 
@@ -250,7 +278,7 @@ scan:
 				cfg.Log.Infof("Skipping %s (duplicate content of a file already handled in this run)", filePath)
 				cfg.Stats.IncrFilesSkipped()
 				notifyStatus(globalFileNumber, "skipped", "duplicate", 0)
-				notifyFinished(info.Size())
+				notifySkipped(info.Size())
 				continue
 			}
 			seenHashes[dupKey] = true
@@ -270,7 +298,7 @@ scan:
 					cfg.Log.Debugf("Skipping %s (already processed)", filePath)
 					cfg.Stats.IncrFilesSkipped()
 					notifyStatus(globalFileNumber, "skipped", "cached", rec.Height)
-					notifyFinished(info.Size())
+					notifySkipped(info.Size())
 					continue
 				}
 			}
@@ -291,7 +319,7 @@ scan:
 				}
 				cfg.Stats.IncrFilesErrored()
 				notifyStatus(globalFileNumber, "error", "probe_failed", 0)
-				notifyFinished(info.Size())
+				notifySkipped(info.Size())
 				continue
 			}
 			if videoInfo == nil {
@@ -309,7 +337,7 @@ scan:
 				}
 				cfg.Stats.IncrFilesErrored()
 				notifyStatus(globalFileNumber, "error", "no_video_track", 0)
-				notifyFinished(info.Size())
+				notifySkipped(info.Size())
 				continue
 			}
 
@@ -331,7 +359,7 @@ scan:
 				}
 				cfg.Stats.IncrFilesSkipped()
 				notifyStatus(globalFileNumber, "skipped", "dolby_vision", videoInfo.Height)
-				notifyFinished(info.Size())
+				notifySkipped(info.Size())
 				continue
 			}
 
@@ -355,7 +383,7 @@ scan:
 				}
 				cfg.Stats.IncrFilesSkipped()
 				notifyStatus(globalFileNumber, "skipped", "already_av1", videoInfo.Height)
-				notifyFinished(info.Size())
+				notifySkipped(info.Size())
 				continue
 			}
 
@@ -377,14 +405,14 @@ scan:
 				}
 				cfg.Stats.IncrFilesSkipped()
 				notifyStatus(globalFileNumber, "skipped", "already_hevc", videoInfo.Height)
-				notifyFinished(info.Size())
+				notifySkipped(info.Size())
 				continue
 			}
 
 			duration := ffmpeg.GetDuration(filePath, ffprobeExe, cfg.Log)
 			notifyStatus(globalFileNumber, "ready", strings.ToUpper(videoInfo.Format), videoInfo.Height)
 
-			job := types.Job{
+			jobs <- types.Job{
 				FilePath:        filePath,
 				BaseDir:         fileToBaseDir[filePath],
 				DriveRoot:       driveRoot,
@@ -401,14 +429,6 @@ scan:
 				TotalFolders:    totalFolders,
 				VideoInfo:       videoInfo,
 				GPUIndex:        cfg.GPUAssigner.Next(),
-			}
-			if pipe.Controller().IsFileSkipped(globalFileNumber) {
-				cfg.Log.Infof("Skipping %s (removed from queue)", filepath.Base(filePath))
-				continue
-			}
-			if err := pipe.Submit(job); err != nil {
-				cfg.Log.Infof("Stopping file scan: %v", err)
-				break scan
 			}
 		}
 	}

@@ -83,7 +83,7 @@ func main() {
 		noVerifyFlag   = flag.Bool("no-verify", false, "Skip post-encode VMAF/SSIM quality verification")
 		filmGrainFlag  = flag.Int("film-grain", -1, "SVT-AV1 film grain synthesis level 0–50 (0 = disabled, 6 = light, 10 = strong)")
 		parallelJobs   = flag.Int("jobs", 0, "Number of parallel conversion jobs (0 = use benchmark recommendation)")
-		nonInteractive = flag.Bool("non-interactive", false, "Skip the setup questions about codec, quality preset and film grain, and use the saved settings")
+		nonInteractive = flag.Bool("non-interactive", false, "Ask nothing: use the saved settings, write to the source drive unless default_output_drive is set, and exit at the end")
 		rebenchmark    = flag.Bool("rebenchmark", false, "Force GPU benchmark even if cache exists")
 		dbPath         = flag.String("db-path", "", "Path to SQLite database (default: conversions.db next to executable)")
 		webFlag        = flag.Bool("web", false, "Enable embedded HTTP/SSE remote control server during conversion")
@@ -158,11 +158,11 @@ func main() {
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		app.ExitWithPause(1)
+		app.ExitWithPause(1, !*nonInteractive)
 	}
 
 	if err := a.Run(); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		app.ExitWithPause(1)
+		app.ExitWithPause(1, !*nonInteractive)
 	}
 }

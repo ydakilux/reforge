@@ -53,6 +53,17 @@ func (c *Controller) effectivelyPausedLocked() bool {
 	return c.paused || c.autoPaused
 }
 
+// WaitWhilePaused blocks while paused. It returns false once the run is told to
+// stop.
+func (c *Controller) WaitWhilePaused() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for c.effectivelyPausedLocked() && !c.stopped {
+		c.cond.Wait()
+	}
+	return !c.stopped
+}
+
 // AcquireWorkerTurn waits while paused OR while Eco mode caps concurrency to 1
 // active worker. Call ReleaseWorkerTurn once the job finishes.
 func (c *Controller) AcquireWorkerTurn() bool {

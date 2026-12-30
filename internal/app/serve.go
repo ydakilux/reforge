@@ -669,17 +669,15 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 
 	go func() {
 		discovery.Produce(files, fileToBaseDir, pipe, req.Bypass, req.ForceHevc, discovery.ProducerConfig{
-			Config:      &cfg,
-			ExecDir:     b.execDir,
-			DB:          store,
-			Stats:       stats,
-			Log:         runLog,
-			TargetCodec: encoder.CodecOf(selEnc),
-			ForceAV1:    req.ForceAV1,
-			RunID:       runID,
-			OnFileFinished: func(sizeBytes int64) {
-				ui.FileFinished(sizeBytes)
-			},
+			Config:        &cfg,
+			ExecDir:       b.execDir,
+			DB:            store,
+			Stats:         stats,
+			Log:           runLog,
+			TargetCodec:   encoder.CodecOf(selEnc),
+			ForceAV1:      req.ForceAV1,
+			RunID:         runID,
+			OnFileSkipped: ui.FileSkipped,
 			OnFileStatus: func(fileNum int, status, detail string, heightP int) {
 				if hub != nil {
 					hub.UpdateFileStatus(fileNum, status, detail, heightP)
@@ -716,7 +714,7 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 	}
 
 	summaryLines := tmpApp.buildStatsSummary(ui.Elapsed())
-	ui.ShowSummary(summaryLines)
+	ui.ShowSummary(summaryLines, false)
 	if hub != nil {
 		hub.FinishRun(false)
 	}
