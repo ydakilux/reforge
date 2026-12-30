@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,12 +20,7 @@ import (
 )
 
 const (
-	benchmarkDuration    = 20
-	benchmarkWidth       = 1920
-	benchmarkHeight      = 1080
-	benchmarkRate        = 30
-	totalFrames          = benchmarkDuration * benchmarkRate
-	runTimeout           = 90 * time.Second
+	benchmarkRate        = 30 // frames per second that count as realtime
 	cacheMaxAge          = 30 * 24 * time.Hour
 	minParallelGainRatio = 1.05
 )
@@ -120,7 +116,9 @@ func IsAV1DetectionCacheValid(cache *BenchmarkCache, hw hardware.Stamp) bool {
 // identifier, and driver version so stale results are invalidated when
 // hardware or drivers change.
 func CacheKey(encoderName string, gpuIdentifier string, driverVersion string) string {
-	raw := fmt.Sprintf("%s|%s|%s", encoderName, gpuIdentifier, driverVersion)
+	// "clip" sets these results apart from the older ones, which measured a
+	// generated pattern and were limited by the CPU.
+	raw := fmt.Sprintf("clip|%s|%s|%s", encoderName, gpuIdentifier, driverVersion)
 	hash := sha256.Sum256([]byte(raw))
 	return fmt.Sprintf("%x", hash[:16])
 }
@@ -132,194 +130,17 @@ func ParallelCacheKey(encoderName string) string {
 	return fmt.Sprintf("%x", hash[:16])
 }
 
-// RunBenchmark encodes a synthetic 1080p test source for 20 seconds using the
-// specified encoder and returns the measured FPS and wall-clock time. An
-// optional deviceArgs slice selects a specific GPU (e.g. ["-gpu", "1"] for
-// NVENC multi-GPU setups).
-func RunBenchmark(ffmpegPath string, encoder string, gpuIndex int, qualityArgs []string, logger *logrus.Logger, deviceArgs ...[]string) (*BenchmarkResult, error) {
-	if ffmpegPath == "" {
-		return nil, fmt.Errorf("ffmpeg not found — check ffmpeg_path in config or add ffmpeg to PATH")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), runTimeout)
-	defer cancel()
-
-	args := []string{
-		"-hide_banner", "-y", "-nostats",
-		"-f", "lavfi",
-		"-i", fmt.Sprintf("testsrc=duration=%d:size=%dx%d:rate=%d", benchmarkDuration, benchmarkWidth, benchmarkHeight, benchmarkRate),
-		"-c:v", encoder,
-	}
-	if len(deviceArgs) > 0 && len(deviceArgs[0]) > 0 {
-		args = append(args, deviceArgs[0]...)
-	}
-	args = append(args, qualityArgs...)
-	args = append(args, "-f", "null", "-")
-
-	logger.Debugf("Benchmark: %s (GPU %d) starting", encoder, gpuIndex)
-
-	start := time.Now()
-	cmd := exec.CommandContext(ctx, ffmpegPath, args...)
-	output, err := cmd.CombinedOutput()
-	wallClock := time.Since(start)
-
-	if err != nil {
-		logger.Debugf("Benchmark failed for %s: %v — %s", encoder, err, string(output))
-		return nil, fmt.Errorf("benchmark %s failed: %w", encoder, err)
-	}
-
-	wallMs := wallClock.Milliseconds()
-	if wallMs <= 0 {
-		wallMs = 1
-	}
-	fps := float64(totalFrames) / (float64(wallMs) / 1000.0)
-	speedX := fps / float64(benchmarkRate)
-
-	logger.Debugf("Benchmark: %s completed in %dms (%.1f FPS, %.2fx)", encoder, wallMs, fps, speedX)
-
-	return &BenchmarkResult{
-		Encoder:     encoder,
-		GPUIndex:    gpuIndex,
-		FPS:         fps,
-		SpeedX:      speedX,
-		WallClockMs: wallMs,
-		Timestamp:   time.Now(),
-	}, nil
-}
-
-// runParallelStreams launches n simultaneous benchmark encodes and returns
-// combined FPS = (n * totalFrames) / max(wall clock across all streams).
-func runParallelStreams(ffmpegPath, encoder string, n int, qualityArgs []string, logger *logrus.Logger) (*BenchmarkResult, error) {
-	type result struct {
-		wallMs int64
-		err    error
-	}
-
-	results := make([]result, n)
-	var wg sync.WaitGroup
-	wg.Add(n)
-
-	// Use the longest wall-clock as the denominator — that's the real elapsed
-	// time the user would wait if running n jobs simultaneously.
-	start := time.Now()
-	for i := 0; i < n; i++ {
-		i := i
-		go func() {
-			defer wg.Done()
-			ctx, cancel := context.WithTimeout(context.Background(), runTimeout*time.Duration(n))
-			defer cancel()
-
-			args := []string{
-				"-hide_banner", "-y", "-nostats",
-				"-f", "lavfi",
-				"-i", fmt.Sprintf("testsrc=duration=%d:size=%dx%d:rate=%d", benchmarkDuration, benchmarkWidth, benchmarkHeight, benchmarkRate),
-				"-c:v", encoder,
-			}
-			args = append(args, qualityArgs...)
-			args = append(args, "-f", "null", "-")
-
-			cmd := exec.CommandContext(ctx, ffmpegPath, args...)
-			_, err := cmd.CombinedOutput()
-			results[i] = result{wallMs: time.Since(start).Milliseconds(), err: err}
-		}()
-	}
-	wg.Wait()
-
-	wallMs := time.Since(start).Milliseconds()
-	if wallMs <= 0 {
-		wallMs = 1
-	}
-
-	for i, r := range results {
-		if r.err != nil {
-			return nil, fmt.Errorf("parallel stream %d/%d failed: %w", i+1, n, r.err)
-		}
-	}
-
-	combinedFrames := float64(n * totalFrames)
-	fps := combinedFrames / (float64(wallMs) / 1000.0)
-	speedX := fps / float64(benchmarkRate)
-
-	return &BenchmarkResult{
-		Encoder:     encoder,
-		FPS:         fps,
-		SpeedX:      speedX,
-		WallClockMs: wallMs,
-		Timestamp:   time.Now(),
-	}, nil
-}
-
-// RunParallelSweep tests parallelism levels 1..maxParallel for the given encoder,
-// picks the best level, logs a comparison table, and returns the full result.
-func RunParallelSweep(ffmpegPath, encoder string, maxParallel int, qualityArgs []string, logger *logrus.Logger) (*ParallelBenchmarkResult, error) {
-	if ffmpegPath == "" {
-		return nil, fmt.Errorf("ffmpeg not found — check ffmpeg_path in config or add ffmpeg to PATH")
-	}
-	if maxParallel < 1 {
-		maxParallel = 1
-	}
-
-	result := &ParallelBenchmarkResult{
-		Encoder:   encoder,
-		Runs:      make(map[int]BenchmarkResult),
-		Timestamp: time.Now(),
-		CacheKey:  ParallelCacheKey(encoder),
-	}
-
-	logger.Infof("┌─────────────────────────────────────────────────────┐")
-	logger.Infof("│         PARALLEL PERFORMANCE SWEEP                  │")
-	logger.Infof("│  Testing %s with 1..%d parallel jobs          │", encoder, maxParallel)
-	logger.Infof("├──────────────┬──────────────┬───────────────────────┤")
-	logger.Infof("│  Parallel    │  Total FPS   │  vs 1 stream          │")
-	logger.Infof("├──────────────┼──────────────┼───────────────────────┤")
-
-	var baseFPS float64
-
-	for n := 1; n <= maxParallel; n++ {
-		logger.Infof("  Running %d parallel stream(s)...", n)
-
-		r, err := runParallelStreams(ffmpegPath, encoder, n, qualityArgs, logger)
-		if err != nil && n == 1 {
-			return nil, err
-		}
-		if err != nil {
-			logger.Warnf("  Parallel=%d failed: %v — stopping sweep", n, err)
-			break
-		}
-
-		result.Runs[n] = *r
-
-		if n == 1 {
-			baseFPS = r.FPS
-		}
-
-		scaling := 0.0
-		if baseFPS > 0 {
-			scaling = (r.FPS / baseFPS) * 100
-		}
-
-		logger.Infof("│  %-12d│  %8.1f fps│  %+.1f%%                 │", n, r.FPS, scaling-100)
-
-		if r.FPS > result.BestFPS {
-			result.BestFPS = r.FPS
-			result.BestParallelism = n
-		}
-	}
-
-	logger.Infof("└──────────────┴──────────────┴───────────────────────┘")
-	logger.Infof("► Best setting: %d parallel job(s) @ %.1f FPS", result.BestParallelism, result.BestFPS)
-
-	return result, nil
-}
-
 // FileParallelSweepOptions configures RunFileParallelSweep for fast real-clip
-// GPU parallelism measurement (used by the PC Hardware Advisor).
+// GPU parallelism measurement.
 type FileParallelSweepOptions struct {
 	FFmpegPath      string
 	InputPath       string
-	FramesPerStream int // total frames encoded per stream (including StreamLoop repeats)
-	StreamLoop      int // ffmpeg -stream_loop value (0 = single pass, 1 = 2x clip)
+	InputArgs       []string // decoding arguments, before -i
+	FramesPerStream int      // total frames encoded per stream (including StreamLoop repeats)
+	StreamLoop      int      // ffmpeg -stream_loop value (0 = single pass, 1 = 2x clip)
 	Encoder         string
 	MaxParallel     int
+	DeviceArgs      []string
 	QualityArgs     []string
 	Logger          *logrus.Logger
 }
@@ -366,15 +187,20 @@ func runFileParallelStreams(ctx context.Context, opts FileParallelSweepOptions, 
 			defer cancel()
 
 			args := []string{"-hide_banner", "-y", "-nostats"}
+			args = append(args, opts.InputArgs...)
 			if opts.StreamLoop > 0 {
 				args = append(args, "-stream_loop", strconv.Itoa(opts.StreamLoop))
 			}
-			args = append(args, "-i", opts.InputPath, "-c:v", opts.Encoder)
+			args = append(args, "-i", opts.InputPath, "-map", "0:v:0", "-c:v", opts.Encoder)
+			args = append(args, opts.DeviceArgs...)
 			args = append(args, opts.QualityArgs...)
 			args = append(args, "-an", "-sn", "-f", "null", "-")
 
 			cmd := exec.CommandContext(cmdCtx, opts.FFmpegPath, args...)
-			_, err := cmd.CombinedOutput()
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				err = fmt.Errorf("%w: %s", err, lastLine(out))
+			}
 			results[i] = streamResult{err: err}
 		}()
 	}
@@ -402,6 +228,11 @@ func runFileParallelStreams(ctx context.Context, opts FileParallelSweepOptions, 
 		WallClockMs: wallMs,
 		Timestamp:   time.Now(),
 	}, nil
+}
+
+func lastLine(out []byte) string {
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
 }
 
 // RunFileParallelSweep tests 1..MaxParallel simultaneous GPU encodes of an

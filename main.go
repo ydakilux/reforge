@@ -13,7 +13,7 @@ import (
 )
 
 var (
-	version = "0.14.0" // overridden at release time via -ldflags "-X main.version=x.y.z"
+	version = "0.15.0" // overridden at release time via -ldflags "-X main.version=x.y.z"
 	commit  = "none"
 	date    = "unknown"
 )

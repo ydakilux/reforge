@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+---
+
+## [0.15.0] - 2026-12-30
+
 ### Fixed
 - **The automatic GPU test accepted cards that then failed on the videos.** It encoded one small picture with default settings. It now encodes 40 frames in 1080p with the settings of a real conversion.
 - **A GPU that supports only part of the settings is used with the ones it supports**: 10-bit, temporal AQ, look-ahead and B-frame references are tried one by one, and those that the card refuses are left out. Before, the automatic choice ignored this, so such a card failed on the first video and the whole run went to the CPU. The start-up log and screen name what is left out.
@@ -20,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 - The test of a saved or given GPU encoder is remembered like the automatic one, so later starts skip it. The first start after this update tests once more.
+- **The start-up speed test converts a video file** instead of a picture that the CPU draws, which could be slower than the GPU and distort the result. It takes 10 seconds of a 1080p H.264 or HEVC video among the files given at the start, and a generated video when none fits. The number of parallel jobs is measured in the same test, so the test is shorter.
 
 ---
 

@@ -161,16 +161,7 @@ func measuredElsewhere(cache *benchmark.BenchmarkCache, encName string, hw hardw
 
 // sweepParallel measures how many encodes of the clip at refPath to run at once.
 func sweepParallel(ctx context.Context, ffmpegExe, refPath string, enc encoder.Encoder, hw hardware.Info, logger *logrus.Logger) (*benchmark.ParallelBenchmarkResult, error) {
-	res, err := benchmark.RunFileParallelSweep(ctx, benchmark.FileParallelSweepOptions{
-		FFmpegPath:      ffmpegExe,
-		InputPath:       refPath,
-		FramesPerStream: advisorSweepFrames,
-		StreamLoop:      advisorSweepLoop,
-		Encoder:         enc.Name(),
-		MaxParallel:     advisorMaxParallel,
-		QualityArgs:     enc.QualityArgs("balanced", 1920),
-		Logger:          logger,
-	})
+	res, err := sweepClip(ctx, ffmpegExe, newGeneratedClip(refPath), enc, enc.QualityArgs("balanced", 1920), nil, advisorMaxParallel, true, logger)
 	if err != nil {
 		return nil, err
 	}
