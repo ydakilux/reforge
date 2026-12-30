@@ -53,7 +53,7 @@ func (hook *SeqHook) Levels() []logrus.Level {
 }
 
 // Fire sends the log entry to Seq. After seqMaxFailures consecutive delivery
-// failures the hook disables itself and logs a single warning to stderr so that
+// failures the hook disables itself and logs a single warning so that
 // a misconfigured Seq URL does not degrade encoding performance.
 func (hook *SeqHook) Fire(entry *logrus.Entry) error {
 	hook.mu.Lock()
@@ -98,7 +98,12 @@ func (hook *SeqHook) Fire(entry *logrus.Entry) error {
 		if hook.failures >= seqMaxFailures {
 			hook.disabled = true
 			hook.mu.Unlock()
-			fmt.Fprintf(os.Stderr, "WARNING: Seq logging disabled after %d consecutive failures (last error: %v)\n", seqMaxFailures, err)
+			// Use the logger's own destination: the TUI may own the terminal.
+			dest := io.Writer(os.Stderr)
+			if entry.Logger != nil && entry.Logger.Out != nil {
+				dest = entry.Logger.Out
+			}
+			fmt.Fprintf(dest, "WARNING: Seq logging disabled after %d consecutive failures (last error: %v)\n", seqMaxFailures, err)
 		} else {
 			hook.mu.Unlock()
 		}
@@ -187,13 +192,46 @@ func SetupLogging(serverURL, apiKey, logLevel, execDir string, seqEnabled bool, 
 	return logger, cleanup
 }
 
+// ConsoleGate forwards writes to a terminal until it is closed, then drops them.
+type ConsoleGate struct {
+	mu     sync.Mutex
+	w      io.Writer
+	closed bool
+}
+
+// NewConsoleGate returns an open gate in front of w.
+func NewConsoleGate(w io.Writer) *ConsoleGate {
+	return &ConsoleGate{w: w}
+}
+
+// Write implements io.Writer. Dropped writes report success.
+func (g *ConsoleGate) Write(p []byte) (int, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.closed {
+		return len(p), nil
+	}
+	return g.w.Write(p)
+}
+
+// Close stops forwarding. It returns once any write in progress has finished.
+func (g *ConsoleGate) Close() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.closed = true
+}
+
 // SetupEarlyLogging creates a logger that buffers all output in memory until
 // the TUI is ready. Call the returned flush function once with the real writer
 // (e.g. tui.UI.Writer()) to open the log file and replay buffered content.
 //
 // This avoids the "double log file" problem that arises when SetupLogging is
 // called twice: once before the TUI starts (plain stdout) and once after.
-func SetupEarlyLogging(logLevel string, execDir ...string) (*logrus.Logger, func(serverURL, apiKey, execDir string, seqEnabled bool, consoleWriter io.Writer) (*logrus.Logger, func())) {
+//
+// console also receives the messages as they come. The caller must close it
+// before the TUI starts drawing: anything written to the terminal after that
+// stays on screen as a stray line.
+func SetupEarlyLogging(logLevel string, console *ConsoleGate, execDir ...string) (*logrus.Logger, func(serverURL, apiKey, execDir string, seqEnabled bool, consoleWriter io.Writer) (*logrus.Logger, func())) {
 	buf := &bufferWriter{}
 	early := logrus.New()
 
@@ -214,7 +252,7 @@ func SetupEarlyLogging(logLevel string, execDir ...string) (*logrus.Logger, func
 	}
 
 	var writers []io.Writer
-	writers = append(writers, os.Stderr, buf)
+	writers = append(writers, console, buf)
 	if earlyLogFile != nil {
 		writers = append(writers, earlyLogFile)
 	}

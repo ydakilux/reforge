@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -290,7 +292,7 @@ func TestBuildConversionArgsMP4WithAACAudio(t *testing.T) {
 		[]string{"-crf", "28"}, nil, vi,
 	)
 	// AAC is MP4-compatible: should be copied, not transcoded.
-	assertContainsSeqStr(t, args, "-c:a", "copy")
+	assertContainsSeqStr(t, args, "-c:a:0", "copy")
 	assertContainsSeqStr(t, args, "-map", "0:a:0")
 	assertContainsSeqStr(t, args, "-movflags", "+faststart")
 }
@@ -306,13 +308,40 @@ func TestBuildConversionArgsMP4WithDTSAudio(t *testing.T) {
 		[]string{"-crf", "28"}, nil, vi,
 	)
 	// DTS is not MP4-compatible: must be transcoded to AAC.
-	assertContainsStr(t, args, "aac")
+	assertContainsSeqStr(t, args, "-c:a:0", "aac")
 	assertContainsSeqStr(t, args, "-movflags", "+faststart")
-	// Should NOT contain a bare -c:a copy (only per-stream spec allowed).
-	for i := 0; i < len(args)-1; i++ {
-		if args[i] == "-c:a" && args[i+1] == "copy" {
-			t.Errorf("DTS audio should not produce -c:a copy\nargs: %s", strings.Join(args, " "))
+	assertNotContainsSeqStr(t, args, "-c:a", "copy")
+}
+
+// Each codec option must address the output track that its -map creates, in
+// source order, whatever the mix of compatible and incompatible tracks.
+func TestBuildConversionArgsMP4WithMixedAudio(t *testing.T) {
+	vi := &types.VideoInfo{
+		AudioStreams: []types.AudioStream{
+			{CodecName: "dts", Channels: 6},
+			{CodecName: "aac", Channels: 2},
+			{CodecName: "truehd", Channels: 8},
+		},
+	}
+	args := converter.BuildConversionArgs(
+		`C:\input.mp4`, `C:\output.mp4`, ".mp4", "libx265",
+		[]string{"-crf", "28"}, nil, vi,
+	)
+	var got []string
+	for i, a := range args {
+		if a == "-map" && strings.HasPrefix(args[i+1], "0:a") || strings.HasPrefix(a, "-c:a") {
+			got = append(got, a+" "+args[i+1])
 		}
+	}
+	want := []string{
+		"-map 0:a:0", "-c:a:0 aac",
+		"-map 0:a:1", "-c:a:1 copy",
+		"-map 0:a:2", "-c:a:2 aac",
+	}
+	sort.Strings(got)
+	sort.Strings(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("audio options = %v, want %v", got, want)
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/ydakilux/reforge/internal/encoder"
@@ -39,146 +40,49 @@ func newTestLogger() *logrus.Logger {
 	return l
 }
 
-func TestFallbackInteractiveAccept(t *testing.T) {
-	stdin := strings.NewReader("y\n")
-	fm := NewFallbackManager(true, stdin, newTestLogger())
-
-	enc := &mockEncoder{isGPU: true, msg: "No capable devices found"}
-	job := &mockJob{name: "video.mp4"}
-
-	shouldFallback, err := fm.HandleGPUError("error: No capable devices found", enc, job)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !shouldFallback {
-		t.Error("expected shouldFallback=true when user accepts with 'y'")
-	}
-}
-
-func TestFallbackNonInteractive(t *testing.T) {
-	// Non-interactive should not read stdin at all; pass nil-like reader.
-	fm := NewFallbackManager(false, strings.NewReader(""), newTestLogger())
-
-	enc := &mockEncoder{isGPU: true, msg: "OpenEncodeSessionEx failed"}
-	job := &mockJob{name: "big_video.mkv"}
-
-	shouldFallback, err := fm.HandleGPUError("error: OpenEncodeSessionEx failed", enc, job)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !shouldFallback {
-		t.Error("expected shouldFallback=true for non-interactive GPU error")
-	}
-}
-
-func TestFallbackNonGPUError(t *testing.T) {
-	stdin := strings.NewReader("y\n") // Should never be read
-	fm := NewFallbackManager(true, stdin, newTestLogger())
-
-	enc := &mockEncoder{isGPU: false, msg: ""}
-	job := &mockJob{name: "file.avi"}
-
-	shouldFallback, err := fm.HandleGPUError("some random ffmpeg error", enc, job)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if shouldFallback {
-		t.Error("expected shouldFallback=false for non-GPU error")
-	}
-}
-
-func TestFallbackUserDeclines(t *testing.T) {
-	stdin := strings.NewReader("n\n")
-	fm := NewFallbackManager(true, stdin, newTestLogger())
-
-	enc := &mockEncoder{isGPU: true, msg: "InitializeEncoder failed"}
-	job := &mockJob{name: "clip.mp4"}
-
-	shouldFallback, err := fm.HandleGPUError("error: InitializeEncoder failed", enc, job)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if shouldFallback {
-		t.Error("expected shouldFallback=false when user declines with 'n'")
-	}
-}
-
-func TestFallbackEmptyInput(t *testing.T) {
-	stdin := strings.NewReader("\n") // Just pressing Enter → default=yes
-	fm := NewFallbackManager(true, stdin, newTestLogger())
-
-	enc := &mockEncoder{isGPU: true, msg: "Encoder creation error"}
-	job := &mockJob{name: "movie.mp4"}
-
-	shouldFallback, err := fm.HandleGPUError("error: Encoder creation error", enc, job)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if !shouldFallback {
-		t.Error("expected shouldFallback=true when user presses Enter (default=yes)")
-	}
-}
-
-func TestFallbackThreadSafety(t *testing.T) {
-	// Verify that concurrent HandleGPUError calls don't race.
-	// Non-interactive mode avoids stdin contention.
-	fm := NewFallbackManager(false, strings.NewReader(""), newTestLogger())
-
-	enc := &mockEncoder{isGPU: true, msg: "GPU error"}
-
-	errs := make(chan error, 10)
-	for i := 0; i < 10; i++ {
-		go func(idx int) {
-			job := &mockJob{name: fmt.Sprintf("vid_%d.mp4", idx)}
-			shouldFallback, err := fm.HandleGPUError("gpu failure", enc, job)
-			if err != nil {
-				errs <- fmt.Errorf("goroutine %d: %w", idx, err)
-				return
-			}
-			if !shouldFallback {
-				errs <- fmt.Errorf("goroutine %d: expected shouldFallback=true", idx)
-				return
-			}
-			errs <- nil
-		}(i)
-	}
-
-	for i := 0; i < 10; i++ {
-		if err := <-errs; err != nil {
-			t.Error(err)
-		}
-	}
-}
-
-// The first GPU failure settles the decision for the whole run: later files
-// must not re-prompt the user.
-func TestFallbackInteractiveDecisionIsRemembered(t *testing.T) {
-	// Only ONE answer is available; a second prompt would hit EOF (which also
-	// returns true), so use "n" to make a re-prompt observable via the result.
-	fm := NewFallbackManager(true, strings.NewReader("n\n"), newTestLogger())
-	enc := &mockEncoder{isGPU: true, msg: "gpu failure"}
-	job := &mockJob{name: "a.mkv"}
-
-	first, _ := fm.HandleGPUError("x", enc, job)
-	second, _ := fm.HandleGPUError("x", enc, job) // would be EOF -> true if re-prompted
-	if first || second {
-		t.Errorf("got first=%v second=%v, want both false (declined once, remembered)", first, second)
-	}
-	if fm.CPUOnly() {
-		t.Error("CPUOnly should be false after the user declined")
-	}
-}
-
-func TestFallbackNonInteractiveSetsCPUOnly(t *testing.T) {
-	fm := NewFallbackManager(false, strings.NewReader(""), newTestLogger())
+func TestHandleGPUErrorSwitchesToCPU(t *testing.T) {
+	fm := NewFallbackManager(newTestLogger())
 	if fm.CPUOnly() {
 		t.Fatal("CPUOnly should start false")
 	}
-	enc := &mockEncoder{isGPU: true, msg: "gpu failure"}
-	if ok, _ := fm.HandleGPUError("x", enc, &mockJob{name: "a"}); !ok {
-		t.Fatal("expected fallback")
+	enc := &mockEncoder{isGPU: true, msg: "OpenEncodeSessionEx failed"}
+	if !fm.HandleGPUError("error: OpenEncodeSessionEx failed", enc, &mockJob{name: "a.mkv"}) {
+		t.Error("expected a retry on the CPU after a GPU error")
 	}
 	if !fm.CPUOnly() {
-		t.Error("CPUOnly should be true after a handled GPU failure")
+		t.Error("CPUOnly should be true after a GPU failure")
+	}
+}
+
+func TestHandleGPUErrorIgnoresOtherErrors(t *testing.T) {
+	fm := NewFallbackManager(newTestLogger())
+	enc := &mockEncoder{isGPU: false}
+	if fm.HandleGPUError("some random ffmpeg error", enc, &mockJob{name: "file.avi"}) {
+		t.Error("expected no CPU retry for an error unrelated to the GPU")
+	}
+	if fm.CPUOnly() {
+		t.Error("an unrelated error must not switch the run to the CPU")
+	}
+}
+
+// Parallel files that fail together all retry on the CPU, with one log line.
+func TestHandleGPUErrorConcurrentFailuresLogOnce(t *testing.T) {
+	var out bytes.Buffer
+	logger := newTestLogger()
+	logger.SetOutput(&out)
+	fm := NewFallbackManager(logger)
+	enc := &mockEncoder{isGPU: true, msg: "gpu failure"}
+
+	var wg sync.WaitGroup
+	for i := range 10 {
+		wg.Go(func() {
+			if !fm.HandleGPUError("x", enc, &mockJob{name: fmt.Sprintf("vid_%d.mp4", i)}) {
+				t.Errorf("file %d: expected a retry on the CPU", i)
+			}
+		})
+	}
+	wg.Wait()
+	if n := strings.Count(out.String(), "gpu failure"); n != 1 {
+		t.Errorf("logged %d times, want once:\n%s", n, out.String())
 	}
 }

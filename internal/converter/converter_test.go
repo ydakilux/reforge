@@ -116,7 +116,7 @@ func TestBuildConversionArgs_MP4CompatibleAudio(t *testing.T) {
 			args := BuildConversionArgs("in.mp4", "out.mp4", ".mp4", "libx265", nil, nil, vi)
 
 			assertContainsSequence(t, args, "-map", "0:a:0")
-			assertContainsSequence(t, args, "-c:a", "copy")
+			assertContainsSequence(t, args, "-c:a:0", "copy")
 			assertNotContainsSequence(t, args, "-c:a:0", "aac")
 		})
 	}
@@ -132,7 +132,7 @@ func TestBuildConversionArgs_MP4IncompatibleAudio_DTS(t *testing.T) {
 
 	assertContainsSequence(t, args, "-map", "0:a:0")
 	assertContainsSequence(t, args, "-c:a:0", "aac")
-	assertContainsSequence(t, args, "-c:a", "aac")
+	assertContainsSequence(t, args, "-c:a:0", "aac")
 }
 
 func TestBuildConversionArgs_MP4MixedAudio(t *testing.T) {
@@ -144,7 +144,7 @@ func TestBuildConversionArgs_MP4MixedAudio(t *testing.T) {
 	}
 	args := BuildConversionArgs("in.mp4", "out.mp4", ".mp4", "libx265", nil, nil, vi)
 
-	assertContainsSequence(t, args, "-c:a", "copy")
+	assertContainsSequence(t, args, "-c:a:0", "copy")
 	assertContainsSequence(t, args, "-c:a:1", "aac")
 	assertContainsSequence(t, args, "-movflags", "+faststart")
 }
@@ -455,7 +455,7 @@ func TestBuildConversionArgs_NonTSInput_StillCopiesAAC(t *testing.T) {
 	}
 	args := BuildConversionArgs("input.mkv", "out.mp4", ".mp4", "libx265", nil, nil, vi)
 
-	assertContainsSequence(t, args, "-c:a", "copy")
+	assertContainsSequence(t, args, "-c:a:0", "copy")
 	assertContainsSequence(t, args, "-err_detect", "explode")
 }
 

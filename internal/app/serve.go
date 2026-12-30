@@ -607,7 +607,7 @@ func runHeadlessBatch(
 		ExecDir:             execDir,
 		SelectedEncoder:     selEnc,
 		EncoderRegistry:     reg,
-		FallbackManager:     fallback.NewFallbackManager(false, strings.NewReader(""), runLog),
+		FallbackManager:     fallback.NewFallbackManager(runLog),
 		DB:                  store,
 		UI:                  ui,
 		Stats:               stats,

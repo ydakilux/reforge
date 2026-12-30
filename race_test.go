@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -42,36 +41,30 @@ type raceJob struct{ id string }
 func (j *raceJob) String() string { return j.id }
 
 // TestRaceFallbackConcurrent calls HandleGPUError from 5 goroutines on the
-// same FallbackManager in non-interactive mode. Verifies no data race.
+// same FallbackManager. Verifies no data race.
 func TestRaceFallbackConcurrent(t *testing.T) {
-	fm := fallback.NewFallbackManager(false, strings.NewReader(""), newSilentLogger())
+	fm := fallback.NewFallbackManager(newSilentLogger())
 	enc := &raceEncoder{name: "hevc_nvenc"}
 
 	const goroutines = 5
 	var wg sync.WaitGroup
 	wg.Add(goroutines)
 
-	errs := make([]error, goroutines)
 	results := make([]bool, goroutines)
 
 	for i := 0; i < goroutines; i++ {
 		go func(idx int) {
 			defer wg.Done()
 			job := &raceJob{id: fmt.Sprintf("video_%d.mp4", idx)}
-			shouldFallback, err := fm.HandleGPUError("error: OpenEncodeSessionEx failed", enc, job)
-			errs[idx] = err
-			results[idx] = shouldFallback
+			results[idx] = fm.HandleGPUError("error: OpenEncodeSessionEx failed", enc, job)
 		}(i)
 	}
 
 	wg.Wait()
 
 	for i := 0; i < goroutines; i++ {
-		if errs[i] != nil {
-			t.Errorf("goroutine %d: unexpected error: %v", i, errs[i])
-		}
 		if !results[i] {
-			t.Errorf("goroutine %d: expected shouldFallback=true in non-interactive mode", i)
+			t.Errorf("goroutine %d: expected shouldFallback=true", i)
 		}
 	}
 }

@@ -145,7 +145,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 
 	// Once a GPU failure has been handled with a CPU fallback, every later file
 	// goes straight to the matching codec family's CPU encoder (libsvtav1 for AV1,
-	// libx265 for HEVC) instead of retrying the GPU (and re-prompting).
+	// libx265 for HEVC) instead of retrying the GPU.
 	activeEnc := c.SelectedEncoder
 	encoderName := c.Config.VideoEncoder
 	if activeEnc != nil && encoderName == "" {
@@ -312,11 +312,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 
 	// GPU fallback
 	if rc != 0 && !isCPU {
-		shouldFallback, fbErr := c.FallbackManager.HandleGPUError(stderrOut, activeEnc, &jobStringer{job})
-		if fbErr != nil {
-			c.Log.Warnf("Fallback error: %v", fbErr)
-		}
-		if shouldFallback {
+		if c.FallbackManager.HandleGPUError(stderrOut, activeEnc, &jobStringer{job}) {
 			fbName := encoder.CPUFallbackName(activeEnc)
 			cpuEncoder, ok := c.EncoderRegistry.Get(fbName)
 			if !ok && fbName != "libx265" {
@@ -451,6 +447,14 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 					}
 				}
 			}
+		}
+
+		ffprobeExe := config.ResolveExecutable(c.Config.FFprobePath, config.ExeName("ffprobe"), c.ExecDir)
+		if problem := checkComplete(ctx, job, tempPath, ffprobeExe, stderrOut); problem != "" && ctx.Err() == nil {
+			c.Log.Errorf("%sRejected output for %s: %s", tui.FileOnlyPrefix, job.FilePath, problem)
+			c.removeTemp(tempPath)
+			c.failJob(ctx, jobID, job, fileName, problem)
+			return
 		}
 
 		// Optional post-encode VMAF / SSIM verification before moving to final location.
@@ -842,26 +846,15 @@ func buildMP4Args(videoInfo *types.VideoInfo, inputPath string) []string {
 			}
 			args = append(args, "-c:a", "aac")
 		} else {
-			// Per-stream audio disposition: copy compatible, transcode others.
-			hasCompatible := false
+			// Copy compatible tracks and transcode the others, keeping the
+			// source track order. Codec options use the output track index,
+			// which equals i because every track is mapped in order.
 			for i, a := range videoInfo.AudioStreams {
+				codec := "aac"
 				if mp4CompatibleAudioCodecs[strings.ToLower(a.CodecName)] {
-					args = append(args, "-map", fmt.Sprintf("0:a:%d", i))
-					hasCompatible = true
+					codec = "copy"
 				}
-			}
-			if hasCompatible {
-				args = append(args, "-c:a", "copy")
-			}
-			for i, a := range videoInfo.AudioStreams {
-				if !mp4CompatibleAudioCodecs[strings.ToLower(a.CodecName)] {
-					streamSpec := fmt.Sprintf("0:a:%d", i)
-					args = append(args, "-map", streamSpec)
-					args = append(args, fmt.Sprintf("-c:a:%d", i), "aac")
-				}
-			}
-			if !hasCompatible {
-				args = append(args, "-c:a", "aac")
+				args = append(args, "-map", fmt.Sprintf("0:a:%d", i), fmt.Sprintf("-c:a:%d", i), codec)
 			}
 		}
 	} else {

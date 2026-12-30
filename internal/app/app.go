@@ -306,7 +306,8 @@ func (a *App) runSetupPhase() (setupResult, error) {
 		return setupResult{}, err
 	}
 
-	a.log, a.logFlush = logging.SetupEarlyLogging(a.config.LogLevel, a.execDir)
+	console := logging.NewConsoleGate(os.Stderr)
+	a.log, a.logFlush = logging.SetupEarlyLogging(a.config.LogLevel, console, a.execDir)
 	a.activity = startActivityBridge(context.Background(), a.config.Activity, a.log)
 
 	setupStart := time.Now()
@@ -322,7 +323,7 @@ func (a *App) runSetupPhase() (setupResult, error) {
 		}
 	}
 
-	a.fbManager = fallback.NewFallbackManager(!a.config.NonInteractive, os.Stdin, a.log)
+	a.fbManager = fallback.NewFallbackManager(a.log)
 
 	encStart := time.Now()
 	a.log.Infof("Selecting video encoder (config setting: %s)...", a.config.VideoEncoder)
@@ -398,6 +399,7 @@ func (a *App) runSetupPhase() (setupResult, error) {
 	tuiInitStart := time.Now()
 	a.startCompanionWebServer()
 	a.log.Info("Initializing TUI interface...")
+	console.Close()
 	a.ui, answersCh = tui.New(setupOpts, func(action tui.ControlAction) {
 		if action == tui.ActionCycleActivity {
 			a.activity.cycle()

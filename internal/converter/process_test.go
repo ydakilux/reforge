@@ -53,7 +53,8 @@ func newProcEnv(t *testing.T, encoderName, body string) *procEnv {
 	}
 
 	script := filepath.Join(root, "ffmpeg")
-	full := fmt.Sprintf("#!/bin/sh\nMARKER=%q\nLOG=%q\nfor a; do last=$a; done\n%s\n", env.marker, env.log, body)
+	full := fmt.Sprintf("#!/bin/sh\nMARKER=%q\nLOG=%q\nfor a; do last=$a; done\n"+
+		"case \"$*\" in *\"-h full\"*) exit 0;; esac\n%s\n", env.marker, env.log, body)
 	if err := os.WriteFile(script, []byte(full), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +82,7 @@ func newProcEnv(t *testing.T, encoderName, body string) *procEnv {
 		ExecDir:         root,
 		SelectedEncoder: sel,
 		EncoderRegistry: reg,
-		FallbackManager: fallback.NewFallbackManager(false, strings.NewReader(""), log),
+		FallbackManager: fallback.NewFallbackManager(log),
 		DB:              store,
 		UI:              tui.NewPlain(io.Discard),
 		Stats:           &types.Stats{TouchedDrives: map[string]bool{}},
