@@ -47,6 +47,53 @@ func migrateSchema(ctx context.Context, db *sql.DB) error {
 	if _, err := db.ExecContext(ctx, createConcurrencySamplesSQL); err != nil {
 		return fmt.Errorf("ensure run_concurrency_samples: %w", err)
 	}
+	if err := mergeLowerCaseDrives(ctx, db); err != nil {
+		return fmt.Errorf("merge lower case drives: %w", err)
+	}
+	return nil
+}
+
+// mergeLowerCaseDrives renames the drive roots that older versions stored as
+// typed, such as "d:\", to "D:\". When a file has a row under both spellings,
+// the row with an output file stays, or else the newest one.
+func mergeLowerCaseDrives(ctx context.Context, db *sql.DB) error {
+	const lowerCase = `GLOB '[a-z]:\'`
+	var found bool
+	if err := db.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM conversions WHERE drive_root `+lowerCase+`)
+		    OR EXISTS (SELECT 1 FROM run_files WHERE drive_root `+lowerCase+`)`).Scan(&found); err != nil {
+		return fmt.Errorf("find lower case drives: %w", err)
+	}
+	if !found {
+		return nil
+	}
+
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	const rank = `(COALESCE(%[1]s.output_path, '') <> '', COALESCE(%[1]s.converted_at, ''))`
+	lowerWins := fmt.Sprintf(rank, "l") + ` > ` + fmt.Sprintf(rank, "u")
+	for _, t := range []struct{ name, sameRow string }{
+		{"conversions", `l.file_hash = u.file_hash AND u.drive_root = UPPER(l.drive_root)`},
+		{"run_files", `l.run_id = u.run_id AND l.file_hash = u.file_hash AND u.drive_root = UPPER(l.drive_root)`},
+	} {
+		pairs := ` FROM ` + t.name + ` l JOIN ` + t.name + ` u ON ` + t.sameRow + ` WHERE l.drive_root ` + lowerCase
+		for _, stmt := range []string{
+			`DELETE FROM ` + t.name + ` WHERE rowid IN (SELECT u.rowid` + pairs + ` AND ` + lowerWins + `)`,
+			`DELETE FROM ` + t.name + ` WHERE rowid IN (SELECT l.rowid` + pairs + `)`,
+			`UPDATE ` + t.name + ` SET drive_root = UPPER(drive_root) WHERE drive_root ` + lowerCase,
+		} {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("update %s: %w", t.name, err)
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
 	return nil
 }
 

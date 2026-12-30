@@ -23,11 +23,13 @@ Drop a folder on Reforge. It finds the best setting for **each video**, converts
 
 **Real result, from the author's own library:**
 
-| Videos converted | Before | After | Space saved |
-|---|---|---|---|
-| **815** | 905.8 GB | 420.6 GB | **485.3 GB (53.6%)** |
+| Converted to | Videos | Before | After | Space saved |
+|---|---|---|---|---|
+| H.265 | 641 | 728.5 GB | 366.6 GB | 362.0 GB (49.7%) |
+| AV1 | 173 | 176.9 GB | 53.9 GB | 123.0 GB (**69.5%**) |
+| **Total** | **814** | **905.4 GB** | **420.4 GB** | **485.0 GB (53.6%)** |
 
-<sub>H.265 and AV1 together, with several versions of Reforge up to December 2026. Only converted files are counted: videos that would not get smaller, or were already in H.265 or AV1, were left alone. The 173 files with a quality score average 95.5 out of 100 (VMAF). Your savings depend on your videos.</sub>
+<sub>Different videos for each codec, with several versions of Reforge up to December 2026. Only converted files are counted: videos that would not get smaller, or were already in H.265 or AV1, were left alone. About 170 of the converted files have a quality score, on average 95.5 out of 100 (VMAF). Your savings depend on your videos.</sub>
 
 ## Why Reforge?
 

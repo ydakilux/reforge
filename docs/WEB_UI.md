@@ -36,7 +36,7 @@ Every run, with the space saved per folder, and the codec, quality score and siz
 
 ## Stats & Dashboard
 
-Total space saved, savings per day, results and source formats, for one drive or all of them. `reforge.exe dashboard` makes a similar page as a single HTML file.
+Total space saved, sizes before and after for H.265 and AV1, savings per day, results and source formats, for one drive or all of them. `reforge.exe dashboard` makes a similar page as a single HTML file.
 
 ![Stats page](../assets/webui-dashboard.png)
 

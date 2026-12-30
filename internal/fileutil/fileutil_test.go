@@ -10,6 +10,16 @@ import (
 	"github.com/ydakilux/reforge/internal/fileutil"
 )
 
+func TestNormalizeDriveRoot(t *testing.T) {
+	for in, want := range map[string]string{
+		`d:\`: `D:\`, `D:\`: `D:\`, "/mnt/d/": "/mnt/d/", `\\nas\films\`: `\\nas\films\`, "": "",
+	} {
+		if got := fileutil.NormalizeDriveRoot(in); got != want {
+			t.Errorf("NormalizeDriveRoot(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestGetDriveRoot(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		tests := []struct {
@@ -18,6 +28,7 @@ func TestGetDriveRoot(t *testing.T) {
 		}{
 			{`C:\Videos\foo.mp4`, `C:\`},
 			{`D:\`, `D:\`},
+			{`d:\Videos\foo.mp4`, `D:\`},
 			{`C:\deep\path\file.mkv`, `C:\`},
 		}
 		for _, tc := range tests {

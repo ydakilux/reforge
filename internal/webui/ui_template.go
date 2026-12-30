@@ -716,6 +716,8 @@ th, td {
 }
 tbody tr:last-child td { border-bottom: none; }
 tbody tr:not(.run-folder-hdr):hover { background: rgba(255, 255, 255, 0.025); }
+.sizes-table th:not(:first-child), .sizes-table td:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sizes-table tr:last-child td { font-weight: 700; }
 th {
   color: var(--outline);
   background: var(--surface-low);
@@ -894,6 +896,12 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
   .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.65rem; }
   .kpi { padding: 0.8rem 0.9rem; }
   .kpi-val { font-size: 1.35rem; }
+  .sizes-table { font-size: 0.76rem; }
+  .sizes-table th, .sizes-table td { padding: 0.5rem 0.4rem; }
+  .sizes-table th { font-size: 0.64rem; }
+  .sizes-table th:nth-child(2), .sizes-table td:nth-child(2) { display: none; } /* the counts are in the first tile */
+  .sizes-table td:last-child { white-space: normal !important; }
+  .sizes-table td:last-child span { white-space: nowrap; }
   .rf-folder-body .table-wrap { display: none; }
   .rf-folder-body .rf-file-list { display: flex; flex-direction: column; }
   .rf-file-item {
@@ -1232,6 +1240,24 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
       </div>
     </div>
     <div class="kpi-grid" id="dbKpiGrid"></div>
+
+    <div class="card">
+      <div class="card-title" style="margin-bottom:0.65rem;" data-i18n="db_sizes_title">Taille par codec (fichiers conservés)</div>
+      <div class="table-wrap">
+        <table class="sizes-table">
+          <thead>
+            <tr>
+              <th data-i18n="col_converted_to">Converti en</th>
+              <th data-i18n="col_files">Fichiers</th>
+              <th data-i18n="col_before">Avant</th>
+              <th data-i18n="col_after">Après</th>
+              <th data-i18n="col_saved">Gain</th>
+            </tr>
+          </thead>
+          <tbody id="dbSizesBody"></tbody>
+        </table>
+      </div>
+    </div>
 
     <div class="card">
       <div class="card-header" style="margin-bottom:0.5rem;">
@@ -1654,6 +1680,11 @@ const I18N = {
     runs_root_lbl: 'Racine commune :',
     db_title: 'Statistiques globales (SQLite conversions.db)',
     all_drives: 'Tous les disques',
+    db_sizes_title: 'Taille par codec (fichiers conservés)',
+    col_converted_to: 'Converti en',
+    col_files: 'Fichiers',
+    col_before: 'Avant',
+    col_after: 'Après',
     db_tl_title: 'Historique quotidien & Espace économisé',
     preset_7d: '7j',
     preset_30d: '30j',
@@ -1908,6 +1939,11 @@ const I18N = {
     runs_root_lbl: 'Common root:',
     db_title: 'Global Statistics (SQLite conversions.db)',
     all_drives: 'All drives',
+    db_sizes_title: 'Size by Codec (kept files)',
+    col_converted_to: 'Converted to',
+    col_files: 'Files',
+    col_before: 'Before',
+    col_after: 'After',
     db_tl_title: 'Daily History & Space Saved',
     preset_7d: '7d',
     preset_30d: '30d',
@@ -2606,7 +2642,7 @@ function renderConcurrencyChart(domId, existingChart, samples) {
   const el = document.getElementById(domId);
   if (!el || typeof echarts === 'undefined') return existingChart;
   const chart = existingChart || echarts.init(el);
-  const times = samples.map(p => (p.ts || '').slice(11, 19) || p.ts);
+  const times = samples.map(p => localClock(p.ts));
   const activeVals = samples.map(p => p.activeWorkers || 0);
   const maxVals = samples.map(p => p.maxWorkers || 1);
   const stateKeys = { full: 'act_full', eco_throttled: 'act_eco_throttled', auto_paused: 'act_paused_auto', manual_paused: 'act_paused_manual' };
@@ -3423,6 +3459,13 @@ function localTime(stored) {
   return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate()) + ' ' + two(d.getHours()) + ':' + two(d.getMinutes());
 }
 
+// localClock shows a stored UTC time as "18:05:42" in the time zone of the browser.
+function localClock(stored) {
+  const d = new Date(stored || '');
+  if (isNaN(d)) return stored || '';
+  return [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join(':');
+}
+
 function setTlPreset(days) {
   const toEl = document.getElementById('tlTo');
   const fromEl = document.getElementById('tlFrom');
@@ -3485,6 +3528,17 @@ function renderDashboardData(d) {
     '<div class="kpi"><div class="kpi-label">' + (t('db_vmaf')) + '</div><div class="kpi-val" style="color:var(--info)">' +
       (st.VMAFCount > 0 ? st.AvgVMAF.toFixed(1) : '—') + '</div>' +
       '<div class="kpi-sub">' + (st.VMAFCount > 0 ? 'Min ' + st.MinVMAF.toFixed(1) + ' (' + st.VMAFCount + ' ' + (t('runs_files_word')) + ')' : (t('db_no_vmaf'))) + '</div></div>';
+
+  const sizeRow = (label, files, before, after) => {
+    const gain = (before || 0) - (after || 0);
+    const gainPct = before > 0 ? ((gain / before) * 100).toFixed(1) : '0.0';
+    return '<tr><td>' + label + '</td><td>' + (files || 0) + '</td><td>' + fmtBytes(before) + '</td><td>' + fmtBytes(after) + '</td>' +
+      '<td style="color:var(--ok)"><span>' + fmtBytes(gain) + '</span> <span>(' + gainPct + '%)</span></td></tr>';
+  };
+  document.getElementById('dbSizesBody').innerHTML =
+    sizeRow('<span class="badge b-hevc">H265 (HEVC)</span>', st.KeptHEVC, st.KeptHEVCOriginal, st.KeptHEVCConverted) +
+    sizeRow('<span class="badge b-av1">AV1</span>', st.KeptAV1, st.KeptAV1Original, st.KeptAV1Converted) +
+    sizeRow('Total', st.SuccessCount, st.KeptOriginal, st.KeptConverted);
 
   const selDrive = document.getElementById('dbDriveFilter').value;
 

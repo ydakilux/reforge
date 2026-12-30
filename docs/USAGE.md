@@ -160,7 +160,7 @@ reforge.exe --rebenchmark D:\Videos\
 These commands read the conversion database and convert nothing:
 
 ```bash
-reforge.exe stats                        # Overall conversion statistics
+reforge.exe stats                        # Totals, with the sizes per codec
 reforge.exe errors                       # List failed conversions
 reforge.exe recent                       # Show 10 most recent conversions
 reforge.exe recent --limit 25            # Show 25 most recent
