@@ -21,7 +21,7 @@ ifeq ($(OS),Windows_NT)
 else
   NULL := /dev/null
 endif
-VERSION          := $(shell git describe --tags --abbrev=0 2>$(NULL) || echo 0.15.0)
+VERSION          := $(shell git describe --tags --abbrev=0 2>$(NULL) || echo 0.16.0)
 VERSION          := $(patsubst v%,%,$(VERSION))
 COMMIT           := $(shell git rev-parse --short HEAD 2>$(NULL) || echo none)
 VERSION_LDFLAGS  := -X main.version=$(VERSION) -X main.commit=$(COMMIT)
