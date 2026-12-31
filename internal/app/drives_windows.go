@@ -8,31 +8,10 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/tui"
 )
-
-// getDiskFreeBytes returns (availableBytes, totalBytes) for the given path using
-// the Windows GetDiskFreeSpaceExW API.
-func getDiskFreeBytes(path string) (freeBytes, totalBytes uint64, ok bool) {
-	kernel32 := syscall.NewLazyDLL("kernel32.dll")
-	getDiskFreeSpaceEx := kernel32.NewProc("GetDiskFreeSpaceExW")
-	driveName, err := syscall.UTF16PtrFromString(path)
-	if err != nil {
-		return 0, 0, false
-	}
-	var avail, total, free uint64
-	ret, _, _ := getDiskFreeSpaceEx.Call(
-		uintptr(unsafe.Pointer(driveName)),
-		uintptr(unsafe.Pointer(&avail)),
-		uintptr(unsafe.Pointer(&total)),
-		uintptr(unsafe.Pointer(&free)),
-	)
-	if ret == 0 {
-		return 0, 0, false
-	}
-	return avail, total, true
-}
 
 // getAvailableDrives returns a list of available Windows drive roots with
 // free/total space annotations and raw free bytes for space checks.
@@ -92,7 +71,7 @@ func getAvailableDrives() []tui.DriveInfo {
 			spaceCh := make(chan spaceResult, 1)
 
 			go func() {
-				f, t, ok := getDiskFreeBytes(path)
+				f, t, ok := fileutil.DiskSpace(path)
 				spaceCh <- spaceResult{freeB: f, totalB: t, ok: ok}
 			}()
 

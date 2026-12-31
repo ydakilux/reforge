@@ -195,6 +195,8 @@ type Hub struct {
 	fileQueue     []QueueFileItem // indexed by fileNum-1
 	queuedBatches []QueuedBatch
 	nextBatchID   uint64
+	currentBatch  *StartRunRequest // the running batch, nil during a terminal run
+	onQueue       func([]StartRunRequest)
 
 	logs               []LogEntry
 	logSeq             uint64
@@ -490,6 +492,7 @@ func (h *Hub) EnqueueBatch(req StartRunRequest) QueuedBatch {
 		Request: req,
 	}
 	h.queuedBatches = append(h.queuedBatches, b)
+	h.recordQueueLocked()
 	h.appendLogLocked(i18n.T("⏳ Batch #%d queued (%d folder/file path(s), encoder=%s)", b.ID, len(req.Paths), req.Encoder), "info")
 	h.mu.Unlock()
 	h.notifySubscribers()
@@ -505,6 +508,8 @@ func (h *Hub) PopNextBatch() (QueuedBatch, bool) {
 	}
 	b := h.queuedBatches[0]
 	h.queuedBatches = h.queuedBatches[1:]
+	h.setCurrentLocked(&b.Request)
+	h.recordQueueLocked()
 	h.mu.Unlock()
 	h.notifySubscribers()
 	return b, true
@@ -517,6 +522,7 @@ func (h *Hub) RemoveQueuedBatch(id uint64) bool {
 	for i, b := range h.queuedBatches {
 		if b.ID == id {
 			h.queuedBatches = append(h.queuedBatches[:i], h.queuedBatches[i+1:]...)
+			h.recordQueueLocked()
 			removed = true
 			break
 		}
@@ -532,8 +538,59 @@ func (h *Hub) RemoveQueuedBatch(id uint64) bool {
 func (h *Hub) ClearQueuedBatches() {
 	h.mu.Lock()
 	h.queuedBatches = nil
+	h.recordQueueLocked()
 	h.mu.Unlock()
 	h.notifySubscribers()
+}
+
+// SetQueueRecorder makes the hub call fn with the current and the waiting
+// batches at each change. fn must not call the hub. The first call comes at once.
+func (h *Hub) SetQueueRecorder(fn func([]StartRunRequest)) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.onQueue = fn
+	h.recordQueueLocked()
+}
+
+// SetCurrentBatch names the batch that runs now, or nil when it ended.
+func (h *Hub) SetCurrentBatch(req *StartRunRequest) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.setCurrentLocked(req)
+	h.recordQueueLocked()
+}
+
+func (h *Hub) setCurrentLocked(req *StartRunRequest) {
+	if req != nil {
+		current := *req
+		if current.DoneSince.IsZero() {
+			current.DoneSince = time.Now().UTC().Truncate(time.Second)
+		}
+		req = &current
+	}
+	h.currentBatch = req
+}
+
+func (h *Hub) recordQueueLocked() {
+	if h.onQueue == nil {
+		return
+	}
+	var reqs []StartRunRequest
+	if h.currentBatch != nil {
+		reqs = append(reqs, *h.currentBatch)
+	}
+	for _, b := range h.queuedBatches {
+		reqs = append(reqs, b.Request)
+	}
+	h.onQueue(reqs)
+}
+
+// KeepQueue stops the recording, so that the batches which the end of the
+// process interrupts are still there at the next start.
+func (h *Hub) KeepQueue() {
+	h.mu.Lock()
+	h.onQueue = nil
+	h.mu.Unlock()
 }
 
 // UpdateRunID attaches the SQLite run ID once created.
@@ -561,6 +618,7 @@ func (h *Hub) FinishRun(cancelled bool) {
 	h.fileQueue = nil
 	if cancelled {
 		h.queuedBatches = nil
+		h.recordQueueLocked()
 		h.state = StateIdle
 	} else {
 		h.state = StateCompleted

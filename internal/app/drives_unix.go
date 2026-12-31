@@ -5,22 +5,11 @@ package app
 import (
 	"os"
 	"strings"
-	"syscall"
 
+	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/tui"
 )
-
-// getDiskFreeBytes returns (availableBytes, totalBytes) for the given path
-// using syscall.Statfs (available on Linux and macOS).
-func getDiskFreeBytes(path string) (freeBytes, totalBytes uint64, ok bool) {
-	var stat syscall.Statfs_t
-	if err := syscall.Statfs(path, &stat); err != nil {
-		return 0, 0, false
-	}
-	blockSize := uint64(stat.Bsize)
-	return stat.Bavail * blockSize, stat.Blocks * blockSize, true
-}
 
 // mountRoots returns candidate mount points to present as "drives" on Unix.
 // It checks common prefixes for removable/external media and falls back to
@@ -57,7 +46,7 @@ func getAvailableDrives() []tui.DriveInfo {
 		if _, err := os.Stat(root); err != nil {
 			continue
 		}
-		freeB, totalB, ok := getDiskFreeBytes(root)
+		freeB, totalB, ok := fileutil.DiskSpace(root)
 		if ok {
 			label := i18n.T("%s (%.1f GB free / %.1f GB total)",
 				root,

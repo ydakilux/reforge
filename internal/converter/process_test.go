@@ -42,6 +42,7 @@ const (
 	fakeGPUHang  = "gpu-hang"  // reports a GPU error, then never ends
 	fakeGPUFails = "gpu-fails" // fails with NVENC, works with other encoders
 	fakeMinSize  = "min-size"  // NVENC refuses pictures of 100x100
+	fakeDiskFull = "disk-full" // the first encode fills the drive
 	fakeCropped  = "cropped"   // the picture is too large when frames stay on the GPU
 )
 
@@ -87,6 +88,17 @@ func runFakeFFmpeg(mode string, args []string) int {
 			write(output, "cuda")
 		} else {
 			write(output, "auto")
+		}
+	case fakeDiskFull:
+		if _, err := os.Stat(os.Getenv(fakeMarker)); err != nil && output != "-" {
+			write(output, "partial")
+			write(os.Getenv(fakeMarker), "full")
+			// The second line looks like an error of an AMD card.
+			fmt.Fprintln(os.Stderr, "av_interleaved_write_frame(): No space left on device\n[hevc_amf] Error writing")
+			return 1
+		}
+		if output != "-" {
+			write(output, "smalldata")
 		}
 	case fakeFail:
 		write(output, "partial")
