@@ -112,3 +112,16 @@ func TestRunHistory_MigrationBackfillsExistingRuns(t *testing.T) {
 		t.Fatalf("backfill failed: %+v err=%v", files, err)
 	}
 }
+
+// A run that was interrupted before its first file ended kept nothing.
+func TestGetRuns_InterruptedRunKeptNothing(t *testing.T) {
+	s := newTestSQLiteStore(t)
+	newRun(t, s, "2026-01-01T10:00:00Z")
+	runs, err := s.GetRuns(context.Background(), 0)
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("runs = %v, err = %v", runs, err)
+	}
+	if runs[0].ConvertedKept != 0 || runs[0].AttachedTotal != 0 {
+		t.Errorf("kept = %d of %d files, want none", runs[0].ConvertedKept, runs[0].AttachedTotal)
+	}
+}

@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+---
+
+## [0.17.0] - 2026-12-31
+
 ### Added
 - **Notifications on your phone** when a run finishes, stops, cannot start, loses the graphics card or waits because the drive is full, through the free app [ntfy](https://ntfy.sh). Off by default: tick the box in **Settings** of the Web UI, subscribe to the secret channel it shows, and send a test. The messages hold only counts, sizes and durations, never names of videos or folders. `notify.server` in `reforge.json` selects your own ntfy server. See [Phone notifications](WEB_UI.md#phone-notifications).
 - **The PC stays awake during a conversion** (Windows), also while the run is paused. The screen may still turn off, and closing the lid or choosing Sleep works as usual.
@@ -18,6 +22,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 - **After a GPU failure, Reforge goes back to the GPU when it works again**, for example after a driver restart. It tests the GPU between two files, first after 1 minute and then up to every 30 minutes. Before, the rest of the run used the CPU.
 - **Changing the PIN in the web settings needs the current PIN** on networks that are allowed in without it. The PC itself is exempt. The same rule protects the Originals page.
+
+### Fixed
+- **FFmpeg stops together with Reforge** when Reforge crashes or is ended in the Task Manager. Before, it kept writing for a while, and could spoil the file in progress if Reforge was started again right away.
+- **A run that was interrupted before its first file ended shows 0 kept files** in the history instead of 1.
 
 ---
 
