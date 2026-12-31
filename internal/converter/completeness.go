@@ -61,3 +61,22 @@ func checkComplete(ctx context.Context, job types.Job, encodedPath, ffprobeExe, 
 	}
 	return ""
 }
+
+// CheckCopy compares an original with its converted copy, just before the
+// original is given up. It returns a problem, or "" when the copy can be read
+// and is as long as the original.
+func CheckCopy(ctx context.Context, originalPath, copyPath, ffprobeExe string) string {
+	if ffprobeExe == "" {
+		return "ffprobe was not found"
+	}
+	info, err := ffmpeg.GetMediaInfo(copyPath, ffprobeExe)
+	if err != nil || info == nil || info.Width <= 0 {
+		return "the converted copy cannot be read"
+	}
+	job := types.Job{FilePath: originalPath, DurationSeconds: ffmpeg.GetDuration(originalPath, ffprobeExe, nil)}
+	if job.DurationSeconds <= 0 {
+		return "the length of the original cannot be read"
+	}
+	job.VideoInfo, _ = ffmpeg.GetMediaInfo(originalPath, ffprobeExe)
+	return checkComplete(ctx, job, copyPath, ffprobeExe, "")
+}

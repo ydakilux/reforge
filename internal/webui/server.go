@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -157,7 +158,10 @@ type ServerConfig struct {
 	OnSaveConfig       func(dto ConfigDTO) (types.Config, bool, error)
 	OnSetLanguage      func(lang string) error
 	OnRunAdvisor       func(ctx context.Context) (*AdvisorReport, error)
-	Logger             *logrus.Logger
+	// OnCheckCopy returns what is wrong with a converted copy, or "". Without
+	// it, the page of the originals is unavailable.
+	OnCheckCopy func(ctx context.Context, original, copyPath string) string
+	Logger      *logrus.Logger
 }
 
 // Server hosts the embedded HTTP + SSE remote monitoring and control interface.
@@ -167,6 +171,7 @@ type Server struct {
 	httpSrv  *http.Server
 	extMap   map[string]bool
 	limiter  *loginLimiter
+	trashMu  sync.Mutex // one move to the Recycle Bin at a time
 
 	interfaceAddrs func() ([]net.Addr, error) // replaced in tests
 }
@@ -225,6 +230,8 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	mux.HandleFunc("/api/runs", s.requireAuth(s.handleRuns))
 	mux.HandleFunc("/api/runs/", s.requireAuth(s.handleRunFiles))
 	mux.HandleFunc("/api/dashboard", s.requireAuth(s.handleDashboard))
+	mux.HandleFunc("/api/originals", s.requireAuth(s.handleOriginals))
+	mux.HandleFunc("/api/originals/trash", s.requireAuth(s.requireOwner(s.handleOriginalsTrash)))
 	mux.HandleFunc("/api/fs/drives", s.requireAuth(s.handleDrives))
 	mux.HandleFunc("/api/fs/list", s.requireAuth(s.handleFSList))
 
@@ -626,6 +633,11 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	var dto ConfigDTO
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&dto); err != nil {
 		writeJSONError(w, http.StatusBadRequest, i18n.T("invalid JSON: %v", err))
+		return
+	}
+	// Otherwise a visitor who was let in without the PIN could replace it.
+	if (dto.NewAuthToken != "" || dto.ClearAuthToken) && !s.isOwner(r) {
+		s.refuseUnauthenticated(w, r, i18n.T("the PIN is required for this action"))
 		return
 	}
 	if err := cfgpkg.ValidateEncoder(dto.VideoEncoder); err != nil {

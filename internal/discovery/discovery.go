@@ -222,7 +222,7 @@ func scanFiles(ctx context.Context, files []string, fileToBaseDir map[string]str
 		}
 	}
 
-	ffprobeExe := resolveFFprobeExe(cfg.Config, cfg.ExecDir)
+	ffprobeExe := ResolveFFprobeExe(cfg.Config, cfg.ExecDir)
 
 	ordered := OrderFilesByFolder(files)
 
@@ -545,9 +545,9 @@ func fileHashOf(filePath string, cfg ProducerConfig) (string, error) {
 	return hash, nil
 }
 
-// resolveFFprobeExe finds the ffprobe executable from config or by locating it
+// ResolveFFprobeExe finds the ffprobe executable from config or by locating it
 // beside ffmpeg.
-func resolveFFprobeExe(cfg *types.Config, execDir string) string {
+func ResolveFFprobeExe(cfg *types.Config, execDir string) string {
 	ffprobeExe := cfgpkg.ResolveExecutable(cfg.FFprobePath, cfgpkg.ExeName("ffprobe"), execDir)
 	if ffprobeExe == "" {
 		ffmpegExe := cfgpkg.ResolveExecutable(cfg.FFmpegPath, cfgpkg.ExeName("ffmpeg"), execDir)
