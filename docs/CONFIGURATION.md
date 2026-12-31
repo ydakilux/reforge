@@ -23,6 +23,9 @@ Reforge creates `reforge.json` next to the program at the first start. Edit it b
     "mode": "eco",
     "idle_minutes": 3
   },
+  "notify": {
+    "enabled": false
+  },
   "use_partial_hash": true,
   "max_queue_size": 3,
   "ffmpeg_path": "",
@@ -55,6 +58,9 @@ On Windows, `ffmpeg_path` is `ffmpeg\\bin\\ffmpeg.exe` by default.
 | `activity.mode` / `idle_minutes` | `"eco"` / `3` | PC-in-use throttling (`eco`, `pause`, `off`) and idle minutes to restore 100% |
 | `web.enabled` / `web.listen_addr` | `true` / `"127.0.0.1:8300"` | Embedded Web UI server settings (`web.auth_token` is the PIN/Bearer token, created automatically when the address is open to the network) |
 | `web.no_pin_tailscale` / `web.no_pin_local` | `false` | No PIN through Tailscale / from this PC and its local network. Read [the limits](WEB_UI.md#on-your-phone) first |
+| `notify.enabled` | `false` | Send [phone notifications](WEB_UI.md#phone-notifications) |
+| `notify.topic` | `""` | Secret channel for the notifications. The web interface creates one |
+| `notify.server` | `""` | Your own ntfy server, such as `"https://ntfy.example.com"`. Empty = the public `https://ntfy.sh` |
 | `max_queue_size` | `3` | Job queue buffer size |
 | `max_parallel_jobs` | `1` | Concurrent conversions (0 = use benchmark recommendation) |
 | `use_partial_hash` | `true` | Fast file identification using a partial BLAKE3 hash |

@@ -1530,6 +1530,29 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
         <label class="check-item"><input type="checkbox" id="defNoPinLocal"> <span data-i18n="cfg_nopin_local">Sans PIN depuis ce PC et son réseau local</span></label>
       </div>
       <div class="muted" style="margin-top:0.6rem;" data-i18n="cfg_nopin_help">Sans PIN, tout appareil de ces réseaux peut contrôler Reforge et parcourir les dossiers du PC. Ne cochez pas le réseau local sur un portable utilisé en Wi-Fi public. Effet immédiat.</div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title" data-i18n="cfg_sec4_title">4. Notifications sur le téléphone</div>
+      </div>
+      <div class="checks-row">
+        <label class="check-item"><input type="checkbox" id="defNotifyEnabled" onchange="onNotifyChange()"> <span data-i18n="cfg_ntf_en">Me prévenir quand une conversion se termine, s'arrête ou perd la carte graphique</span></label>
+      </div>
+      <div id="notifyDetails" style="display:none; margin-top:0.8rem;">
+        <div class="form-grid">
+          <div class="field">
+            <label data-i18n="cfg_ntf_topic">Canal secret</label>
+            <input type="text" id="defNotifyTopic" maxlength="64" autocomplete="off" spellcheck="false" oninput="onNotifyChange()">
+          </div>
+        </div>
+        <div style="margin-top:0.8rem; display:flex; flex-wrap:wrap; gap:0.6rem; align-items:center;">
+          <button class="btn" id="btnNotifyTest" onclick="testNotification()" data-i18n="btn_ntf_test">Envoyer un test</button>
+          <a class="btn" id="notifyOpen" data-i18n="cfg_ntf_open" style="text-decoration:none;">Ouvrir le canal dans l'app ntfy</a>
+          <span class="muted"><span data-i18n="cfg_ntf_server">Serveur :</span> <span id="notifyServer"></span></span>
+        </div>
+      </div>
+      <div class="muted" style="margin-top:0.6rem;" data-i18n="cfg_ntf_help">Installez l'app gratuite ntfy (Android, iPhone), sans compte, puis abonnez-vous à ce canal. Son nom sert de mot de passe : quiconque le connaît peut lire les messages. Ils passent par le serveur indiqué et ne contiennent que des nombres, des tailles et des durées, jamais de noms de vidéos ni de dossiers.</div>
       <div style="margin-top:1.1rem; display:flex; justify-content:flex-end;">
         <button class="btn btn-primary" onclick="saveDefaultConfig()" data-i18n="btn_save_cfg">💾 Enregistrer dans reforge.json</button>
       </div>
@@ -1898,6 +1921,14 @@ const I18N = {
     cfg_nopin_tailscale: 'Sans PIN via Tailscale',
     cfg_nopin_local: 'Sans PIN depuis ce PC et son réseau local',
     cfg_nopin_help: 'Sans PIN, tout appareil de ces réseaux peut contrôler Reforge et parcourir les dossiers du PC. Ne cochez pas le réseau local sur un portable utilisé en Wi-Fi public. Effet immédiat.',
+    cfg_sec4_title: '4. Notifications sur le téléphone',
+    cfg_ntf_en: 'Me prévenir quand une conversion se termine, s\'arrête ou perd la carte graphique',
+    cfg_ntf_topic: 'Canal secret',
+    btn_ntf_test: 'Envoyer un test',
+    cfg_ntf_open: 'Ouvrir le canal dans l\'app ntfy',
+    cfg_ntf_help: 'Installez l\'app gratuite ntfy (Android, iPhone), sans compte, puis abonnez-vous à ce canal. Son nom sert de mot de passe : quiconque le connaît peut lire les messages. Ils passent par le serveur indiqué et ne contiennent que des nombres, des tailles et des durées, jamais de noms de vidéos ni de dossiers.',
+    cfg_ntf_server: 'Serveur :',
+    ntf_test_ok: 'Message de test envoyé. Pensez à enregistrer.',
     btn_save_cfg: '💾 Enregistrer dans reforge.json',
     modal_cancel_title: '⚠ Annuler immédiatement tous les encodages ?',
     modal_cancel_body: 'Les processus FFmpeg en cours seront arrêtés proprement et les fichiers temporaires supprimés sans enregistrer d\'erreur.',
@@ -2209,6 +2240,14 @@ const I18N = {
     cfg_nopin_tailscale: 'No PIN through Tailscale',
     cfg_nopin_local: 'No PIN from this PC and its local network',
     cfg_nopin_help: 'Without a PIN, every device on these networks can control Reforge and browse the folders of the PC. Leave the local network off on a laptop used on public Wi-Fi. Takes effect at once.',
+    cfg_sec4_title: '4. Phone notifications',
+    cfg_ntf_en: 'Tell me when a run finishes, stops or loses the graphics card',
+    cfg_ntf_topic: 'Secret channel',
+    btn_ntf_test: 'Send a test',
+    cfg_ntf_open: 'Open the channel in the ntfy app',
+    cfg_ntf_help: 'Install the free ntfy app (Android, iPhone), no account needed, then subscribe to this channel. Its name works like a password: anyone who knows it can read the messages. They pass through the server shown and hold only counts, sizes and durations, never names of videos or folders.',
+    cfg_ntf_server: 'Server:',
+    ntf_test_ok: 'Test message sent. Remember to save.',
     btn_save_cfg: '💾 Save to reforge.json',
     modal_cancel_title: '⚠ Cancel all running encodes now?',
     modal_cancel_body: 'Running FFmpeg processes will be stopped cleanly and temporary files removed without recording errors.',
@@ -3146,10 +3185,53 @@ async function loadDefaultConfig(prefillLaunchOnly) {
     document.getElementById('defClearAuthToken').checked = false;
     document.getElementById('defNoPinTailscale').checked = !!c.noPinTailscale;
     document.getElementById('defNoPinLocal').checked = !!c.noPinLocal;
+    document.getElementById('defNotifyEnabled').checked = !!c.notifyEnabled;
+    document.getElementById('defNotifyTopic').value = c.notifyTopic || '';
+    document.getElementById('notifyServer').textContent = c.notifyServer;
+    onNotifyChange();
     hasPIN = c.hasAuthToken;
     document.getElementById('defAuthStatus').textContent = t(hasPIN ? 'pin_set' : 'pin_none');
   } catch (e) {
     showToast(e.message);
+  }
+}
+
+// newNotifyTopic returns a channel name that nobody can guess.
+function newNotifyTopic() {
+  const abc = 'abcdefghijkmnpqrstuvwxyz23456789'; // 32 characters
+  return 'reforge-' + Array.from(crypto.getRandomValues(new Uint8Array(20)), b => abc[b % 32]).join('');
+}
+
+function onNotifyChange() {
+  const on = document.getElementById('defNotifyEnabled').checked;
+  const topic = document.getElementById('defNotifyTopic');
+  if (on && !topic.value && document.activeElement !== topic) topic.value = newNotifyTopic();
+  document.getElementById('notifyDetails').style.display = on ? 'block' : 'none';
+  const server = document.getElementById('notifyServer').textContent;
+  const host = server.replace(/^https?:\/\//, '');
+  // Only the Android app opens ntfy:// links.
+  const android = /Android/i.test(navigator.userAgent);
+  const name = encodeURIComponent(topic.value.trim());
+  const link = document.getElementById('notifyOpen');
+  link.style.display = android ? '' : 'none';
+  link.href = 'ntfy://' + host + '/' + name + '?display=Reforge' + (server.startsWith('http://') ? '&secure=false' : '');
+}
+
+async function testNotification() {
+  const btn = document.getElementById('btnNotifyTest');
+  btn.disabled = true;
+  try {
+    const r = await apiFetch('./api/notify/test', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({topic: document.getElementById('defNotifyTopic').value})
+    });
+    const d = await r.json();
+    showToast(r.ok ? t('ntf_test_ok') : d.error);
+  } catch (e) {
+    showToast(e.message);
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -3176,7 +3258,9 @@ async function saveDefaultConfig() {
     newAuthToken: document.getElementById('defNewAuthToken').value,
     clearAuthToken: document.getElementById('defClearAuthToken').checked,
     noPinTailscale: document.getElementById('defNoPinTailscale').checked,
-    noPinLocal: document.getElementById('defNoPinLocal').checked
+    noPinLocal: document.getElementById('defNoPinLocal').checked,
+    notifyEnabled: document.getElementById('defNotifyEnabled').checked,
+    notifyTopic: document.getElementById('defNotifyTopic').value.trim()
   };
   try {
     const r = await apiFetch('./api/config', {

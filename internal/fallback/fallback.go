@@ -20,6 +20,9 @@ import (
 type FallbackManager struct {
 	logger *logrus.Logger
 
+	// OnGPULost, if set, is called each time the run switches to the CPU.
+	OnGPULost func()
+
 	mu       sync.Mutex
 	useCPU   bool
 	failures int       // in a row, without a file encoded on the GPU in between
@@ -59,11 +62,15 @@ func (fm *FallbackManager) HandleGPUError(stderr string, enc encoder.Encoder, jo
 	}
 
 	fm.mu.Lock()
-	defer fm.mu.Unlock()
-	if !fm.useCPU {
+	switched := !fm.useCPU
+	if switched {
 		fm.logger.Warn(i18n.T("GPU encoding failed for %s: %s — using the CPU until the GPU works again", job, msg))
 		fm.useCPU = true
 		fm.postponeLocked()
+	}
+	fm.mu.Unlock()
+	if switched && fm.OnGPULost != nil {
+		fm.OnGPULost()
 	}
 	return true
 }

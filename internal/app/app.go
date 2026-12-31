@@ -30,6 +30,7 @@ import (
 	"github.com/ydakilux/reforge/internal/gpu/nvidia"
 	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/logging"
+	"github.com/ydakilux/reforge/internal/notify"
 	"github.com/ydakilux/reforge/internal/pipeline"
 	"github.com/ydakilux/reforge/internal/power"
 	"github.com/ydakilux/reforge/internal/quality"
@@ -122,8 +123,9 @@ type App struct {
 	ui              *tui.UI
 	webHub          *webui.Hub
 	webSrv          *webui.Server
-	speedTestVideos []string // videos of this run that the speed test may use
-	machine         *machine // what batches of the Web UI know about this computer
+	savedConfig     func() (types.Config, error) // latest saved settings; nil without the Web UI
+	speedTestVideos []string                     // videos of this run that the speed test may use
+	machine         *machine                     // what batches of the Web UI know about this computer
 	remoteActive    *activeHeadlessRun
 	mainRunReserved bool // this run holds remoteActive's reservation
 	activity        *activityBridge
@@ -154,6 +156,7 @@ func New(opts Options) (*App, error) {
 // Run executes the full conversion workflow. It is the single entry point
 // called by main after flag parsing.
 func (a *App) Run() error {
+	defer notify.Flush(flushTimeout)
 	defer a.stopWebServer()
 
 	sr, err := a.runSetupPhase()
@@ -191,6 +194,7 @@ func (a *App) startCompanionWebServer() {
 	remoteActive := a.remoteActive
 	ffmpegExe := cfgpkg.ResolveExecutable(a.config.FFmpegPath, cfgpkg.ExeName("ffmpeg"), a.execDir)
 	cfgStore := newLiveConfigStore(a.configFilePath, a.config, a.activity)
+	a.savedConfig = cfgStore.get
 
 	remoteActive.reserveForMainRun()
 	a.mainRunReserved = true
@@ -280,6 +284,7 @@ func (a *App) newBatchRunner(config func() (types.Config, error)) *batchRunner {
 		execDir:       a.execDir,
 		cfgPath:       a.configFilePath,
 		config:        config,
+		savedConfig:   a.savedConfig,
 		ffmpegExe:     cfgpkg.ResolveExecutable(a.config.FFmpegPath, cfgpkg.ExeName("ffmpeg"), a.execDir),
 		machine:       a.machine,
 		storeProvider: a.borrowStoreForWeb,
@@ -656,6 +661,12 @@ func (a *App) runConversionPhase(sr setupResult) error {
 		}
 	}
 
+	phone := a.newNotifier()
+	a.fbManager.OnGPULost = phone.GPULost
+	if !a.opts.DryRun {
+		defer func() { notifyRunEnd(phone, &a.stats, a.pipelineCtrl, false, a.runStartedAt) }()
+	}
+
 	defer power.KeepAwake()()
 	a.log.Info("Discovering files...")
 	files, fileToBaseDir := discovery.DiscoverFiles(sr.paths, a.config.FileExtensions, a.log)
@@ -713,6 +724,7 @@ func (a *App) runConversionPhase(sr setupResult) error {
 		SelectedEncoder:     a.selectedEncoder,
 		EncoderRegistry:     a.encoderRegistry,
 		FallbackManager:     a.fbManager,
+		OnDriveFull:         phone.DriveFull,
 		DB:                  a.store,
 		UI:                  a.ui,
 		Stats:               &a.stats,

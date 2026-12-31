@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Notifications on your phone** when a run finishes, stops, cannot start, loses the graphics card or waits because the drive is full, through the free app [ntfy](https://ntfy.sh). Off by default: tick the box in **Settings** of the Web UI, subscribe to the secret channel it shows, and send a test. The messages hold only counts, sizes and durations, never names of videos or folders. `notify.server` in `reforge.json` selects your own ntfy server. See [Phone notifications](WEB_UI.md#phone-notifications).
 - **The PC stays awake during a conversion** (Windows), also while the run is paused. The screen may still turn off, and closing the lid or choosing Sleep works as usual.
 - **Runs started from the Web UI survive a restart.** The current run and the queue are saved in `pending_runs.json` and continue when Reforge starts again. Files that are already done are not converted again. **Cancel now** still empties the queue.
 - **A full drive makes Reforge wait instead of failing file after file.** It checks the free space before each file, and also waits if the drive fills up during an encode. It continues by itself once there is room.

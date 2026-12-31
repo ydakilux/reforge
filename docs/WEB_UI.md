@@ -82,6 +82,21 @@ By default, only the PC itself can open the pages. To open them to your network,
 - Several different wrong PINs from one address lock that address for 1 to 15 minutes. Requests sent by other web sites are refused.
 - The connection is plain HTTP: outside a trusted network, use a reverse proxy with HTTPS.
 
+### Phone notifications
+
+Reforge can tell your phone when a run finishes, stops, loses the graphics card or waits because the drive is full. It is off by default.
+
+1. Install the free [ntfy](https://ntfy.sh) app (Android or iPhone). No account is needed.
+2. In **Settings**, tick **Tell me when a run finishes, stops or loses the graphics card**. Reforge fills in a secret channel.
+3. Subscribe to that channel in the app. On Android, **Open the channel in the ntfy app** does it for you.
+4. Press **Send a test**, then save.
+
+- The PC sends the messages out to the ntfy server. Nothing on the PC has to be reachable from the internet.
+- Anyone who knows the channel name can read the messages, so keep it secret. To change it, type another name, or empty the field and tick the box again for a new one.
+- Messages hold only counts, sizes and durations, never names of videos or folders. The public server keeps them for about 12 hours so that a phone that was offline still gets them.
+- To avoid the public server, run [your own](https://docs.ntfy.sh/install/) and set `notify.server` in `reforge.json`.
+- No message can be sent when the PC loses power or Reforge crashes. Without internet, Reforge tries again for about 12 minutes.
+
 ### Behind a reverse proxy
 
 It works behind Nginx, Nginx Proxy Manager, Caddy and Traefik: live updates are sent unbuffered (`X-Accel-Buffering: no`) and pages are compressed with gzip.

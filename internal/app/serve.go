@@ -25,6 +25,7 @@ import (
 	"github.com/ydakilux/reforge/internal/gpu/benchmark"
 	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/logging"
+	"github.com/ydakilux/reforge/internal/notify"
 	"github.com/ydakilux/reforge/internal/pipeline"
 	"github.com/ydakilux/reforge/internal/power"
 	"github.com/ydakilux/reforge/internal/quality"
@@ -407,6 +408,7 @@ func RunServe(args []string) {
 		_ = executeWebControl("stop_now", ctrl, pipe, ui)
 	}
 	active.wg.Wait()
+	notify.Flush(flushTimeout)
 
 	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -418,7 +420,8 @@ type batchRunner struct {
 	ctx           context.Context
 	execDir       string
 	cfgPath       string
-	config        func() (types.Config, error) // latest saved settings
+	config        func() (types.Config, error) // settings of the batches
+	savedConfig   func() (types.Config, error) // latest saved settings, if config is older
 	ffmpegExe     string
 	machine       *machine // shared with the other batches
 	machineInfo            // what the current batch uses, set by refreshHardware
@@ -446,6 +449,7 @@ func (b *batchRunner) runAll(req webui.StartRunRequest) {
 
 func (b *batchRunner) run(req webui.StartRunRequest) {
 	hub, ffmpegExe := b.hub, b.ffmpegExe
+	phone := b.newNotifier()
 	defer power.KeepAwake()()
 	if hub != nil {
 		hub.SetCurrentBatch(&req)
@@ -460,6 +464,7 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 			hub.OnLog(i18n.T("✗ ERROR: could not open database: %v", err))
 			hub.FinishRun(true)
 		}
+		phone.RunFailed()
 		return
 	}
 	if closeStore != nil {
@@ -519,6 +524,7 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 			selEnc = gpu
 		} else {
 			selEnc, _ = reg.Get(encoder.CPUFallbackName(selEnc))
+			phone.GPULost()
 		}
 		cfg.VideoEncoder = selEnc.Name()
 	}
@@ -590,6 +596,11 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 		}
 	}
 
+	var ctrl *pipeline.Controller
+	if !req.DryRun {
+		defer func() { notifyRunEnd(phone, stats, ctrl, b.ctx.Err() != nil, startedAt) }()
+	}
+
 	runLog.Info(i18n.T("Starting remote conversion on %d path(s) with %s (%s)...", len(req.Paths), cfg.VideoEncoder, cfg.QualityPreset))
 	files, fileToBaseDir := discovery.DiscoverFiles(req.Paths, cfg.FileExtensions, runLog)
 	if len(files) == 0 {
@@ -614,7 +625,9 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 	}
 
 	pipe := pipeline.NewPipeline(b.ctx, numWorkers, bufSize)
-	ctrl := pipe.Controller()
+	ctrl = pipe.Controller()
+	fbManager := fallback.NewFallbackManager(runLog)
+	fbManager.OnGPULost = phone.GPULost
 
 	b.active.mu.Lock()
 	b.active.pipe = pipe
@@ -629,7 +642,8 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 		ExecDir:             b.execDir,
 		SelectedEncoder:     selEnc,
 		EncoderRegistry:     reg,
-		FallbackManager:     fallback.NewFallbackManager(runLog),
+		FallbackManager:     fbManager,
+		OnDriveFull:         phone.DriveFull,
 		DB:                  store,
 		UI:                  ui,
 		Stats:               stats,
