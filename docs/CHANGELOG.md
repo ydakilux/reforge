@@ -12,9 +12,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **The PC stays awake during a conversion** (Windows), also while the run is paused. The screen may still turn off, and closing the lid or choosing Sleep works as usual.
 - **Runs started from the Web UI survive a restart.** The current run and the queue are saved in `pending_runs.json` and continue when Reforge starts again. Files that are already done are not converted again. **Cancel now** still empties the queue.
 - **A full drive makes Reforge wait instead of failing file after file.** It checks the free space before each file, and also waits if the drive fills up during an encode. It continues by itself once there is room.
+- **Originals page in the web interface**: lists the originals whose converted copy is still in place, with its quality score or "Not measured", and sends the ones you tick to the Recycle Bin. Nothing is ever deleted for good: an original stays if its drive has no Recycle Bin, if the bin has no room for it, or if the copy cannot be read or is shorter than the original.
 
 ### Changed
 - **After a GPU failure, Reforge goes back to the GPU when it works again**, for example after a driver restart. It tests the GPU between two files, first after 1 minute and then up to every 30 minutes. Before, the rest of the run used the CPU.
+- **Changing the PIN in the web settings needs the current PIN** on networks that are allowed in without it. The PC itself is exempt. The same rule protects the Originals page.
 
 ---
 

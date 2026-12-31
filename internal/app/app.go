@@ -205,6 +205,7 @@ func (a *App) startCompanionWebServer() {
 		OnGetConfig:      cfgStore.get,
 		OnSaveConfig:     cfgStore.save,
 		OnSetLanguage:    cfgStore.setLanguage,
+		OnCheckCopy:      copyChecker(a.config, a.execDir),
 		OnRunAdvisor: func(ctx context.Context) (*webui.AdvisorReport, error) {
 			pc := thisPC.get()
 			return RunPCAdvisor(ctx, ffmpegExe, a.configFilePath, pc.bestHEVC, pc.bestAV1, pc.qCaps, a.log, nil)

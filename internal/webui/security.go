@@ -5,9 +5,12 @@ import (
 	"crypto/subtle"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ydakilux/reforge/internal/i18n"
 )
 
 const (
@@ -108,9 +111,10 @@ func (s *Server) tokenMatches(r *http.Request, candidate string) bool {
 // isAuthenticated reports whether r carries the configured token as a bearer
 // token, a cookie or a query parameter, or comes from a network without PIN.
 func (s *Server) isAuthenticated(r *http.Request) bool {
-	if s.cfg.AuthToken == "" || s.isTrustedNetwork(r) {
-		return true
-	}
+	return s.cfg.AuthToken == "" || s.isTrustedNetwork(r) || s.carriesToken(r)
+}
+
+func (s *Server) carriesToken(r *http.Request) bool {
 	if s.limiter.locked(clientIP(r)) {
 		return false
 	}
@@ -121,6 +125,41 @@ func (s *Server) isAuthenticated(r *http.Request) bool {
 		return true
 	}
 	return s.tokenMatches(r, r.URL.Query().Get("token"))
+}
+
+// isOwner is stricter than isAuthenticated: a network without PIN is not enough.
+// The request must carry the token or come from this machine itself, whose user
+// can manage the files anyway.
+func (s *Server) isOwner(r *http.Request) bool {
+	if s.cfg.AuthToken == "" {
+		return true
+	}
+	direct := !slices.ContainsFunc(proxyHeaders, func(h string) bool { return r.Header.Get(h) != "" })
+	if direct && addrOf(r.RemoteAddr).IsLoopback() && isLoopbackName(r.Host) {
+		return true
+	}
+	return s.carriesToken(r)
+}
+
+func isLoopbackName(hostport string) bool {
+	host, _, err := net.SplitHostPort(hostport)
+	if err != nil {
+		host = hostport
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return strings.EqualFold(host, "localhost") || (ip != nil && ip.IsLoopback())
+}
+
+// requireOwner wraps the actions that touch the files of the user. It comes
+// after requireAuth.
+func (s *Server) requireOwner(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.isOwner(r) {
+			s.refuseUnauthenticated(w, r, i18n.T("the PIN is required for this action"))
+			return
+		}
+		next(w, r)
+	}
 }
 
 // refuseUnauthenticated answers a request without a valid token.

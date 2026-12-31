@@ -850,7 +850,45 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
     gap: 0.25rem;
   }
 }
+#tab-originals p:empty, #origModal p:empty { display: none; }
+.orig-tools { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin-bottom: 0.75rem; }
+.orig-tools select, .orig-tools input[type="search"] {
+  padding: 0.4rem 0.65rem;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.orig-tools input[type="search"] { flex: 1 1 180px; min-width: 0; }
+.orig-table input[type="checkbox"] { accent-color: var(--accent); width: 18px; height: 18px; cursor: pointer; }
+.orig-table label { display: block; cursor: pointer; }
+.orig-table td { vertical-align: top; }
+.orig-table .orig-name { word-break: break-word; font-weight: 600; }
+.orig-table .orig-dir { word-break: break-word; }
+.orig-table .num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.orig-fail { color: var(--warn); font-size: 0.8rem; margin-top: 0.2rem; }
+.orig-bar {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--surface-low);
+  border-top: 1px solid var(--border);
+  margin: 0.75rem -1.25rem -1.1rem;
+  padding: 0.75rem 1.25rem;
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+}
 @media (max-width: 640px) {
+  .orig-table thead { display: none; }
+  .orig-table tr { display: grid; grid-template-columns: auto 1fr auto; border-bottom: 1px solid var(--border-subtle); }
+  .orig-table td { border-bottom: none; padding: 0.45rem 0.5rem; }
+  .orig-table td:nth-child(2) { grid-column: 2 / 4; }
+  .orig-table td:nth-child(3) { grid-column: 2; padding-top: 0; }
+  .orig-table td:nth-child(4) { grid-column: 3; padding-top: 0; }
+  .orig-table td:nth-child(5) { display: none; }
+  .orig-bar .btn { width: 100%; min-height: 44px; justify-content: center; }
   .topbar-inner { padding: 0 0.85rem; }
   .topbar-row { padding: 0.55rem 0; gap: 0.45rem; flex-wrap: nowrap; }
   .brand { gap: 0.45rem; min-width: 0; }
@@ -982,6 +1020,10 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
       <button class="tab-btn" data-tab="dashboard" onclick="switchTab('dashboard')">
         <svg class="ico" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 16v-5M12 16V8M17 16v-3"/></svg>
         <span data-i18n="tab_dashboard">Statistiques & Dashboard</span>
+      </button>
+      <button class="tab-btn" data-tab="originals" onclick="switchTab('originals')">
+        <svg class="ico" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
+        <span data-i18n="tab_originals">Originaux</span>
       </button>
       <button class="tab-btn" data-tab="config" onclick="switchTab('config')">
         <svg class="ico" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
@@ -1312,6 +1354,54 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
     </div>
   </section>
 
+  <!-- ORIGINALS THAT CAN GO TO THE RECYCLE BIN -->
+  <section class="tab-panel" id="tab-originals">
+    <div class="page-head">
+      <div>
+        <div class="page-title" data-i18n="orig_title">Originaux déjà convertis</div>
+      </div>
+      <button class="btn btn-sm" onclick="loadOriginals()" data-i18n="btn_refresh">↻ Actualiser</button>
+    </div>
+    <div class="card">
+      <p style="margin-bottom:0.5rem;" data-i18n="orig_intro"></p>
+      <p class="muted" data-i18n="orig_intro_space"></p>
+      <p class="muted" id="origBins" style="margin-top:0.5rem;"></p>
+      <p class="muted" id="origHidden" style="margin-top:0.5rem;"></p>
+    </div>
+    <div class="card">
+      <div class="orig-tools">
+        <select id="origDrive" onchange="renderOriginals()" data-i18n-aria-label="orig_drive"></select>
+        <select id="origQuality" onchange="renderOriginals()" data-i18n-aria-label="col_quality">
+          <option value="" data-i18n="orig_q_all"></option>
+          <option value="measured" data-i18n="orig_q_measured"></option>
+          <option value="unmeasured" data-i18n="orig_q_unmeasured"></option>
+        </select>
+        <input type="search" id="origSearch" oninput="renderOriginals()" data-i18n-placeholder="orig_search" data-i18n-aria-label="orig_search">
+        <button class="btn btn-sm" onclick="tickOriginals(true)" data-i18n="orig_tick"></button>
+        <button class="btn btn-sm" onclick="tickOriginals(false)" data-i18n="orig_untick"></button>
+      </div>
+      <div class="muted" id="origCount" style="margin-bottom:0.5rem;"></div>
+      <div class="table-wrap">
+        <table class="orig-table">
+          <thead>
+            <tr>
+              <th></th>
+              <th data-i18n="col_file">Fichier</th>
+              <th data-i18n="col_orig_final">Original → Final</th>
+              <th data-i18n="col_quality">Qualité</th>
+              <th data-i18n="col_date">Date</th>
+            </tr>
+          </thead>
+          <tbody id="origBody"></tbody>
+        </table>
+      </div>
+      <div class="orig-bar">
+        <div id="origSelection"></div>
+        <button class="btn btn-danger" id="btnOrigTrash" onclick="askTrashOriginals()" data-i18n="orig_btn"></button>
+      </div>
+    </div>
+  </section>
+
   <!-- TAB 5: DEFAULT CONFIGURATION (reforge.json) -->
   <section class="tab-panel" id="tab-config">
     <div class="card">
@@ -1459,6 +1549,21 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
   </div>
 </div>
 
+<!-- RECYCLE BIN CONFIRMATION MODAL -->
+<div class="modal-backdrop" id="origModal">
+  <div class="modal">
+    <div class="card-title" style="margin-bottom:0.5rem;" data-i18n="orig_ask_title"></div>
+    <p id="origAskCount" style="margin-bottom:0.5rem;"></p>
+    <p id="origAskUnmeasured" style="margin-bottom:0.5rem; color:var(--warn);"></p>
+    <p id="origAskRoom" style="margin-bottom:0.5rem; color:var(--warn);"></p>
+    <p class="muted" style="margin-bottom:1rem;" data-i18n="orig_ask_body"></p>
+    <div style="display:flex; justify-content:flex-end; gap:0.6rem;">
+      <button class="btn" onclick="closeOrigModal()" data-i18n="btn_cancel"></button>
+      <button class="btn btn-danger" onclick="closeOrigModal(); trashOriginals()" data-i18n="orig_btn"></button>
+    </div>
+  </div>
+</div>
+
 <!-- AUTH LOGIN MODAL -->
 <div class="modal-backdrop" id="authModal">
   <div class="modal">
@@ -1467,7 +1572,8 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
     <div class="field" style="margin-bottom:1rem;">
       <input type="password" id="authTokenInput" placeholder="PIN / Token" onkeydown="if(event.key==='Enter')submitLogin()">
     </div>
-    <div style="display:flex; justify-content:flex-end;">
+    <div style="display:flex; justify-content:flex-end; gap:0.6rem;">
+      <button class="btn" id="authCancel" style="display:none;" onclick="closeLogin()" data-i18n="btn_cancel"></button>
       <button class="btn btn-primary" onclick="submitLogin()" data-i18n="btn_unlock">Déverrouiller</button>
     </div>
   </div>
@@ -1494,6 +1600,55 @@ let requestedRunId = 0;
 
 const I18N = {
   fr: {
+    tab_originals: 'Originaux',
+    orig_title: 'Originaux déjà convertis',
+    orig_intro: 'Ces vidéos originales ont une copie convertie, toujours en place. Regardez quelques copies, puis cochez les originaux dont vous n\'avez plus besoin. Reforge n\'envoie à la Corbeille que ce que vous cochez.',
+    orig_intro_space: 'L\'espace n\'est libéré que lorsque vous videz la Corbeille. D\'ici là, vous pouvez y restaurer les fichiers.',
+    orig_drive: 'Disque',
+    col_quality: 'Qualité',
+    orig_q_all: 'Toutes les qualités',
+    orig_q_measured: 'Qualité mesurée',
+    orig_q_unmeasured: 'Qualité non mesurée',
+    orig_search: 'Filtrer par dossier ou nom',
+    orig_tick: 'Cocher la liste affichée',
+    orig_untick: 'Tout décocher',
+    orig_btn: 'Envoyer à la Corbeille',
+    btn_cancel: 'Annuler',
+    orig_loading: 'Vérification des fichiers…',
+    orig_none: 'Aucun original à nettoyer.',
+    orig_word: 'original(aux)',
+    orig_unmeasured: 'Non mesurée',
+    orig_without_score: 'sans mesure de qualité',
+    orig_copy: 'Copie :',
+    orig_ticked: 'Cochés :',
+    orig_outside: 'hors de la liste affichée',
+    orig_bin_none: 'pas de Corbeille : les originaux y restent',
+    orig_bin_ok: 'Corbeille disponible',
+    orig_bin_room: 'place dans la Corbeille :',
+    orig_hidden: 'Non proposés :',
+    orig_hidden_changed: 'modifié(s) depuis la conversion',
+    orig_hidden_copy_missing: 'dont la copie a été déplacée ou supprimée',
+    orig_hidden_copy_changed: 'dont la copie a été modifiée',
+    orig_hidden_low_quality: 'sous le VMAF minimum',
+    orig_hidden_offline: 'sur un disque non accessible',
+    orig_ask_title: 'Envoyer ces originaux à la Corbeille ?',
+    orig_ask_unmeasured: 'sans mesure de qualité : regardez ces copies avant.',
+    orig_ask_room: ': la Corbeille est absente ou trop petite pour tout. Ce qui n\'y tient pas reste en place.',
+    orig_ask_body: 'Avant chaque envoi, Reforge vérifie que la copie est lisible et aussi longue que l\'original. Rien n\'est supprimé définitivement.',
+    orig_moving: 'Envoi à la Corbeille…',
+    orig_moved: 'envoyé(s) à la Corbeille',
+    orig_not_moved: 'resté(s) en place',
+    orig_err_gone: 'L\'original n\'est plus là',
+    orig_err_changed: 'L\'original a changé depuis la conversion',
+    orig_err_copy_missing: 'La copie convertie n\'est plus là',
+    orig_err_copy_changed: 'La copie convertie a changé',
+    orig_err_low_quality: 'Qualité sous le minimum',
+    orig_err_offline: 'Disque non accessible',
+    orig_err_copy_bad: 'Resté en place : la copie ne passe pas la vérification',
+    orig_err_no_bin: 'Resté en place : pas de Corbeille sur ce disque',
+    orig_err_bin_full: 'Resté en place : pas assez de place dans la Corbeille. Videz-la ou agrandissez-la',
+    orig_err_failed: 'Resté en place : le système a refusé',
+    orig_err_unknown: 'Conversion introuvable',
     kpi_skipped_word: 'ignorés',
     kpi_discarded_word: 'rejetés',
     kpi_low_vmaf: 'VMAF bas',
@@ -1756,6 +1911,55 @@ const I18N = {
     kept_badge: '✓ Conservé'
   },
   en: {
+    tab_originals: 'Originals',
+    orig_title: 'Originals already converted',
+    orig_intro: 'These original videos have a converted copy that is still in place. Watch a few copies, then tick the originals you no longer need. Reforge sends only what you tick to the Recycle Bin.',
+    orig_intro_space: 'The space is freed only when you empty the Recycle Bin. Until then you can restore the files from it.',
+    orig_drive: 'Drive',
+    col_quality: 'Quality',
+    orig_q_all: 'Any quality',
+    orig_q_measured: 'Quality measured',
+    orig_q_unmeasured: 'Quality not measured',
+    orig_search: 'Filter by folder or name',
+    orig_tick: 'Tick the whole list below',
+    orig_untick: 'Untick all',
+    orig_btn: 'Send to Recycle Bin',
+    btn_cancel: 'Cancel',
+    orig_loading: 'Checking the files…',
+    orig_none: 'No originals to clean up.',
+    orig_word: 'original(s)',
+    orig_unmeasured: 'Not measured',
+    orig_without_score: 'without a quality score',
+    orig_copy: 'Copy:',
+    orig_ticked: 'Ticked:',
+    orig_outside: 'not in the list shown',
+    orig_bin_none: 'no Recycle Bin: its originals stay',
+    orig_bin_ok: 'Recycle Bin available',
+    orig_bin_room: 'room in the Recycle Bin:',
+    orig_hidden: 'Not offered:',
+    orig_hidden_changed: 'changed since the conversion',
+    orig_hidden_copy_missing: 'whose copy was moved or deleted',
+    orig_hidden_copy_changed: 'whose copy was changed',
+    orig_hidden_low_quality: 'below the minimum VMAF',
+    orig_hidden_offline: 'on a drive that cannot be reached',
+    orig_ask_title: 'Send these originals to the Recycle Bin?',
+    orig_ask_unmeasured: 'without a quality score: watch these copies first.',
+    orig_ask_room: ': the Recycle Bin is missing or too small for all of them. What does not fit stays in place.',
+    orig_ask_body: 'Before each move, Reforge checks that the copy can be read and is as long as the original. Nothing is deleted for good.',
+    orig_moving: 'Sending to the Recycle Bin…',
+    orig_moved: 'sent to the Recycle Bin',
+    orig_not_moved: 'left in place',
+    orig_err_gone: 'The original is no longer there',
+    orig_err_changed: 'The original changed since the conversion',
+    orig_err_copy_missing: 'The converted copy is no longer there',
+    orig_err_copy_changed: 'The converted copy changed',
+    orig_err_low_quality: 'Quality below the minimum',
+    orig_err_offline: 'The drive cannot be reached',
+    orig_err_copy_bad: 'Left in place: the copy failed the check',
+    orig_err_no_bin: 'Left in place: this drive has no Recycle Bin',
+    orig_err_bin_full: 'Left in place: not enough room in the Recycle Bin. Empty it or make it larger',
+    orig_err_failed: 'Left in place: the system refused',
+    orig_err_unknown: 'Conversion not found',
     kpi_skipped_word: 'skipped',
     kpi_discarded_word: 'discarded',
     kpi_low_vmaf: 'low VMAF',
@@ -2071,6 +2275,7 @@ function showLang(lang) {
     if (requestedRunId > 0) selectRun(requestedRunId);
   }
   if (cachedDashboard) renderDashboardData(cachedDashboard);
+  if (originals) renderOriginals();
   if (lastAdvisorReport) renderAdvisorReport(lastAdvisorReport);
   if (currentDirPath) browsePath(currentDirPath);
 }
@@ -2141,8 +2346,8 @@ function showToast(msg) {
   el._t = setTimeout(() => { el.style.display = 'none'; }, 3200);
 }
 
-// Hash-URL Tabs (#live, #launch, #runs, #runs/42, #dashboard, #config)
-const validTabs = new Set(['live', 'launch', 'runs', 'dashboard', 'config']);
+// Hash-URL Tabs (#live, #launch, #runs, #runs/42, #dashboard, #originals, #config)
+const validTabs = new Set(['live', 'launch', 'runs', 'dashboard', 'originals', 'config']);
 
 function switchTab(tab, opts) {
   if (!validTabs.has(tab)) tab = 'live';
@@ -2159,6 +2364,7 @@ function switchTab(tab, opts) {
   if (tab === 'launch' && document.getElementById('drivePicker').options.length === 0) initLaunchTab();
   if (tab === 'runs') loadRuns();
   if (tab === 'dashboard') loadDashboard();
+  if (tab === 'originals') loadOriginals();
   if (tab === 'config') loadDefaultConfig();
   if (tab === 'live' && liveConcChart) liveConcChart.resize();
 }
@@ -2187,7 +2393,8 @@ async function apiFetch(url, opts) {
     console.warn('[Reforge Web] Slow request:', url, res.status, dt + 'ms');
   }
   if (res.status === 401) {
-    document.getElementById('authModal').classList.add('open');
+    if (sseConnected) askPIN(null); // let in without PIN, but not for this action
+    else document.getElementById('authModal').classList.add('open');
     throw new Error(t('auth_required'));
   }
   return res;
@@ -2220,8 +2427,26 @@ async function submitLogin() {
     showToast(t(r.status === 429 ? 'login_locked' : 'login_wrong'));
     return;
   }
-  document.getElementById('authModal').classList.remove('open');
+  const next = afterLogin;
+  closeLogin();
   bootRealtime();
+  if (next) next();
+}
+
+// Set while an action asks for the PIN of a visitor who could enter without it.
+let afterLogin = null;
+
+function askPIN(next) {
+  afterLogin = next;
+  document.getElementById('authTokenInput').value = '';
+  document.getElementById('authCancel').style.display = '';
+  document.getElementById('authModal').classList.add('open');
+}
+
+function closeLogin() {
+  afterLogin = null;
+  document.getElementById('authCancel').style.display = 'none';
+  document.getElementById('authModal').classList.remove('open');
 }
 
 let sseConnected = false;
@@ -3463,6 +3688,163 @@ function toggleFilterSavedFolders() {
 
 let cachedDashboard = null;
 let formatsChart = null;
+
+// ── Originals ────────────────────────────────────────────────────────────────
+let originals = null;
+let originalsBusy = false;
+const origTicked = new Set();
+const origFailures = new Map(); // id -> result of the last attempt
+const origBatchSize = 10;
+
+async function loadOriginals() {
+  if (originalsBusy) return;
+  if (!originals) document.getElementById('origCount').textContent = t('orig_loading');
+  try {
+    const r = await apiFetch('./api/originals');
+    const d = await r.json();
+    if (!r.ok) { document.getElementById('origCount').textContent = d.error; return; }
+    originals = d;
+    const ids = new Set(d.items.map(x => x.id));
+    [...origTicked].forEach(id => { if (!ids.has(id)) origTicked.delete(id); });
+    renderOriginals();
+  } catch (e) {
+    showToast(e.message);
+  }
+}
+
+function originalsShown() {
+  const drive = document.getElementById('origDrive').value;
+  const quality = document.getElementById('origQuality').value;
+  const words = document.getElementById('origSearch').value.trim().toLowerCase();
+  return originals.items.filter(x =>
+    (!drive || x.drive === drive) &&
+    (!quality || (quality === 'measured') === (x.metric !== '')) &&
+    (!words || x.path.toLowerCase().includes(words)));
+}
+
+const sumSizes = list => list.reduce((n, x) => n + x.size, 0);
+const countAndSize = list => list.length + ' ' + t('orig_word') + ' · ' + fmtBytes(sumSizes(list));
+
+function origQualityBadge(x) {
+  if (!x.metric) return '<span class="badge b-warn">' + esc(t('orig_unmeasured')) + '</span>';
+  if (x.metric !== 'vmaf') return '<span class="badge">' + esc(x.metric.toUpperCase()) + ' ' + x.score.toFixed(3) + '</span>';
+  return '<span class="badge b-ok">VMAF ' + x.score.toFixed(1) + '</span>' +
+    (x.scoreMin > 0 ? '<div class="muted num">min ' + x.scoreMin.toFixed(1) + '</div>' : '');
+}
+
+function renderOriginals() {
+  if (!originals) return;
+  const drives = document.getElementById('origDrive');
+  const chosen = drives.value;
+  drives.innerHTML = '<option value="">' + esc(t('all_drives')) + '</option>' +
+    originals.bins.map(b => '<option value="' + esc(b.drive) + '">' + esc(b.drive) + '</option>').join('');
+  drives.value = originals.bins.some(b => b.drive === chosen) ? chosen : '';
+
+  document.getElementById('origBins').textContent = originals.bins.map(b => b.drive + ' (' +
+    (!b.available ? t('orig_bin_none') : b.room < 0 ? t('orig_bin_ok') : t('orig_bin_room') + ' ' + fmtBytes(b.room)) + ')').join(' · ');
+  const hidden = Object.keys(originals.hidden).sort().map(k => originals.hidden[k] + ' ' + t('orig_hidden_' + k));
+  document.getElementById('origHidden').textContent = hidden.length ? t('orig_hidden') + ' ' + hidden.join(' · ') : '';
+
+  const shown = originalsShown();
+  const unmeasured = shown.filter(x => !x.metric).length;
+  document.getElementById('origCount').textContent = originals.items.length === 0 ? t('orig_none') :
+    countAndSize(shown) + (unmeasured ? ' · ' + unmeasured + ' ' + t('orig_without_score') : '');
+  document.getElementById('origBody').innerHTML = shown.map((x, i) => {
+    const cut = Math.max(x.path.lastIndexOf('/'), x.path.lastIndexOf(String.fromCharCode(92)));
+    const fail = origFailures.get(x.id);
+    return '<tr>' +
+      '<td><input type="checkbox" id="orig' + i + '" data-id="' + esc(x.id) + '"' + (origTicked.has(x.id) ? ' checked' : '') + ' onchange="onOriginalTick(this)"></td>' +
+      '<td><label for="orig' + i + '"><span class="orig-name">' + esc(x.path.slice(cut + 1)) + '</span>' +
+        '<div class="muted orig-dir">' + esc(x.path.slice(0, cut)) + '</div>' +
+        '<div class="muted orig-dir">' + esc(t('orig_copy')) + ' ' + esc(x.copyPath) + '</div></label>' +
+        (fail ? '<div class="orig-fail">' + esc(origReason(fail)) + '</div>' : '') + '</td>' +
+      '<td class="num">' + fmtBytes(x.size) + ' → ' + fmtBytes(x.copySize) + '</td>' +
+      '<td>' + origQualityBadge(x) + '</td>' +
+      '<td class="muted num">' + esc(localTime(x.convertedAt)) + '</td>' +
+    '</tr>';
+  }).join('');
+  renderOrigSelection();
+}
+
+function origReason(res) {
+  return t('orig_err_' + res.reason) + (res.detail ? ' (' + res.detail + ')' : '');
+}
+
+const tickedOriginals = () => originals ? originals.items.filter(x => origTicked.has(x.id)) : [];
+
+function renderOrigSelection() {
+  const list = tickedOriginals();
+  document.getElementById('btnOrigTrash').disabled = originalsBusy || list.length === 0;
+  if (originalsBusy) return;
+  const shown = new Set(originalsShown().map(x => x.id));
+  const outside = list.filter(x => !shown.has(x.id)).length;
+  document.getElementById('origSelection').textContent = t('orig_ticked') + ' ' + countAndSize(list) +
+    (outside ? ' (' + outside + ' ' + t('orig_outside') + ')' : '');
+}
+
+function onOriginalTick(box) {
+  if (box.checked) origTicked.add(box.dataset.id); else origTicked.delete(box.dataset.id);
+  renderOrigSelection();
+}
+
+function tickOriginals(on) {
+  if (!originals || originalsBusy) return;
+  if (on) originalsShown().forEach(x => origTicked.add(x.id)); else origTicked.clear();
+  renderOriginals();
+}
+
+function askTrashOriginals() {
+  const list = tickedOriginals();
+  if (!list.length || originalsBusy) return;
+  const unmeasured = list.filter(x => !x.metric).length;
+  const tight = originals.bins.filter(b => {
+    const size = sumSizes(list.filter(x => x.drive === b.drive));
+    return size > 0 && (!b.available || (b.room >= 0 && size > b.room));
+  }).map(b => b.drive);
+  document.getElementById('origAskCount').textContent = countAndSize(list);
+  document.getElementById('origAskUnmeasured').textContent = unmeasured ? unmeasured + ' ' + t('orig_ask_unmeasured') : '';
+  document.getElementById('origAskRoom').textContent = tight.length ? tight.join(', ') + ' ' + t('orig_ask_room') : '';
+  document.getElementById('origModal').classList.add('open');
+}
+
+function closeOrigModal() { document.getElementById('origModal').classList.remove('open'); }
+
+async function trashOriginals() {
+  if (originalsBusy) return;
+  const ids = tickedOriginals().map(x => x.id);
+  originalsBusy = true;
+  origFailures.clear();
+  renderOrigSelection();
+  const bar = document.getElementById('origSelection');
+  let moved = 0, failed = 0, problem = '', needPIN = false;
+  try {
+    for (let i = 0; i < ids.length; i += origBatchSize) {
+      bar.textContent = t('orig_moving') + ' ' + i + ' / ' + ids.length;
+      const r = await fetch('./api/originals/trash', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ids: ids.slice(i, i + origBatchSize)})
+      });
+      if (r.status === 401) { needPIN = true; break; }
+      const d = await r.json();
+      if (!r.ok) { problem = d.error; break; }
+      d.results.forEach(res => {
+        origTicked.delete(res.id);
+        if (res.reason) { failed++; origFailures.set(res.id, res); } else moved++;
+      });
+    }
+  } catch (e) {
+    problem = e.message;
+  }
+  originalsBusy = false;
+  if (needPIN) {
+    renderOrigSelection();
+    askPIN(trashOriginals);
+    return;
+  }
+  showToast(problem || moved + ' ' + t('orig_moved') + (failed ? ' · ' + failed + ' ' + t('orig_not_moved') : ''));
+  await loadOriginals();
+}
 
 // Times are stored in UTC; shows them as "2026-01-31 18:05" in the time zone of the browser.
 function localTime(stored) {

@@ -332,6 +332,7 @@ func RunServe(args []string) {
 		OnGetConfig:      cfgStore.get,
 		OnSaveConfig:     cfgStore.save,
 		OnSetLanguage:    cfgStore.setLanguage,
+		OnCheckCopy:      copyChecker(cfg, execDir),
 		OnRunAdvisor: func(callCtx context.Context) (*webui.AdvisorReport, error) {
 			// No encoder names: a card or driver may have changed since the start.
 			return RunPCAdvisor(callCtx, ffmpegExe, cfgPath, "", "", thisPC.get().qCaps, logger, nil)

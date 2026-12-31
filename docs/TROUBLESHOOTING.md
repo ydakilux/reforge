@@ -2,7 +2,7 @@
 
 [← Back to the README](../README.md)
 
-Your original videos are never changed or deleted, whatever the result.
+Converting never changes or deletes your original videos, whatever the result. They only move to the Recycle Bin when you tick them on the [Originals page](WEB_UI.md#originals).
 
 ## Windows blocks the program
 
