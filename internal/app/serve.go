@@ -714,7 +714,7 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 	}
 
 	summaryLines := tmpApp.buildStatsSummary(ui.Elapsed())
-	ui.ShowSummary(summaryLines, false)
+	ui.ShowSummary(summaryLines, "", false)
 	if hub != nil {
 		hub.FinishRun(false)
 	}

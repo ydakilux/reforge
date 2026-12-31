@@ -51,6 +51,8 @@ const (
 	// runs" and RunLauncher should launch the runs browser, then re-enter
 	// the menu loop. Never returned from RunLauncher.
 	launcherOpenRunsBrowser
+	// launcherOpenOriginals does the same for the list of originals.
+	launcherOpenOriginals
 )
 
 // RunLauncher displays the interactive menu and returns the user's choice.
@@ -95,6 +97,11 @@ func RunLauncher() LauncherResult {
 				return LauncherQuit
 			}
 			continue
+		case launcherOpenOriginals:
+			if runLauncherOriginals(store) {
+				return LauncherQuit
+			}
+			continue
 		case LauncherStartConversion:
 			return LauncherStartConversion
 		case LauncherStartServe:
@@ -122,6 +129,7 @@ const (
 	actionAdvisor
 	actionStats
 	actionRecent
+	actionOriginals
 	actionErrors
 	actionNotBeneficial
 	actionFormats
@@ -143,6 +151,7 @@ var launcherChoices = []launcherChoice{
 	{i18n.N("Test PC & Recommend"), i18n.N("Benchmark encoders and save best profile to reforge.json"), actionAdvisor},
 	{i18n.N("Stats"), i18n.N("Aggregate conversion statistics"), actionStats},
 	{i18n.N("Recent runs"), i18n.N("Browse previous conversion runs"), actionRecent},
+	{i18n.N("Originals"), i18n.N("Send originals that are already converted to the Recycle Bin"), actionOriginals},
 	{i18n.N("Errors"), i18n.N("List failed conversions"), actionErrors},
 	{i18n.N("Not beneficial"), i18n.N("Conversions where the output was larger"), actionNotBeneficial},
 	{i18n.N("Formats"), i18n.N("Source-format breakdown"), actionFormats},
@@ -321,6 +330,15 @@ func (m launcherModel) activate() (tea.Model, tea.Cmd) {
 		// Hand off to the runs browser via RunLauncher's outer loop.
 		m.result = launcherOpenRunsBrowser
 		return m, tea.Quit
+	case actionOriginals:
+		if m.store != nil {
+			m.result = launcherOpenOriginals
+			return m, tea.Quit
+		}
+		m.viewTitle = i18n.T(choice.label)
+		m.vp.SetContent(m.runAction(choice.action))
+		m.state = launcherStateView
+		return m, nil
 	case actionLanguage:
 		if err := toggleSavedLanguage(); err != nil {
 			m.viewTitle = i18n.T(choice.label)

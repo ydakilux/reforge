@@ -180,7 +180,8 @@ func (s *SQLiteStore) GetRecent(ctx context.Context, driveRoot string, limit int
 	query := `
 		SELECT file_hash, drive_root, source_path, original_size, converted_size,
 		       output_path, note, error, source_codec, target_codec,
-		       effective_crf, vmaf_score, vmaf_min, quality_metric, converted_at
+		       effective_crf, vmaf_score, vmaf_min, quality_metric, converted_at,
+		       COALESCE(run_id, 0)
 		FROM conversions
 		WHERE ? = '' OR drive_root = ?
 		ORDER BY converted_at DESC
@@ -214,6 +215,7 @@ func (s *SQLiteStore) GetRecent(ctx context.Context, driveRoot string, limit int
 			&rec.OriginalSize, &convertedSize, &outputPath,
 			&note, &errField, &sourceCodec, &targetCodec,
 			&effectiveCRF, &vmafScore, &vmafMin, &qualityMetric, &convertedAt,
+			&rec.RunID,
 		); err != nil {
 			return nil, fmt.Errorf("scan recent record: %w", err)
 		}

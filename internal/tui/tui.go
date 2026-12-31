@@ -139,7 +139,10 @@ type msgLog struct{ text string }
 
 // msgShowSummary is sent when all conversions are done.  The lines are appended
 // to the log and the TUI enters "summary ready" mode where Enter/q quits.
-type msgShowSummary struct{ lines []string }
+type msgShowSummary struct {
+	lines []string
+	offer string
+}
 
 type msgStartTimer struct{}
 
@@ -289,6 +292,10 @@ type model struct {
 	// summaryReady is true after ShowSummary has delivered its lines; in this
 	// state Enter/q quits the TUI instead of triggering control actions.
 	summaryReady bool
+	// offer is a next step that the summary proposes ("" for none); offerTaken
+	// tells whether the user accepted it with Enter.
+	offer      string
+	offerTaken bool
 	// control state
 	paused        bool
 	autoPaused    bool
@@ -428,6 +435,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.summaryReady {
 			switch msg.String() {
 			case "esc", "enter", "q", "Q", "ctrl+c", " ":
+				m.offerTaken = m.offer != "" && msg.String() == "enter"
 				return m, tea.Quit
 			}
 			// still allow scroll keys
@@ -650,6 +658,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if len(m.logLines) > maxLogLines {
 			m.logLines = m.logLines[len(m.logLines)-maxLogLines:]
 		}
+		if msg.offer != "" {
+			m.logLines = append(m.logLines, logLine{text: "", kind: kindSummary}, logLine{text: "➜ " + msg.offer, kind: kindKept})
+		}
+		m.offer = msg.offer
 		m.summaryReady = true
 		if m.vpReady {
 			m.vp.Height = m.logViewportHeight()
@@ -802,7 +814,9 @@ func (m model) renderControlBar(w int) string {
 	var status string
 	switch {
 	case m.summaryReady:
-		if m.webURL != "" {
+		if m.offer != "" {
+			status = styleLogOK.Render(i18n.T("✓ Done — [Enter] Choose the originals to move  [Esc/q] Exit"))
+		} else if m.webURL != "" {
 			status = styleLogOK.Render(i18n.T("✓ Done — Web UI still active (add batches in browser) · [Esc/q] Exit"))
 		} else {
 			status = styleLogOK.Render(i18n.T("✓ Conversion complete — [Esc/Enter/q] Exit  ↑↓/PgUp/PgDn scroll"))
@@ -1084,6 +1098,7 @@ type UI struct {
 	observer   Observer
 	logW       *tuiWriter
 	timerStart time.Time
+	offerTaken chan bool // one value when the program ends, see ShowSummary
 	// plain mode: used when stdout is not a TTY
 	plain  bool
 	plainW io.Writer
@@ -1169,11 +1184,15 @@ func New(opts SetupOptions, onControl func(action ControlAction)) (*UI, <-chan S
 		tea.WithMouseCellMotion(),
 	)
 	w := &tuiWriter{prog: prog}
-	u := &UI{prog: prog, logW: w}
+	u := &UI{prog: prog, logW: w, offerTaken: make(chan bool, 1)}
 	w.onLine = func(line string) {
 		u.notify(func(o Observer) { o.OnLog(line) })
 	}
-	go func() { prog.Run() }() //nolint:errcheck
+	go func() {
+		final, _ := prog.Run()
+		fm, ok := final.(model)
+		u.offerTaken <- ok && fm.offerTaken
+	}()
 
 	// Wait for the alt-screen to be ready (first WindowSizeMsg).
 	// When setup is active the caller then waits on answersCh independently;
@@ -1252,19 +1271,26 @@ func (u *UI) Wait() {
 // (Enter / q / ctrl+c) or the program exits for any other reason. Without
 // waitForUser it closes the screen at once, for runs started by a script.
 //
+// offer is a next step to propose, such as the cleanup of the originals, or "".
+// The result tells whether the user accepted it. Without a user it is never
+// shown, so it cannot hold up a script.
+//
 // Call this instead of Wait() when you want the user to read the summary before
 // the alt-screen is torn down.  After ShowSummary returns the alt-screen has
 // been restored and it is safe to print to stdout normally.
-func (u *UI) ShowSummary(lines []string, waitForUser bool) {
+func (u *UI) ShowSummary(lines []string, offer string, waitForUser bool) (accepted bool) {
 	u.notify(func(o Observer) { o.OnSummary(lines) })
 	if u.plain {
 		// Plain mode: just print the lines directly.
 		for _, l := range lines {
 			fmt.Fprintln(u.plainW, l)
 		}
-		return
+		return false
 	}
-	u.prog.Send(msgShowSummary{lines: lines})
+	if !waitForUser {
+		offer = ""
+	}
+	u.prog.Send(msgShowSummary{lines: lines, offer: offer})
 	if !waitForUser {
 		u.prog.Quit()
 	}
@@ -1272,6 +1298,7 @@ func (u *UI) ShowSummary(lines []string, waitForUser bool) {
 	// tea.Quit was sent).  We already launched it in a goroutine in New(), so
 	// we just wait for that goroutine via the program's built-in wait.
 	u.prog.Wait()
+	return <-u.offerTaken
 }
 
 // StartTimer signals that work has begun — starts the global elapsed timer.

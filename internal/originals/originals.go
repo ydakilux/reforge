@@ -53,6 +53,7 @@ type Item struct {
 	ScoreMin    float64 `json:"scoreMin"`
 	ConvertedAt string  `json:"convertedAt"`
 	Drive       string  `json:"drive"`
+	Run         int64   `json:"run"` // run that made the copy, 0 when not known
 }
 
 // Bin describes the Recycle Bin of a drive that holds originals.
@@ -128,6 +129,19 @@ func (f *Finder) List(ctx context.Context) (Listing, error) {
 	}
 	slices.SortFunc(out.Bins, func(a, b Bin) int { return strings.Compare(a.Drive, b.Drive) })
 	return out, nil
+}
+
+// OfRun returns the items that one run converted.
+func OfRun(items []Item, run int64) []Item {
+	return slices.DeleteFunc(slices.Clone(items), func(x Item) bool { return x.Run != run })
+}
+
+// TotalSize returns the size of the originals together.
+func TotalSize(items []Item) (total int64) {
+	for _, x := range items {
+		total += x.Size
+	}
+	return total
 }
 
 // Trash sends the originals with these IDs to the Recycle Bin. Each one is
@@ -236,7 +250,7 @@ func (f *Finder) inspect(rec database.RecentRecord, drives driveCheck) (Item, st
 		ID: idOf(rec), Path: rec.SourcePath, CopyPath: rec.OutputPath,
 		Size: src.Size(), CopySize: dst.Size(),
 		SourceCodec: rec.SourceCodec, TargetCodec: rec.TargetCodec,
-		ConvertedAt: rec.ConvertedAt, Drive: rec.DriveRoot,
+		ConvertedAt: rec.ConvertedAt, Drive: rec.DriveRoot, Run: rec.RunID,
 	}
 	if rec.VMAFScore > 0 {
 		item.Metric, item.Score, item.ScoreMin = rec.QualityMetric, rec.VMAFScore, rec.VMAFMin

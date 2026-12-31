@@ -52,6 +52,8 @@ Total space saved, sizes before and after for H.265 and AV1, savings per day, re
 
 The originals whose converted copy is still where Reforge saved it, the largest first. Tick the ones you no longer need and send them to the Recycle Bin. Nothing happens to the others, and nothing is ever deleted for good.
 
+When a run ends, the **Live** page offers the originals of that run, with their quality. **See and choose** opens this page with that run only. The offer stays, also after a restart, until those originals are gone or you choose **Not now**. **Runs History** shows the same button for each run.
+
 - **Quality**: a green VMAF score, an SSIM score, or **Not measured**. Many conversions have no score; watch those copies before you tick them. The list can show only one kind.
 - **Not offered**: originals that changed since the conversion, whose copy was moved, changed or deleted, or whose VMAF is below `min_vmaf`. The page shows how many.
 - **Before each move**, Reforge checks both files again: the copy must be readable and as long as the original. If not, the original stays, with the reason.

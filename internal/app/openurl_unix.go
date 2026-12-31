@@ -20,6 +20,9 @@ func openFolder(path string) error {
 	return cmd.Start()
 }
 
+// openFile opens a video in the default player.
+func openFile(path string) error { return openURL(path) }
+
 func browserCmd(target string) *exec.Cmd {
 	if runtime.GOOS == "darwin" {
 		return exec.Command("open", target)

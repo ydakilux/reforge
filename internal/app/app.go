@@ -812,7 +812,9 @@ func (a *App) runSummaryPhase() {
 		a.log.Info(line)
 	}
 
-	a.ui.ShowSummary(tuiSummary, !a.config.NonInteractive)
+	if a.ui.ShowSummary(tuiSummary, a.originalsOffer(), !a.config.NonInteractive) {
+		a.chooseOriginals()
+	}
 
 	boxSummary := a.buildStatsSummaryBox(elapsed)
 	a.ui.PrintSummary(boxSummary)
