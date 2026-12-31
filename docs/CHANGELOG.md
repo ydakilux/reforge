@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+---
+
+## [0.19.0] - 2026-12-31
+
 ### Added
 - **The new files take the places of the originals.** For each video you select, the original goes to the Recycle Bin and the converted file moves from `REFORGED` into its folder, with the same name. It works between drives too. If a step fails, everything is put back, and no other file is ever overwritten. The history follows the file, and later runs do not convert it again.
 - **Originals that you already removed**: their new files that are still in `REFORGED` can move into place too.
