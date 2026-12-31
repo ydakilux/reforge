@@ -69,6 +69,12 @@ type StartRunRequest struct {
 	TargetVMAF    float64  `json:"targetVmaf"`
 	MinVMAF       float64  `json:"minVmaf"`
 	DryRun        bool     `json:"dryRun"`
+
+	// Restored marks a run that a restart of Reforge interrupted or kept waiting.
+	// DoneSince is when such a run first started: files done since then are not
+	// done again, even with Bypass or RetryRejected.
+	Restored  bool      `json:"-"`
+	DoneSince time.Time `json:"-"`
 }
 
 // ConfigDTO is the editable configuration payload exposed via GET/POST /api/config.

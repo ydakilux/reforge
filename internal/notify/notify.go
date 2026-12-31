@@ -141,7 +141,7 @@ func (n *Notifier) GPULost() {
 	if recent {
 		return
 	}
-	n.warn(i18n.T("Reforge: graphics card lost"), i18n.T("The graphics card stopped working. The run continues on the CPU, which is much slower."))
+	n.warn(i18n.T("Reforge: graphics card lost"), i18n.T("The graphics card stopped working. The run continues on the CPU, which is much slower, until the card works again."))
 }
 
 // DriveFull announces that the run waits for free space on the output drive.

@@ -32,6 +32,7 @@ import (
 	"github.com/ydakilux/reforge/internal/logging"
 	"github.com/ydakilux/reforge/internal/notify"
 	"github.com/ydakilux/reforge/internal/pipeline"
+	"github.com/ydakilux/reforge/internal/power"
 	"github.com/ydakilux/reforge/internal/quality"
 	"github.com/ydakilux/reforge/internal/tui"
 	"github.com/ydakilux/reforge/internal/types"
@@ -128,6 +129,7 @@ type App struct {
 	remoteActive    *activeHeadlessRun
 	mainRunReserved bool // this run holds remoteActive's reservation
 	activity        *activityBridge
+	pending         *pendingRuns // saved web queue, nil if this process does not own it
 	pipelineMu      sync.RWMutex
 	pipeline        *pipeline.Pipeline // stored so the TUI control callback can call Stop()
 	pipelineCtrl    *pipeline.Controller
@@ -254,6 +256,11 @@ func (a *App) startCompanionWebServer() {
 		return
 	}
 	a.webSrv = srv
+	if !a.config.NonInteractive { // a script expects its own folders only
+		a.pending = restorePendingRuns(a.configFilePath, a.webHub, a.log, func(req webui.StartRunRequest) {
+			remoteActive.startOrQueue(a.webHub, req, func() { go a.newBatchRunner(cfgStore.get).runAll(req) })
+		})
+	}
 	a.webHub.SetConcurrencyRecorder(func(runID int64, s database.ConcurrencySample) {
 		st, cleanup, err := a.borrowStoreForWeb()
 		if err != nil || st == nil {
@@ -299,6 +306,7 @@ func (a *App) finishMainRun(drain bool) {
 }
 
 func (a *App) stopWebServer() {
+	defer a.pending.close()
 	a.finishMainRun(false)
 	if a.remoteActive != nil {
 		a.remoteActive.mu.Lock()
@@ -658,6 +666,7 @@ func (a *App) runConversionPhase(sr setupResult) error {
 		defer func() { notifyRunEnd(phone, &a.stats, a.pipelineCtrl, false, a.runStartedAt) }()
 	}
 
+	defer power.KeepAwake()()
 	a.log.Info("Discovering files...")
 	files, fileToBaseDir := discovery.DiscoverFiles(sr.paths, a.config.FileExtensions, a.log)
 	if len(files) == 0 {
@@ -714,6 +723,7 @@ func (a *App) runConversionPhase(sr setupResult) error {
 		SelectedEncoder:     a.selectedEncoder,
 		EncoderRegistry:     a.encoderRegistry,
 		FallbackManager:     a.fbManager,
+		OnDriveFull:         phone.DriveFull,
 		DB:                  a.store,
 		UI:                  a.ui,
 		Stats:               &a.stats,

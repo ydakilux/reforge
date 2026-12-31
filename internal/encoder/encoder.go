@@ -46,6 +46,11 @@ func RejectsSize(ctx context.Context, ffmpegPath string, enc Encoder, width, hei
 		trialEncodeSize(ctx, ffmpegPath, enc.Name(), 256, 256, args...)
 }
 
+// Works makes a short trial encode with args, and returns why it failed.
+func Works(ctx context.Context, ffmpegPath string, enc Encoder, args []string) error {
+	return runTrial(ctx, ffmpegPath, enc.Name(), "testsrc2=s=1920x1080:r=30", probeFrames, args)
+}
+
 // Encoder abstracts a video encoder's FFmpeg argument generation and availability probing.
 type Encoder interface {
 	// Name returns the FFmpeg codec name, e.g. "libx265", "hevc_nvenc", "libsvtav1".

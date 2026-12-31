@@ -28,6 +28,14 @@ Browse the drives of the PC, pick folders, and choose the codec and quality. If 
 
 ![New Run page](../assets/webui-new-run.png)
 
+### After a restart
+
+The current run and the waiting ones are saved in `pending_runs.json`, next to `reforge.json`. If the PC or Reforge restarts, they continue when you start `reforge.exe serve` again, or after the folders you convert in the terminal. Files that are already done are not converted again; the file that was interrupted starts over. Reforge waits up to 5 minutes for a drive that is not there yet.
+
+- To drop them, press **Cancel now** or remove them from the queue.
+- Reforge does not start with Windows by itself.
+- `--non-interactive` runs neither save nor continue this queue.
+
 ## Runs History
 
 Every run, with the space saved per folder, and the codec, quality score and size of each file.
@@ -64,7 +72,7 @@ By default, only the PC itself can open the pages. To open them to your network,
 
 ### Phone notifications
 
-Reforge can tell your phone when a run finishes, stops or loses the graphics card. It is off by default.
+Reforge can tell your phone when a run finishes, stops, loses the graphics card or waits because the drive is full. It is off by default.
 
 1. Install the free [ntfy](https://ntfy.sh) app (Android or iPhone). No account is needed.
 2. In **Settings**, tick **Tell me when a run finishes, stops or loses the graphics card**. Reforge fills in a secret channel.

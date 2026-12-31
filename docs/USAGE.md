@@ -46,7 +46,12 @@ By default (**Express Mode**), Reforge uses your saved settings and asks only fo
 
 A cancelled file is not recorded as an error and its temporary file is removed, so it is picked up again on the next run.
 
-If a GPU encoder fails during a run, Reforge switches to the CPU for the **rest of the run** and says so in the log. To use the GPU again, start a new run.
+### Long runs without you
+
+- **Sleep**: on Windows, the PC does not go to sleep by itself during a conversion, also while the run is paused. Closing the lid still follows your Windows power settings.
+- **GPU failure**: Reforge switches to the CPU and says so in the log. It tests the GPU again between two files, first after 1 minute and then up to every 30 minutes, and goes back to it once it works.
+- **Full drive**: before each file, Reforge checks that there is room for about half the size of the source, plus 500 MB. If not, or if the drive fills up during an encode, the file waits until there is room. Free some space and the run continues by itself.
+- **Restart**: runs started from the browser continue after a restart, see [Web interface](WEB_UI.md#after-a-restart). For a run started in the terminal, start it again: files that are done are skipped.
 
 ## Using the PC while it converts
 
