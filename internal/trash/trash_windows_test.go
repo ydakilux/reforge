@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/ydakilux/reforge/internal/fileutil"
 )
 
 // inBin returns the files in the bin of the volume of path that hold content.
@@ -78,8 +80,8 @@ func TestFileInUseStays(t *testing.T) {
 	defer windows.CloseHandle(h)
 	if err := Move(src); err == nil {
 		t.Error("a file in use was moved")
-	} else {
-		t.Log(err)
+	} else if !fileutil.IsInUse(err) {
+		t.Errorf("not recognized as a file in use: %v", err)
 	}
 	if _, err := os.Stat(src); err != nil {
 		t.Errorf("the file is gone: %v", err)

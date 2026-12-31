@@ -33,6 +33,7 @@ const (
 	ReasonFailed      = "failed"       // the system refused the move
 	ReasonTaken       = "taken"        // another file has the name that the copy would get
 	ReasonNoRoom      = "no_room"      // the drive of the original has no room for the copy
+	ReasonInUse       = "in_use"       // another program has one of the files open
 	ReasonUnknown     = "unknown"      // no such conversion
 )
 
@@ -96,11 +97,12 @@ type Finder struct {
 	room   func(string) (int64, error) // replaced in tests
 	move   func(string) error
 	rename func(from, to string) error
+	inUse  func(error) bool
 }
 
 // New returns a Finder that uses the Recycle Bin of the system.
 func New(store database.Store, minVMAF float64, partialHash bool, checkCopy func(ctx context.Context, original, copyPath string) string) *Finder {
-	return &Finder{Store: store, MinVMAF: minVMAF, CheckCopy: checkCopy, PartialHash: partialHash, room: trash.Room, move: trash.Move, rename: fileutil.RenameNew}
+	return &Finder{Store: store, MinVMAF: minVMAF, CheckCopy: checkCopy, PartialHash: partialHash, room: trash.Room, move: trash.Move, rename: fileutil.RenameNew, inUse: fileutil.IsInUse}
 }
 
 // List returns the originals that can go, the largest first.
@@ -193,6 +195,10 @@ func (f *Finder) trashOne(ctx context.Context, rec database.RecentRecord) Result
 	if res.Reason = reason; reason != "" {
 		return res
 	}
+	if f.busy(rec) {
+		res.Reason = ReasonInUse
+		return res
+	}
 	if problem := f.CheckCopy(ctx, rec.SourcePath, rec.OutputPath); problem != "" {
 		res.Reason, res.Detail = ReasonCopyBad, problem
 		return res
@@ -202,17 +208,34 @@ func (f *Finder) trashOne(ctx context.Context, rec database.RecentRecord) Result
 		return res
 	}
 	if err := f.move(rec.SourcePath); err != nil {
-		res.Reason, res.Detail = trashReason(err)
+		res.Reason, res.Detail = f.refusal(err)
 	}
 	return res
 }
 
-func trashReason(err error) (reason, detail string) {
+// busy reports whether another program keeps the original or its copy from
+// being read. The check of the copy would give a misleading reason.
+func (f *Finder) busy(rec database.RecentRecord) bool {
+	for _, path := range []string{rec.SourcePath, rec.OutputPath} {
+		file, err := os.Open(path)
+		if err == nil {
+			_ = file.Close()
+		} else if f.inUse(err) {
+			return true
+		}
+	}
+	return false
+}
+
+// refusal turns an error into the reason for the user.
+func (f *Finder) refusal(err error) (reason, detail string) {
 	switch {
 	case errors.Is(err, trash.ErrBinFull):
 		return ReasonBinFull, ""
 	case errors.Is(err, trash.ErrNoBin):
 		return ReasonNoBin, ""
+	case f.inUse(err):
+		return ReasonInUse, ""
 	}
 	return ReasonFailed, err.Error()
 }

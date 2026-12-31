@@ -54,6 +54,10 @@ func (f *Finder) replaceOne(ctx context.Context, rec database.RecentRecord) Resu
 	if item, res.Reason = f.inspect(rec, driveCheck{}); res.Reason != "" {
 		return res
 	}
+	if f.busy(rec) {
+		res.Reason = ReasonInUse
+		return res
+	}
 	compareWith := rec.SourcePath
 	if item.Gone {
 		compareWith = ""
@@ -65,7 +69,7 @@ func (f *Finder) replaceOne(ctx context.Context, rec database.RecentRecord) Resu
 	if !item.Gone {
 		room, err := f.room(rec.SourcePath)
 		if err != nil {
-			res.Reason, res.Detail = trashReason(err)
+			res.Reason, res.Detail = f.refusal(err)
 			return res
 		}
 		if room >= 0 && item.Size > room {
@@ -86,7 +90,7 @@ func (f *Finder) replaceOne(ctx context.Context, rec database.RecentRecord) Resu
 	target := placeOf(rec)
 	sameName, err := sameFile(rec.SourcePath, target)
 	if err != nil {
-		return fail(ReasonFailed, err.Error())
+		return fail(f.refusal(err))
 	}
 	if !sameName {
 		if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
@@ -106,7 +110,7 @@ func (f *Finder) replaceOne(ctx context.Context, rec database.RecentRecord) Resu
 			return fail(ReasonNoRoom, "")
 		}
 		if err := copyFile(ctx, from, part); err != nil {
-			return fail(ReasonFailed, err.Error())
+			return fail(f.refusal(err))
 		}
 		done.add(func() error { return removeIfThere(part) })
 		from, copied = part, true
@@ -116,7 +120,7 @@ func (f *Finder) replaceOne(ctx context.Context, rec database.RecentRecord) Resu
 	case errors.Is(err, fs.ErrExist):
 		return fail(ReasonTaken, filepath.Base(target))
 	case err != nil:
-		return fail(ReasonFailed, err.Error())
+		return fail(f.refusal(err))
 	case ctx.Err() != nil:
 		return fail(ReasonFailed, ctx.Err().Error())
 	}
@@ -124,18 +128,18 @@ func (f *Finder) replaceOne(ctx context.Context, rec database.RecentRecord) Resu
 	// From here on, a visitor who leaves must not interrupt the last steps.
 	ctx = context.WithoutCancel(ctx)
 	if err := f.Store.MoveOutput(ctx, rec.DriveRoot, rec.FileHash, rec.OutputPath, target); err != nil {
-		return fail(ReasonFailed, err.Error())
+		return fail(f.refusal(err))
 	}
 	done.add(func() error {
 		return f.Store.MoveOutput(ctx, rec.DriveRoot, rec.FileHash, target, rec.OutputPath)
 	})
 	// Not undone: it stays true that Reforge made this file.
 	if err := f.Store.AddOwnOutput(ctx, hash); err != nil {
-		return fail(ReasonFailed, err.Error())
+		return fail(f.refusal(err))
 	}
 	if !item.Gone {
 		if err := f.move(original); err != nil {
-			return fail(trashReason(err))
+			return fail(f.refusal(err))
 		}
 	}
 	if copied {

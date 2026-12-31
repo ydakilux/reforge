@@ -35,3 +35,18 @@ const (
 func IsDiskFull(err error) bool {
 	return errors.Is(err, errorDiskFull) || errors.Is(err, errorHandleDiskFull)
 }
+
+// IsInUse reports whether err means that another program has a file open.
+func IsInUse(err error) bool {
+	for _, code := range []syscall.Errno{
+		32,         // ERROR_SHARING_VIOLATION
+		33,         // ERROR_LOCK_VIOLATION
+		0x80070020, // the first one, from the Windows shell
+		0x80270027, // COPYENGINE_E_SHARING_VIOLATION_SRC
+	} {
+		if errors.Is(err, code) {
+			return true
+		}
+	}
+	return false
+}

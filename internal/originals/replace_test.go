@@ -204,3 +204,17 @@ func TestReplaceStopsACopyWhenTheVisitorLeaves(t *testing.T) {
 		t.Errorf("%+v, %v, files %v", res, err, f.files())
 	}
 }
+
+func TestFileInUseIsNamedAsTheReason(t *testing.T) {
+	f := newFixture(t)
+	f.video(".avi")
+	f.inUse = func(err error) bool { return errors.Is(err, os.ErrPermission) }
+	f.move = func(string) error { return os.ErrPermission }
+	before := f.files()
+	if res := f.replace(); res.Reason != ReasonInUse || !maps.Equal(f.files(), before) {
+		t.Errorf("Replace: %+v, files %v", res, f.files())
+	}
+	if got := f.trashReason("h"); got != ReasonInUse {
+		t.Errorf("Trash: %q", got)
+	}
+}

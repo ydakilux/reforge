@@ -586,6 +586,7 @@ var french = map[string]string{
 	"the test message was not sent: %v":                                           "le message de test n'a pas été envoyé : %v",
 
 	// Originals in the terminal
+	"Left in place: the video is open in another program. Close it and try again": "Resté en place : la vidéo est ouverte dans un autre programme. Fermez-la et réessayez",
 	"gone":            "parti",
 	"%d not measured": "%d non mesurée(s)",
 	"%d original(s) already gone: only the new file moves.":       "%d original(aux) déjà parti(s) : seul le nouveau fichier bouge.",

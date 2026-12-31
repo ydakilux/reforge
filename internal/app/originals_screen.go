@@ -514,6 +514,7 @@ func trashReasonText(res originals.Result) string {
 		originals.ReasonBinFull:     i18n.N("Left in place: not enough room in the Recycle Bin. Empty it or make it larger"),
 		originals.ReasonFailed:      i18n.N("Left in place: the system refused"),
 		originals.ReasonTaken:       i18n.N("Left in place: another file already has that name"),
+		originals.ReasonInUse:       i18n.N("Left in place: the video is open in another program. Close it and try again"),
 		originals.ReasonNoRoom:      i18n.N("Left in place: not enough room on the drive of the original"),
 		originals.ReasonUnknown:     i18n.N("Conversion not found"),
 	}[res.Reason]
