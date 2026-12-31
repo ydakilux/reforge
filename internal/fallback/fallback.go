@@ -18,6 +18,9 @@ import (
 type FallbackManager struct {
 	logger *logrus.Logger
 
+	// OnGPULost, if set, is called each time the run switches to the CPU.
+	OnGPULost func()
+
 	// mu guards useCPU: the first GPU failure settles the question for the
 	// whole run, so later files do not retry the GPU.
 	mu     sync.Mutex
@@ -47,10 +50,14 @@ func (fm *FallbackManager) HandleGPUError(stderr string, enc encoder.Encoder, jo
 	}
 
 	fm.mu.Lock()
-	defer fm.mu.Unlock()
-	if !fm.useCPU {
+	switched := !fm.useCPU
+	if switched {
 		fm.logger.Warn(i18n.T("GPU encoding failed for %s: %s — using the CPU for the rest of this run", job, msg))
 		fm.useCPU = true
+	}
+	fm.mu.Unlock()
+	if switched && fm.OnGPULost != nil {
+		fm.OnGPULost()
 	}
 	return true
 }

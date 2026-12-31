@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Notifications on your phone** when a run finishes, stops, cannot start or loses the graphics card, through the free app [ntfy](https://ntfy.sh). Off by default: tick the box in **Settings** of the Web UI, subscribe to the secret channel it shows, and send a test. The messages hold only counts, sizes and durations, never names of videos or folders. `notify.server` in `reforge.json` selects your own ntfy server. See [Phone notifications](WEB_UI.md#phone-notifications).
+
 ---
 
 ## [0.16.0] - 2026-12-30

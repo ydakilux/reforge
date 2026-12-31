@@ -72,6 +72,8 @@ func (s *liveConfigStore) save(dto webui.ConfigDTO) (types.Config, bool, error) 
 	}
 	next.Web.NoPINLocal = dto.NoPINLocal
 	next.Web.NoPINTailscale = dto.NoPINTailscale
+	next.Notify.Enabled = dto.NotifyEnabled
+	next.Notify.Topic = dto.NotifyTopic
 	if dto.ClearAuthToken {
 		next.Web.AuthToken = ""
 	} else if dto.NewAuthToken != "" {

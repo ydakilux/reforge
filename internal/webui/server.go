@@ -25,6 +25,7 @@ import (
 	"github.com/ydakilux/reforge/internal/dashboard"
 	"github.com/ydakilux/reforge/internal/database"
 	"github.com/ydakilux/reforge/internal/i18n"
+	"github.com/ydakilux/reforge/internal/notify"
 	"github.com/ydakilux/reforge/internal/types"
 )
 
@@ -94,6 +95,9 @@ type ConfigDTO struct {
 	HasAuthToken       bool    `json:"hasAuthToken"`
 	NoPINLocal         bool    `json:"noPinLocal"`
 	NoPINTailscale     bool    `json:"noPinTailscale"`
+	NotifyEnabled      bool    `json:"notifyEnabled"`
+	NotifyTopic        string  `json:"notifyTopic"`
+	NotifyServer       string  `json:"notifyServer"` // read-only
 	NewAuthToken       string  `json:"newAuthToken,omitempty"`
 	ClearAuthToken     bool    `json:"clearAuthToken,omitempty"`
 }
@@ -123,6 +127,9 @@ func ConfigToDTO(cfg types.Config) ConfigDTO {
 		HasAuthToken:       cfg.Web.AuthToken != "",
 		NoPINLocal:         cfg.Web.NoPINLocal,
 		NoPINTailscale:     cfg.Web.NoPINTailscale,
+		NotifyEnabled:      cfg.Notify.Enabled,
+		NotifyTopic:        cfg.Notify.Topic,
+		NotifyServer:       notify.Server(cfg.Notify),
 	}
 }
 
@@ -203,6 +210,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	mux.HandleFunc("/api/control", s.requireAuth(s.handleControl))
 	mux.HandleFunc("/api/activity", s.requireAuth(s.handleActivity))
 	mux.HandleFunc("/api/config", s.requireAuth(s.handleConfig))
+	mux.HandleFunc("/api/notify/test", s.requireAuth(s.handleNotifyTest))
 	mux.HandleFunc("/api/language", s.requireAuth(s.handleLanguage))
 	mux.HandleFunc("/api/advisor/run", s.requireAuth(s.handleAdvisorRun))
 	mux.HandleFunc("/api/queue", s.requireAuth(s.handleQueue))
@@ -656,6 +664,11 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, i18n.T("maxParallelJobs must be between 0 and 8"))
 		return
 	}
+	dto.NotifyTopic = strings.TrimSpace(dto.NotifyTopic)
+	if (dto.NotifyEnabled || dto.NotifyTopic != "") && !notify.ValidTopic(dto.NotifyTopic) {
+		writeJSONError(w, http.StatusBadRequest, notify.ErrTopic().Error())
+		return
+	}
 
 	updated, restartReq, err := s.cfg.OnSaveConfig(dto)
 	if err != nil {
@@ -667,6 +680,37 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		"restartRequired": restartReq,
 		"config":          ConfigToDTO(updated),
 	})
+}
+
+// handleNotifyTest sends a test message to the channel shown on the page, which
+// may not be saved yet.
+func (s *Server) handleNotifyTest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, i18n.T("POST required"))
+		return
+	}
+	if s.cfg.OnGetConfig == nil {
+		writeJSONError(w, http.StatusConflict, i18n.T("configuration endpoint unavailable"))
+		return
+	}
+	var req struct {
+		Topic string `json:"topic"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, i18n.T("invalid JSON: %v", err))
+		return
+	}
+	cfg, err := s.cfg.OnGetConfig()
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	cfg.Notify.Topic = strings.TrimSpace(req.Topic)
+	if err := notify.SendTest(r.Context(), cfg.Notify); err != nil {
+		writeJSONError(w, http.StatusBadGateway, i18n.T("the test message was not sent: %v", err))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleAdvisorRun(w http.ResponseWriter, r *http.Request) {

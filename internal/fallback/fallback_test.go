@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ydakilux/reforge/internal/encoder"
@@ -72,6 +73,8 @@ func TestHandleGPUErrorConcurrentFailuresLogOnce(t *testing.T) {
 	logger.SetOutput(&out)
 	fm := NewFallbackManager(logger)
 	enc := &mockEncoder{isGPU: true, msg: "gpu failure"}
+	var lost atomic.Int32
+	fm.OnGPULost = func() { lost.Add(1) }
 
 	var wg sync.WaitGroup
 	for i := range 10 {
@@ -84,5 +87,8 @@ func TestHandleGPUErrorConcurrentFailuresLogOnce(t *testing.T) {
 	wg.Wait()
 	if n := strings.Count(out.String(), "gpu failure"); n != 1 {
 		t.Errorf("logged %d times, want once:\n%s", n, out.String())
+	}
+	if n := lost.Load(); n != 1 {
+		t.Errorf("OnGPULost called %d times, want once", n)
 	}
 }

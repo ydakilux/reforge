@@ -27,11 +27,19 @@ type ActivityConfig struct {
 	IdleMinutes int    `json:"idle_minutes"` // minutes of inactivity before restoring 100% speed
 }
 
+// NotifyConfig holds the settings of the messages sent to the user's phone through ntfy.
+type NotifyConfig struct {
+	Enabled bool   `json:"enabled"`
+	Server  string `json:"server,omitempty"` // "" = the public server, https://ntfy.sh
+	Topic   string `json:"topic,omitempty"`  // channel name: whoever knows it can read the messages
+}
+
 // Config holds application configuration
 type Config struct {
 	Seq                SeqConfig      `json:"seq"`
 	Web                WebConfig      `json:"web"`
 	Activity           ActivityConfig `json:"activity"`
+	Notify             NotifyConfig   `json:"notify"`
 	UsePartialHash     bool           `json:"use_partial_hash"`
 	MaxQueueSize       int            `json:"max_queue_size"`
 	FFmpegPath         string         `json:"ffmpeg_path"`
