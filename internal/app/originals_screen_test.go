@@ -27,9 +27,12 @@ func originalsFixture(t *testing.T) originalsModel {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
+	if err := os.Mkdir(filepath.Join(dir, "REFORGED"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for i, run := range []int64{7, 7, 3} {
 		rec := types.Record{
-			SourcePath: filepath.Join(dir, fmt.Sprintf("video%d.avi", i)), Output: filepath.Join(dir, fmt.Sprintf("video%d.mp4", i)),
+			SourcePath: filepath.Join(dir, fmt.Sprintf("video%d.avi", i)), Output: filepath.Join(dir, "REFORGED", fmt.Sprintf("video%d.mp4", i)),
 			OriginalSize: 100, ConvertedSize: 40, RunID: run, ConvertedAt: time.Now().UTC().Format(time.RFC3339),
 		}
 		for path, size := range map[string]int{rec.SourcePath: 100, rec.Output: 40} {
@@ -41,7 +44,7 @@ func originalsFixture(t *testing.T) originalsModel {
 			t.Fatal(err)
 		}
 	}
-	f := originals.New(store, 92, func(context.Context, string, string) string { return "too short" })
+	f := originals.New(store, 92, true, func(context.Context, string, string) string { return "too short" })
 	m := newOriginalsModel(f, 7, subcommandLogger())
 	m.width, m.height = 80, 24
 	return settle(m, m.Init())

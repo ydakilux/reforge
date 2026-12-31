@@ -2,6 +2,8 @@
 //
 // Full-screen list of the originals that have a converted copy. It opens from
 // the end of a run (originals of that run) and from the main menu (all of them).
+// The new files take the places of the ticked originals, which go to the
+// Recycle Bin.
 // Nothing is ticked at the start, and nothing moves without a confirmation.
 package app
 
@@ -21,15 +23,15 @@ import (
 )
 
 // runOriginalsScreen shows the list until the user leaves. It reports whether
-// they pressed Ctrl+C to leave Reforge altogether.
-func runOriginalsScreen(f *originals.Finder, run int64, log *logrus.Logger) (quit bool) {
+// they pressed Ctrl+C to leave Reforge altogether, and whether files were replaced.
+func runOriginalsScreen(f *originals.Finder, run int64, log *logrus.Logger) (quit, replaced bool) {
 	final, err := tea.NewProgram(newOriginalsModel(f, run, log), tea.WithAltScreen()).Run()
 	if err != nil {
 		fmt.Println(i18n.T("Error: %v\n", err))
-		return false
+		return false, false
 	}
-	fm, ok := final.(originalsModel)
-	return ok && fm.quit
+	fm, _ := final.(originalsModel)
+	return fm.quit, fm.replaced
 }
 
 type originalsState int
@@ -55,6 +57,8 @@ type originalsModel struct {
 	cursor   int
 	message  string
 
+	binOnly       bool     // leave the new files where they are
+	replaced      bool     // at least one new file took its place
 	queue         []string // originals still to move
 	total         int
 	moved, failed int
@@ -96,12 +100,16 @@ func (m originalsModel) load() tea.Cmd {
 // and the user can stop between two files.
 func (m originalsModel) moveNext() tea.Cmd {
 	id := m.queue[0]
+	action, done := m.finder.Replace, "Original replaced with its converted file"
+	if m.binOnly {
+		action, done = m.finder.Trash, "Original sent to the Recycle Bin"
+	}
 	return func() tea.Msg {
-		results, err := m.finder.Trash(context.Background(), []string{id})
+		results, err := action(context.Background(), []string{id})
 		if err != nil || len(results) != 1 {
 			return originalMovedMsg{result: originals.Result{ID: id}, err: err}
 		}
-		logTrashed(m.log, results[0])
+		logTrashed(m.log, done, results[0])
 		return originalMovedMsg{result: results[0]}
 	}
 }
@@ -141,6 +149,7 @@ func (m originalsModel) afterMove(msg originalMovedMsg) (tea.Model, tea.Cmd) {
 		delete(m.ticked, msg.result.ID)
 	default:
 		m.moved++
+		m.replaced = m.replaced || !m.binOnly
 		delete(m.ticked, msg.result.ID)
 	}
 	if m.leaving {
@@ -149,7 +158,7 @@ func (m originalsModel) afterMove(msg originalMovedMsg) (tea.Model, tea.Cmd) {
 	if len(m.queue) > 0 {
 		return m, m.moveNext()
 	}
-	m.message = i18n.T("%d sent to the Recycle Bin", m.moved)
+	m.message = i18n.T("%d done", m.moved)
 	if m.failed > 0 {
 		m.message += " · " + i18n.T("%d left in place", m.failed)
 	}
@@ -202,10 +211,17 @@ func (m originalsModel) updateKey(key string) (tea.Model, tea.Cmd) {
 		switch key {
 		case "ctrl+c":
 			return m, tea.Quit
-		case "y", "Y":
+		case "y", "Y", "b", "B":
+			m.binOnly = key == "b" || key == "B"
 			m.queue = nil
 			for _, x := range m.selected() {
-				m.queue = append(m.queue, x.ID)
+				if !x.Gone || !m.binOnly {
+					m.queue = append(m.queue, x.ID)
+				}
+			}
+			if len(m.queue) == 0 {
+				m.state = originalsList
+				return m, nil
 			}
 			m.state, m.total, m.moved, m.failed = originalsMoving, len(m.queue), 0, 0
 			m.failures = map[string]originals.Result{}
@@ -266,7 +282,7 @@ func (m originalsModel) updateKey(key string) (tea.Model, tea.Cmd) {
 		}
 	case "enter":
 		if len(m.selected()) == 0 {
-			m.message = i18n.T("Tick at least one original with the space bar first.")
+			m.message = i18n.T("Select videos first: [a] for all, [Space] for one.")
 			break
 		}
 		m.state = originalsConfirm
@@ -290,9 +306,9 @@ func (m originalsModel) View() string {
 	line := func(style lipgloss.Style, s string) string {
 		return style.Render(cutRight(s, w)) + "\n"
 	}
-	title := i18n.T("Originals already converted")
+	title := i18n.T("Replace the originals")
 	if m.onlyRun {
-		title = i18n.T("Originals of this run")
+		title = i18n.T("Replace the originals of this run")
 	}
 	var b strings.Builder
 	b.WriteString(line(runsStyleTitle, "Reforge  —  "+title))
@@ -303,8 +319,8 @@ func (m originalsModel) View() string {
 	}
 	b.WriteString(line(runsStyleHint, m.tickHint()))
 	b.WriteString("\n")
-	b.WriteString(line(runsStyleDim, i18n.T("Watch a few of the converted copies, then tick the originals you can spare.")))
-	b.WriteString(line(runsStyleDim, i18n.T("Only ticked files go to the Recycle Bin. Empty it to free the space.")))
+	b.WriteString(line(runsStyleDim, i18n.T("The original goes to the Recycle Bin and the new file takes its place.")))
+	b.WriteString(line(runsStyleDim, i18n.T("Only what you select moves. Watch a few of the new files first.")))
 	b.WriteString(line(runsStyleDim, m.binsText()))
 	b.WriteString("\n" + m.rowsView(w) + "\n")
 	b.WriteString(m.detailView(line))
@@ -317,13 +333,13 @@ func (m originalsModel) keysHint() string {
 	case originalsMoving:
 		return i18n.T("[Esc] stop after this file")
 	case originalsConfirm:
-		return i18n.T("[y] send to the Recycle Bin   [any other key] go back")
+		return i18n.T("[y] replace   [b] only the Recycle Bin   [any other key] go back")
 	}
-	return i18n.T("[Enter] send to the Recycle Bin   [Esc/q] leave")
+	return i18n.T("[Enter] replace with the new files   [Esc/q] leave")
 }
 
 func (m originalsModel) tickHint() string {
-	hint := i18n.T("[Space] tick   [a] all   [v] watch the copy")
+	hint := i18n.T("[a] select all   [Space] select one   [v] watch")
 	if m.run != 0 {
 		hint += "   " + i18n.T("[Tab] this run / all runs")
 	}
@@ -347,7 +363,7 @@ func (m originalsModel) binsText() string {
 func (m originalsModel) rowsView(w int) string {
 	h := m.listHeight()
 	if len(m.shown) == 0 {
-		text := i18n.T("No originals to clean up.")
+		text := i18n.T("There is nothing to replace.")
 		if m.state == originalsLoading {
 			text = i18n.T("Checking the files…")
 		}
@@ -378,7 +394,11 @@ func (m originalsModel) row(i, w int) string {
 	default:
 		mark += "[ ] "
 	}
-	size := fmt.Sprintf("  %10s → %-10s  ", formatBytes(x.Size), formatBytes(x.CopySize))
+	before := formatBytes(x.Size)
+	if x.Gone {
+		before = i18n.T("gone")
+	}
+	size := fmt.Sprintf("  %10s → %-10s  ", before, formatBytes(x.CopySize))
 	quality := fmt.Sprintf("%-12s", qualityText(x))
 	nameW := max(8, w-lipgloss.Width(mark+size+quality))
 	name := truncate(filepath.Base(x.Path), nameW)
@@ -413,19 +433,22 @@ func (m originalsModel) detailView(line func(lipgloss.Style, string) string) str
 		note += fmt.Sprintf(" · min VMAF %.1f", x.ScoreMin)
 	}
 	return line(runsStyleDim, i18n.T("Original: %s", x.Path)) +
-		line(runsStyleDim, i18n.T("Copy: %s", x.CopyPath)) +
+		line(runsStyleDim, i18n.T("New file: %s", x.CopyPath)) +
 		line(style, note)
 }
 
 func (m originalsModel) statusText() string {
 	switch {
 	case m.state == originalsMoving:
-		return i18n.T("Sending to the Recycle Bin: %d of %d…", m.total-len(m.queue)+1, m.total)
+		return i18n.T("Video %d of %d…", m.total-len(m.queue)+1, m.total)
 	case m.message != "":
 		return m.message
 	}
 	list := m.selected()
-	text := i18n.T("Ticked: %d of %d (%s)", len(list), len(m.shown), formatBytes(originals.TotalSize(list)))
+	text := i18n.T("Selected: %d of %d (%s)", len(list), len(m.shown), formatBytes(originals.TotalSize(list)))
+	if n := unmeasuredCount(list); n > 0 {
+		text += " · " + i18n.T("%d not measured", n)
+	}
 	if hidden := m.hiddenCount(); hidden > 0 {
 		text += " · " + i18n.T("%d more not offered: a file changed, is missing, or has a low quality", hidden)
 	}
@@ -444,17 +467,20 @@ func (m originalsModel) hiddenCount() (n int) {
 
 func (m originalsModel) confirmView(line func(lipgloss.Style, string) string) string {
 	list := m.selected()
-	out := line(runsStyleHeader, i18n.T("Send %d original(s) (%s) to the Recycle Bin?", len(list), formatBytes(originals.TotalSize(list))))
-	unmeasured := 0
+	out := line(runsStyleHeader, i18n.T("Replace %d original(s) (%s) with the new files?", len(list), formatBytes(originals.TotalSize(list))))
+	unmeasured, gone := unmeasuredCount(list), 0
 	perDrive := map[string]int64{}
 	for _, x := range list {
 		perDrive[x.Drive] += x.Size
-		if x.Metric == "" {
-			unmeasured++
+		if x.Gone {
+			gone++
 		}
 	}
+	if gone > 0 {
+		out += line(runsStyleDim, i18n.T("%d original(s) already gone: only the new file moves.", gone))
+	}
 	if unmeasured > 0 {
-		out += line(originalsStyleWarn, i18n.T("%d without a quality score: watch these copies first.", unmeasured))
+		out += line(originalsStyleWarn, i18n.T("%d without a quality score: watch these new files first.", unmeasured))
 	}
 	for _, bin := range m.listing.Bins {
 		if size := perDrive[bin.Drive]; size > 0 && (!bin.Available || bin.Room >= 0 && size > bin.Room) {
@@ -462,8 +488,17 @@ func (m originalsModel) confirmView(line func(lipgloss.Style, string) string) st
 		}
 	}
 	return out + "\n" +
-		line(runsStyleDim, i18n.T("Before each move, Reforge checks that the copy can be read and is complete.")) +
+		line(runsStyleDim, i18n.T("Reforge checks each new file first, and puts everything back if a step fails.")) +
 		line(runsStyleDim, i18n.T("Nothing is deleted for good."))
+}
+
+func unmeasuredCount(list []originals.Item) (n int) {
+	for _, x := range list {
+		if x.Metric == "" {
+			n++
+		}
+	}
+	return n
 }
 
 func trashReasonText(res originals.Result) string {
@@ -478,6 +513,9 @@ func trashReasonText(res originals.Result) string {
 		originals.ReasonNoBin:       i18n.N("Left in place: this drive has no Recycle Bin"),
 		originals.ReasonBinFull:     i18n.N("Left in place: not enough room in the Recycle Bin. Empty it or make it larger"),
 		originals.ReasonFailed:      i18n.N("Left in place: the system refused"),
+		originals.ReasonTaken:       i18n.N("Left in place: another file already has that name"),
+		originals.ReasonInUse:       i18n.N("Left in place: the video is open in another program. Close it and try again"),
+		originals.ReasonNoRoom:      i18n.N("Left in place: not enough room on the drive of the original"),
 		originals.ReasonUnknown:     i18n.N("Conversion not found"),
 	}[res.Reason]
 	if res.Detail != "" {

@@ -24,7 +24,7 @@ func (s *Server) withOriginals(w http.ResponseWriter, r *http.Request, fn func(f
 		return
 	}
 	s.withStore(w, r, func(store database.Store) {
-		fn(originals.New(store, cfg.MinVMAF, s.cfg.OnCheckCopy))
+		fn(originals.New(store, cfg.MinVMAF, cfg.UsePartialHash, s.cfg.OnCheckCopy))
 	})
 }
 
@@ -47,7 +47,8 @@ func (s *Server) handleOriginalsTrash(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		IDs []string `json:"ids"`
+		IDs     []string `json:"ids"`
+		Replace bool     `json:"replace"` // also move the copies to the places of the originals
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&body); err != nil {
 		writeJSONError(w, http.StatusBadRequest, i18n.T("invalid JSON"))
@@ -60,7 +61,11 @@ func (s *Server) handleOriginalsTrash(w http.ResponseWriter, r *http.Request) {
 	s.withOriginals(w, r, func(f *originals.Finder) {
 		s.trashMu.Lock()
 		defer s.trashMu.Unlock()
-		results, err := f.Trash(r.Context(), body.IDs)
+		action, done := f.Trash, "Original sent to the Recycle Bin"
+		if body.Replace {
+			action, done = f.Replace, "Original replaced with its converted file"
+		}
+		results, err := action(r.Context(), body.IDs)
 		if err != nil {
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
 			return
@@ -68,7 +73,7 @@ func (s *Server) handleOriginalsTrash(w http.ResponseWriter, r *http.Request) {
 		if s.cfg.Logger != nil {
 			for _, res := range results {
 				if res.Reason == "" {
-					s.cfg.Logger.Infof("Original sent to the Recycle Bin (asked by %s): %s", clientIP(r), res.Path)
+					s.cfg.Logger.Infof("%s (asked by %s): %s %s", done, clientIP(r), res.Path, res.Detail)
 				} else {
 					s.cfg.Logger.Warnf("Original not moved (%s %s): %s", res.Reason, res.Detail, res.Path)
 				}

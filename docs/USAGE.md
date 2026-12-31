@@ -34,11 +34,11 @@ By default (**Express Mode**), Reforge uses your saved settings and asks only fo
 
 `--non-interactive` asks nothing at all.
 
-## Clean up the originals
+## Replace the originals
 
-When a run ends, its last screen offers to send the originals of that run to the Recycle Bin. Press **Enter** to see them, or **Esc** to leave them where they are. **Originals** in the main menu shows those of all runs, at any time.
+When a run ends, its last screen offers to replace the originals of that run with the new files. Press **Enter** to see them, or **Esc** to leave everything where it is. **Originals** in the main menu shows those of all runs, at any time.
 
-The list shows the size and the quality of each copy. **Space** ticks an original, **v** plays the converted copy, and **Enter** sends the ticked ones to the Recycle Bin after a question. Nothing is ticked in advance. The [same rules](WEB_UI.md#originals) as in the web interface apply. With `--non-interactive`, Reforge never asks and never moves an original.
+The list shows the size and the quality of each new file. **a** selects all, **Space** one, and **v** plays the new file. **Enter** asks for a confirmation: **y** sends the originals to the Recycle Bin and puts the new files in their places, **b** only does the first part. The [same rules](WEB_UI.md#originals) as in the web interface apply. With `--non-interactive`, Reforge never asks and never moves an original.
 
 ## During a conversion
 

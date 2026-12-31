@@ -291,6 +291,21 @@ scan:
 			}
 			seenHashes[dupKey] = true
 
+			// A converted file that took the place of its original.
+			if cfg.DB != nil && !bypass {
+				own, err := cfg.DB.IsOwnOutput(context.Background(), fileHash)
+				if err != nil {
+					cfg.Log.Warn(i18n.T("Failed to check DB for %s: %v", filePath, err))
+				}
+				if own {
+					cfg.Log.Debugf("Skipping %s (made by Reforge)", filePath)
+					cfg.Stats.IncrFilesSkipped()
+					notifyStatus(globalFileNumber, "skipped", "cached", 0)
+					notifySkipped(info.Size())
+					continue
+				}
+			}
+
 			targetAV1 := cfg.TargetCodec == encoder.CodecAV1
 			forceHevc, forceAV1 := forceHevc, cfg.ForceAV1
 			if (bypass || cfg.RetryRejected) && doneSince(cfg.DoneSince, driveRoot, fileHash, cfg) {

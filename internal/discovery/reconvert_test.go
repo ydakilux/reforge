@@ -67,3 +67,21 @@ func TestProduce_SkipKeepsRecordOfOutput(t *testing.T) {
 		t.Errorf("record = %+v, want the kept output", rec)
 	}
 }
+
+// A converted file that took the place of its original is not converted again,
+// even when the run forces sources that are already HEVC.
+func TestProduce_SkipsOwnOutput(t *testing.T) {
+	for _, bypass := range []bool{false, true} {
+		e := newProduceEnv(t)
+		if err := e.store.AddOwnOutput(context.Background(), e.hash); err != nil {
+			t.Fatal(err)
+		}
+		want := 0
+		if bypass {
+			want = 1
+		}
+		if jobs := e.produceFor(t, bypass, true, encoder.CodecAV1); len(jobs) != want {
+			t.Errorf("bypass %t: got %d jobs, want %d", bypass, len(jobs), want)
+		}
+	}
+}

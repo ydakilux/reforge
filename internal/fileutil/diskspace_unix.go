@@ -19,3 +19,7 @@ func DiskSpace(path string) (freeBytes, totalBytes uint64, ok bool) {
 
 // IsDiskFull reports whether err means that a drive has no space left.
 func IsDiskFull(err error) bool { return errors.Is(err, syscall.ENOSPC) }
+
+// IsInUse reports whether err means that another program has a file open. Only
+// Windows refuses to move such a file.
+func IsInUse(error) bool { return false }

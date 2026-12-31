@@ -35,7 +35,7 @@ func (a *App) withRunOriginals(fn func(f *originals.Finder)) {
 		return
 	}
 	defer release()
-	fn(originals.New(store, a.config.MinVMAF, copyChecker(a.config, a.execDir)))
+	fn(originals.New(store, a.config.MinVMAF, a.config.UsePartialHash, copyChecker(a.config, a.execDir)))
 }
 
 // originalsOffer returns the question for the end of an interactive run, or ""
@@ -52,16 +52,17 @@ func (a *App) originalsOffer() (offer string) {
 			return
 		}
 		if items := originals.OfRun(list.Items, a.runID); len(items) > 0 {
-			offer = i18n.T("Send originals of this run to the Recycle Bin (%d, %s)? [Enter] to choose",
-				len(items), formatBytes(originals.TotalSize(items)))
+			offer = i18n.T("Replace the originals of this run with the new files (%d)? [Enter]", len(items))
 		}
 	})
 	return offer
 }
 
 // chooseOriginals opens the originals of this run once its own screen is closed.
-func (a *App) chooseOriginals() {
-	a.withRunOriginals(func(f *originals.Finder) { runOriginalsScreen(f, a.runID, a.log) })
+// It reports whether any new file took the place of its original.
+func (a *App) chooseOriginals() (replaced bool) {
+	a.withRunOriginals(func(f *originals.Finder) { _, replaced = runOriginalsScreen(f, a.runID, a.log) })
+	return replaced
 }
 
 // runLauncherOriginals opens the full list from the main menu. It reports
@@ -77,13 +78,14 @@ func runLauncherOriginals(store database.Store) (quit bool) {
 		log.Warnf("%v", err)
 	}
 	cfgpkg.ApplyQualityDefaults(&cfg)
-	return runOriginalsScreen(originals.New(store, cfg.MinVMAF, copyChecker(cfg, execDir)), 0, log)
+	quit, _ = runOriginalsScreen(originals.New(store, cfg.MinVMAF, cfg.UsePartialHash, copyChecker(cfg, execDir)), 0, log)
+	return quit
 }
 
 // logTrashed writes the outcome of one move to the log.
-func logTrashed(log *logrus.Logger, res originals.Result) {
+func logTrashed(log *logrus.Logger, done string, res originals.Result) {
 	if res.Reason == "" {
-		log.Infof("Original sent to the Recycle Bin: %s", res.Path)
+		log.Infof("%s: %s %s", done, res.Path, res.Detail)
 	} else {
 		log.Warnf("Original not moved (%s %s): %s", res.Reason, res.Detail, res.Path)
 	}
