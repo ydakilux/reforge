@@ -29,7 +29,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	t.Cleanup(func() { store.Close() })
 	f := &fixture{t: t, dir: dir, store: store}
-	f.Finder = New(store, 92, func(context.Context, string, string) string { return "" })
+	f.Finder = New(store, 92, true, func(context.Context, string, string) string { return "" })
 	f.room = func(string) (int64, error) { return 1000, nil }
 	f.move = func(p string) error {
 		f.moved = append(f.moved, filepath.Base(p))
@@ -115,7 +115,7 @@ func TestOnlyOriginalsWithAGoodCopyAreOffered(t *testing.T) {
 	for _, it := range list.Items {
 		metrics[filepath.Base(it.Path)] = it.Metric
 	}
-	want := map[string]string{"unmeasured.avi": "", "good.avi": "vmaf", "ssim.avi": "ssim"}
+	want := map[string]string{"gone.avi": "", "unmeasured.avi": "", "good.avi": "vmaf", "ssim.avi": "ssim"}
 	if len(metrics) != len(want) {
 		t.Errorf("offered: %v", metrics)
 	}

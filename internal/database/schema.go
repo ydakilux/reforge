@@ -92,6 +92,14 @@ CREATE TABLE IF NOT EXISTS run_concurrency_samples (
 CREATE INDEX IF NOT EXISTS idx_run_concurrency_run_ts ON run_concurrency_samples(run_id, ts);
 `
 
+// createOwnOutputsSQL remembers the hash of each converted file that took the
+// place of its original, so that no later run converts it again.
+const createOwnOutputsSQL = `
+CREATE TABLE IF NOT EXISTS own_outputs (
+    file_hash TEXT PRIMARY KEY
+);
+`
+
 // createFileHashesSQL remembers the hash of each file with the size and times it
 // had, so that an unchanged file is not read again.
 const createFileHashesSQL = `

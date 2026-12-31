@@ -151,7 +151,7 @@ var launcherChoices = []launcherChoice{
 	{i18n.N("Test PC & Recommend"), i18n.N("Benchmark encoders and save best profile to reforge.json"), actionAdvisor},
 	{i18n.N("Stats"), i18n.N("Aggregate conversion statistics"), actionStats},
 	{i18n.N("Recent runs"), i18n.N("Browse previous conversion runs"), actionRecent},
-	{i18n.N("Originals"), i18n.N("Send originals that are already converted to the Recycle Bin"), actionOriginals},
+	{i18n.N("Originals"), i18n.N("Replace the originals with the new files"), actionOriginals},
 	{i18n.N("Errors"), i18n.N("List failed conversions"), actionErrors},
 	{i18n.N("Not beneficial"), i18n.N("Conversions where the output was larger"), actionNotBeneficial},
 	{i18n.N("Formats"), i18n.N("Source-format breakdown"), actionFormats},

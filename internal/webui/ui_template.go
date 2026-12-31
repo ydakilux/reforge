@@ -862,7 +862,8 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
   border-radius: var(--radius-sm);
 }
 .orig-tools input[type="search"] { flex: 1 1 180px; min-width: 0; }
-.orig-table input[type="checkbox"] { accent-color: var(--accent); width: 18px; height: 18px; cursor: pointer; }
+.orig-all { gap: 0.5rem; }
+.orig-all input, .orig-table input[type="checkbox"] { accent-color: var(--accent); width: 18px; height: 18px; cursor: pointer; }
 .orig-table label { display: block; cursor: pointer; }
 .orig-table td { vertical-align: top; }
 .orig-table .orig-name { word-break: break-word; font-weight: 600; }
@@ -1091,7 +1092,8 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
         <div class="orig-offer-quality" id="origOfferQuality"></div>
       </div>
       <div class="controls-bar">
-        <button class="btn btn-primary" id="btnOfferRun" onclick="openOriginalsOf(this.dataset.run)" data-i18n="orig_offer_btn"></button>
+        <button class="btn btn-primary" id="btnOfferReplace" onclick="openOriginalsOf(document.getElementById('btnOfferRun').dataset.run, true)" data-i18n="orig_offer_replace"></button>
+        <button class="btn" id="btnOfferRun" onclick="openOriginalsOf(this.dataset.run)" data-i18n="orig_offer_btn"></button>
         <button class="btn" id="btnOfferAll" onclick="openOriginalsOf('')"></button>
         <button class="btn" onclick="dismissOriginalsOffer()" data-i18n="orig_offer_later"></button>
       </div>
@@ -1386,6 +1388,7 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
     </div>
     <div class="card">
       <div class="orig-tools">
+        <label class="btn orig-all"><input type="checkbox" id="origAll" onchange="tickOriginals(this.checked)"> <span id="origAllText"></span></label>
         <select id="origRun" onchange="renderOriginals()" data-i18n-aria-label="orig_run"></select>
         <select id="origDrive" onchange="renderOriginals()" data-i18n-aria-label="orig_drive"></select>
         <select id="origQuality" onchange="renderOriginals()" data-i18n-aria-label="col_quality">
@@ -1394,8 +1397,6 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
           <option value="unmeasured" data-i18n="orig_q_unmeasured"></option>
         </select>
         <input type="search" id="origSearch" oninput="renderOriginals()" data-i18n-placeholder="orig_search" data-i18n-aria-label="orig_search">
-        <button class="btn btn-sm" onclick="tickOriginals(true)" data-i18n="orig_tick"></button>
-        <button class="btn btn-sm" onclick="tickOriginals(false)" data-i18n="orig_untick"></button>
       </div>
       <div class="muted" id="origCount" style="margin-bottom:0.5rem;"></div>
       <div class="table-wrap">
@@ -1414,7 +1415,7 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
       </div>
       <div class="orig-bar">
         <div id="origSelection"></div>
-        <button class="btn btn-danger" id="btnOrigTrash" onclick="askTrashOriginals()" data-i18n="orig_btn"></button>
+        <button class="btn btn-primary" id="btnOrigTrash" onclick="askTrashOriginals()" data-i18n="orig_btn"></button>
       </div>
     </div>
   </section>
@@ -1597,9 +1598,10 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
     <p id="origAskUnmeasured" style="margin-bottom:0.5rem; color:var(--warn);"></p>
     <p id="origAskRoom" style="margin-bottom:0.5rem; color:var(--warn);"></p>
     <p class="muted" style="margin-bottom:1rem;" data-i18n="orig_ask_body"></p>
-    <div style="display:flex; justify-content:flex-end; gap:0.6rem;">
+    <div style="display:flex; flex-wrap:wrap; justify-content:flex-end; gap:0.6rem;">
       <button class="btn" onclick="closeOrigModal()" data-i18n="btn_cancel"></button>
-      <button class="btn btn-danger" onclick="closeOrigModal(); trashOriginals()" data-i18n="orig_btn"></button>
+      <button class="btn" id="btnOrigBinOnly" onclick="closeOrigModal(); trashOriginals(false)" data-i18n="orig_btn_bin"></button>
+      <button class="btn btn-primary" id="btnOrigReplace" onclick="closeOrigModal(); trashOriginals(true)" data-i18n="orig_btn"></button>
     </div>
   </div>
 </div>
@@ -1641,14 +1643,14 @@ let requestedRunId = 0;
 const I18N = {
   fr: {
     tab_originals: 'Originaux',
-    orig_title: 'Originaux déjà convertis',
-    orig_intro: 'Ces vidéos originales ont une copie convertie, toujours en place. Regardez quelques copies, puis cochez les originaux dont vous n\'avez plus besoin. Reforge n\'envoie à la Corbeille que ce que vous cochez.',
+    orig_title: 'Remplacer les originaux',
+    orig_intro: 'Ces vidéos ont une nouvelle version dans le dossier REFORGED. Cochez-les : Reforge envoie l\'original à la Corbeille et met le nouveau fichier à sa place, sous le même nom. Rien d\'autre ne bouge.',
     orig_intro_space: 'L\'espace n\'est libéré que lorsque vous videz la Corbeille. D\'ici là, vous pouvez y restaurer les fichiers.',
     orig_drive: 'Disque',
     orig_run: 'Conversion',
     orig_run_all: 'Toutes les conversions',
-    orig_offer_title: 'Conversion terminée : faire de la place ?',
-    orig_offer_text: 'de cette conversion peuvent aller à la Corbeille. Rien ne bouge sans votre choix.',
+    orig_offer_title: 'Conversion terminée : remplacer les originaux ?',
+    orig_offer_text: 'de cette conversion : l\'original va à la Corbeille et le nouveau fichier prend sa place. Rien ne bouge sans votre choix.',
     orig_offer_btn: 'Voir et choisir',
     orig_offer_all: 'Toutes les conversions',
     orig_offer_later: 'Pas maintenant',
@@ -1657,17 +1659,23 @@ const I18N = {
     orig_q_measured: 'Qualité mesurée',
     orig_q_unmeasured: 'Qualité non mesurée',
     orig_search: 'Filtrer par dossier ou nom',
-    orig_tick: 'Cocher la liste affichée',
-    orig_untick: 'Tout décocher',
-    orig_btn: 'Envoyer à la Corbeille',
+    orig_tick: 'Tout sélectionner',
+    orig_untick: 'Tout désélectionner',
+    orig_btn: 'Remplacer par les nouveaux fichiers',
     btn_cancel: 'Annuler',
     orig_loading: 'Vérification des fichiers…',
-    orig_none: 'Aucun original à nettoyer.',
-    orig_word: 'original(aux)',
+    orig_gone: 'Original déjà parti',
+    orig_ask_gone: 'original(aux) déjà parti(s) : seul le nouveau fichier est déplacé.',
+    orig_btn_bin: 'Seulement la Corbeille',
+    orig_offer_replace: 'Tout remplacer…',
+    orig_err_taken: 'Resté en place : un autre fichier porte déjà ce nom',
+    orig_err_no_room: 'Resté en place : pas assez de place sur le disque de l\'original',
+    orig_none: 'Il n\'y a rien à remplacer.',
+    orig_word: 'vidéo(s)',
     orig_unmeasured: 'Non mesurée',
     orig_without_score: 'sans mesure de qualité',
-    orig_copy: 'Copie :',
-    orig_ticked: 'Cochés :',
+    orig_copy: 'Nouveau fichier :',
+    orig_ticked: 'Sélection :',
     orig_outside: 'hors de la liste affichée',
     orig_bin_none: 'pas de Corbeille : les originaux y restent',
     orig_bin_ok: 'Corbeille disponible',
@@ -1678,12 +1686,12 @@ const I18N = {
     orig_hidden_copy_changed: 'dont la copie a été modifiée',
     orig_hidden_low_quality: 'sous le VMAF minimum',
     orig_hidden_offline: 'sur un disque non accessible',
-    orig_ask_title: 'Envoyer ces originaux à la Corbeille ?',
+    orig_ask_title: 'Remplacer ces originaux par les nouveaux fichiers ?',
     orig_ask_unmeasured: 'sans mesure de qualité : regardez ces copies avant.',
     orig_ask_room: ': la Corbeille est absente ou trop petite pour tout. Ce qui n\'y tient pas reste en place.',
-    orig_ask_body: 'Avant chaque envoi, Reforge vérifie que la copie est lisible et aussi longue que l\'original. Rien n\'est supprimé définitivement.',
-    orig_moving: 'Envoi à la Corbeille…',
-    orig_moved: 'envoyé(s) à la Corbeille',
+    orig_ask_body: 'Reforge vérifie d\'abord chaque nouveau fichier. L\'original va à la Corbeille et le nouveau fichier prend sa place. Si une étape échoue, tout est remis comme avant. Rien n\'est supprimé définitivement.',
+    orig_moving: 'Vidéo',
+    orig_moved: 'vidéo(s) traitée(s)',
     orig_not_moved: 'resté(s) en place',
     orig_err_gone: 'L\'original n\'est plus là',
     orig_err_changed: 'L\'original a changé depuis la conversion',
@@ -1967,14 +1975,14 @@ const I18N = {
   },
   en: {
     tab_originals: 'Originals',
-    orig_title: 'Originals already converted',
-    orig_intro: 'These original videos have a converted copy that is still in place. Watch a few copies, then tick the originals you no longer need. Reforge sends only what you tick to the Recycle Bin.',
+    orig_title: 'Replace the originals',
+    orig_intro: 'These videos have a new version in the REFORGED folder. Tick them: Reforge sends the original to the Recycle Bin and puts the new file in its place, under the same name. Nothing else moves.',
     orig_intro_space: 'The space is freed only when you empty the Recycle Bin. Until then you can restore the files from it.',
     orig_drive: 'Drive',
     orig_run: 'Run',
     orig_run_all: 'All runs',
-    orig_offer_title: 'Conversion finished: free up space?',
-    orig_offer_text: 'of this run can go to the Recycle Bin. Nothing moves unless you choose it.',
+    orig_offer_title: 'Conversion finished: replace the originals?',
+    orig_offer_text: 'of this run: the original goes to the Recycle Bin and the new file takes its place. Nothing moves unless you choose it.',
     orig_offer_btn: 'See and choose',
     orig_offer_all: 'All runs',
     orig_offer_later: 'Not now',
@@ -1983,17 +1991,23 @@ const I18N = {
     orig_q_measured: 'Quality measured',
     orig_q_unmeasured: 'Quality not measured',
     orig_search: 'Filter by folder or name',
-    orig_tick: 'Tick the whole list below',
-    orig_untick: 'Untick all',
-    orig_btn: 'Send to Recycle Bin',
+    orig_tick: 'Select all',
+    orig_untick: 'Select none',
+    orig_btn: 'Replace with the new files',
     btn_cancel: 'Cancel',
     orig_loading: 'Checking the files…',
-    orig_none: 'No originals to clean up.',
-    orig_word: 'original(s)',
+    orig_gone: 'Original already gone',
+    orig_ask_gone: 'original(s) already gone: only the new file moves.',
+    orig_btn_bin: 'Only the Recycle Bin',
+    orig_offer_replace: 'Replace all…',
+    orig_err_taken: 'Left in place: another file already has that name',
+    orig_err_no_room: 'Left in place: not enough room on the drive of the original',
+    orig_none: 'There is nothing to replace.',
+    orig_word: 'video(s)',
     orig_unmeasured: 'Not measured',
     orig_without_score: 'without a quality score',
-    orig_copy: 'Copy:',
-    orig_ticked: 'Ticked:',
+    orig_copy: 'New file:',
+    orig_ticked: 'Selected:',
     orig_outside: 'not in the list shown',
     orig_bin_none: 'no Recycle Bin: its originals stay',
     orig_bin_ok: 'Recycle Bin available',
@@ -2004,12 +2018,12 @@ const I18N = {
     orig_hidden_copy_changed: 'whose copy was changed',
     orig_hidden_low_quality: 'below the minimum VMAF',
     orig_hidden_offline: 'on a drive that cannot be reached',
-    orig_ask_title: 'Send these originals to the Recycle Bin?',
+    orig_ask_title: 'Replace these originals with the new files?',
     orig_ask_unmeasured: 'without a quality score: watch these copies first.',
     orig_ask_room: ': the Recycle Bin is missing or too small for all of them. What does not fit stays in place.',
-    orig_ask_body: 'Before each move, Reforge checks that the copy can be read and is as long as the original. Nothing is deleted for good.',
-    orig_moving: 'Sending to the Recycle Bin…',
-    orig_moved: 'sent to the Recycle Bin',
+    orig_ask_body: 'Reforge first checks each new file. The original goes to the Recycle Bin and the new file takes its place. If a step fails, everything is put back. Nothing is deleted for good.',
+    orig_moving: 'Video',
+    orig_moved: 'video(s) done',
     orig_not_moved: 'left in place',
     orig_err_gone: 'The original is no longer there',
     orig_err_changed: 'The original changed since the conversion',
@@ -3866,12 +3880,15 @@ function dismissOriginalsOffer() {
   document.getElementById('origOffer').style.display = 'none';
 }
 
-// openOriginalsOf shows the originals of one run, or all of them for ''.
-function openOriginalsOf(run) {
+// openOriginalsOf shows the originals of one run, or all of them for ''. With
+// all, it selects them and asks for the confirmation.
+function openOriginalsOf(run, all) {
   ['origDrive', 'origQuality', 'origSearch'].forEach(id => { document.getElementById(id).value = ''; });
   document.getElementById('origRun').value = run;
+  if (all && !originalsBusy) origTicked.clear();
   renderOriginals();
   switchTab('originals');
+  if (all) { tickOriginals(true); askTrashOriginals(); }
 }
 
 // renderRunOriginals puts the same offer in the details of a run.
@@ -3882,7 +3899,9 @@ function renderRunOriginals() {
   box.style.display = list.length ? '' : 'none';
   box.innerHTML = '<div><div class="muted">' + esc(countAndSize(list) + ' ' + t('orig_offer_text')) + '</div>' +
     '<div class="orig-offer-quality">' + origQualitySummary(list) + '</div></div>' +
-    '<button class="btn btn-sm btn-primary" data-run="' + box.dataset.run + '" onclick="openOriginalsOf(this.dataset.run)">' + esc(t('orig_offer_btn')) + '</button>';
+    '<div class="controls-bar">' +
+    '<button class="btn btn-sm btn-primary" data-run="' + box.dataset.run + '" onclick="openOriginalsOf(this.dataset.run, true)">' + esc(t('orig_offer_replace')) + '</button>' +
+    '<button class="btn btn-sm" data-run="' + box.dataset.run + '" onclick="openOriginalsOf(this.dataset.run)">' + esc(t('orig_offer_btn')) + '</button></div>';
 }
 
 async function loadOriginals() {
@@ -3916,7 +3935,7 @@ function originalsShown() {
 }
 
 const sumSizes = list => list.reduce((n, x) => n + x.size, 0);
-const countAndSize = list => list.length + ' ' + t('orig_word') + ' · ' + fmtBytes(sumSizes(list));
+const countAndSize = list => list.length + ' ' + t('orig_word') + (sumSizes(list) ? ' · ' + fmtBytes(sumSizes(list)) : '');
 
 function origQualityBadge(x) {
   if (!x.metric) return '<span class="badge b-warn">' + esc(t('orig_unmeasured')) + '</span>';
@@ -3958,7 +3977,7 @@ function renderOriginals() {
         '<div class="muted orig-dir">' + esc(x.path.slice(0, cut)) + '</div>' +
         '<div class="muted orig-dir">' + esc(t('orig_copy')) + ' ' + esc(x.copyPath) + '</div></label>' +
         (fail ? '<div class="orig-fail">' + esc(origReason(fail)) + '</div>' : '') + '</td>' +
-      '<td class="num">' + fmtBytes(x.size) + ' → ' + fmtBytes(x.copySize) + '</td>' +
+      '<td class="num">' + (x.gone ? '<span class="badge">' + esc(t('orig_gone')) + '</span>' : fmtBytes(x.size)) + ' → ' + fmtBytes(x.copySize) + '</td>' +
       '<td>' + origQualityBadge(x) + '</td>' +
       '<td class="muted num">' + esc(localTime(x.convertedAt)) + '</td>' +
     '</tr>';
@@ -3977,8 +3996,16 @@ function renderOrigSelection() {
   document.getElementById('btnOrigTrash').disabled = originalsBusy || list.length === 0;
   if (originalsBusy) return;
   const shown = new Set(originalsShown().map(x => x.id));
+  const all = document.getElementById('origAll');
+  const ticked = list.filter(x => shown.has(x.id)).length;
+  all.checked = ticked > 0 && ticked === shown.size;
+  all.indeterminate = ticked > 0 && ticked < shown.size;
+  all.disabled = shown.size === 0;
+  document.getElementById('origAllText').textContent = t(all.checked ? 'orig_untick' : 'orig_tick') + ' (' + shown.size + ')';
   const outside = list.filter(x => !shown.has(x.id)).length;
+  const unmeasured = list.filter(x => !x.metric).length;
   document.getElementById('origSelection').textContent = t('orig_ticked') + ' ' + countAndSize(list) +
+    (unmeasured ? ' · ' + unmeasured + ' ' + t('orig_without_score') : '') +
     (outside ? ' (' + outside + ' ' + t('orig_outside') + ')' : '');
 }
 
@@ -4001,7 +4028,9 @@ function askTrashOriginals() {
     const size = sumSizes(list.filter(x => x.drive === b.drive));
     return size > 0 && (!b.available || (b.room >= 0 && size > b.room));
   }).map(b => b.drive);
-  document.getElementById('origAskCount').textContent = countAndSize(list);
+  const gone = list.filter(x => x.gone).length;
+  document.getElementById('origAskCount').textContent = countAndSize(list) + (gone ? ' · ' + gone + ' ' + t('orig_ask_gone') : '');
+  document.getElementById('btnOrigBinOnly').style.display = gone === list.length ? 'none' : '';
   document.getElementById('origAskUnmeasured').textContent = unmeasured ? unmeasured + ' ' + t('orig_ask_unmeasured') : '';
   document.getElementById('origAskRoom').textContent = tight.length ? tight.join(', ') + ' ' + t('orig_ask_room') : '';
   document.getElementById('origModal').classList.add('open');
@@ -4009,21 +4038,24 @@ function askTrashOriginals() {
 
 function closeOrigModal() { document.getElementById('origModal').classList.remove('open'); }
 
-async function trashOriginals() {
+// trashOriginals sends the ticked originals to the Recycle Bin. With replace,
+// the new files also take their places.
+async function trashOriginals(replace) {
   if (originalsBusy) return;
-  const ids = tickedOriginals().map(x => x.id);
+  const ids = tickedOriginals().filter(x => replace || !x.gone).map(x => x.id);
+  const batch = replace ? 1 : origBatchSize; // a copy to another drive takes minutes
   originalsBusy = true;
   origFailures.clear();
   renderOrigSelection();
   const bar = document.getElementById('origSelection');
   let moved = 0, failed = 0, problem = '', needPIN = false;
   try {
-    for (let i = 0; i < ids.length; i += origBatchSize) {
-      bar.textContent = t('orig_moving') + ' ' + i + ' / ' + ids.length;
+    for (let i = 0; i < ids.length; i += batch) {
+      bar.textContent = t('orig_moving') + ' ' + (i + 1) + ' / ' + ids.length + '…';
       const r = await fetch('./api/originals/trash', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ids: ids.slice(i, i + origBatchSize)})
+        body: JSON.stringify({ids: ids.slice(i, i + batch), replace})
       });
       if (r.status === 401) { needPIN = true; break; }
       const d = await r.json();
@@ -4039,7 +4071,7 @@ async function trashOriginals() {
   originalsBusy = false;
   if (needPIN) {
     renderOrigSelection();
-    askPIN(trashOriginals);
+    askPIN(() => trashOriginals(replace));
     return;
   }
   showToast(problem || moved + ' ' + t('orig_moved') + (failed ? ' · ' + failed + ' ' + t('orig_not_moved') : ''));

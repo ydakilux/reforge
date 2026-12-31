@@ -812,14 +812,12 @@ func (a *App) runSummaryPhase() {
 		a.log.Info(line)
 	}
 
-	if a.ui.ShowSummary(tuiSummary, a.originalsOffer(), !a.config.NonInteractive) {
-		a.chooseOriginals()
-	}
+	replaced := a.ui.ShowSummary(tuiSummary, a.originalsOffer(), !a.config.NonInteractive) && a.chooseOriginals()
 
 	boxSummary := a.buildStatsSummaryBox(elapsed)
 	a.ui.PrintSummary(boxSummary)
 
-	if !a.config.NonInteractive {
+	if !a.config.NonInteractive && !replaced {
 		openREFORGEDFolders(a.stats.TouchedDrives, a.outputDrive)
 	}
 

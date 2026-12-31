@@ -50,11 +50,16 @@ Total space saved, sizes before and after for H.265 and AV1, savings per day, re
 
 ## Originals
 
-The originals whose converted copy is still where Reforge saved it, the largest first. Tick the ones you no longer need and send them to the Recycle Bin. Nothing happens to the others, and nothing is ever deleted for good.
+The converted videos whose new file is still in `REFORGED`, the largest first. Select some, or all with **Select all**, and choose **Replace with the new files**: the original goes to the Recycle Bin, and the new file moves into its folder with the same name (`beach.avi` becomes `beach.mp4`). Nothing happens to the others, and no original is ever deleted for good.
 
-When a run ends, the **Live** page offers the originals of that run, with their quality. **See and choose** opens this page with that run only. The offer stays, also after a restart, until those originals are gone or you choose **Not now**. **Runs History** shows the same button for each run.
+When a run ends, the **Live** page offers to replace the originals of that run and shows the quality of the new files. **Replace all** goes straight to the confirmation, **See and choose** opens the list. The offer stays, also after a restart, until it is done or you choose **Not now**. **Runs History** has the same buttons for each run.
 
 - **Quality**: a green VMAF score, an SSIM score, or **Not measured**. Many conversions have no score; watch those copies before you tick them. The list can show only one kind.
+- **All or nothing**: if a step fails, for example because a video is open in a player, everything is put back and the page tells why. A file that already has the new name is never overwritten.
+- **Same name**: if the original is an `.mp4` too, it is called `beach (original).mp4` in the Recycle Bin, so that you can restore it next to the new file.
+- **Original already gone**: if you removed the original earlier, only the new file moves into its folder.
+- **Later runs** recognize the new files and do not convert them again. Use `--bypass` to do it anyway.
+- **Only the Recycle Bin**, in the confirmation, leaves the new files in `REFORGED`.
 - **Not offered**: originals that changed since the conversion, whose copy was moved, changed or deleted, or whose VMAF is below `min_vmaf`. The page shows how many.
 - **Before each move**, Reforge checks both files again: the copy must be readable and as long as the original. If not, the original stays, with the reason.
 - **Recycle Bin**: the space is free once you empty it; until then you can restore the files. An original stays in place if its drive has no Recycle Bin (network drives, USB sticks, or a bin that is turned off) or if the bin has no room for it, because Windows would then delete files for good. On Linux, the files go to the trash of the desktop.
@@ -79,7 +84,7 @@ By default, only the PC itself can open the pages. To open them to your network,
   - **No PIN through Tailscale** (`web.no_pin_tailscale`)
   - **No PIN from this PC and its local network** (`web.no_pin_local`). Leave it off on a laptop used on public Wi-Fi, or if a reverse proxy that does not send `X-Forwarded-For` publishes Reforge.
 
-  Any device on a network you tick can control Reforge and browse the folders of the PC. Sending originals to the Recycle Bin and changing the PIN still need the PIN, except on the PC itself. The PIN is still asked from other networks, through a proxy that names its visitor, and under a public domain name.
+  Any device on a network you tick can control Reforge and browse the folders of the PC. Replacing originals and changing the PIN still need the PIN, except on the PC itself. The PIN is still asked from other networks, through a proxy that names its visitor, and under a public domain name.
 - **Reverse proxy**: set `web.auth_token` even if the proxy runs on the same machine. Without a token, Reforge only answers to `localhost` and IP addresses, not to host names.
 - Several different wrong PINs from one address lock that address for 1 to 15 minutes. Requests sent by other web sites are refused.
 - The connection is plain HTTP: outside a trusted network, use a reverse proxy with HTTPS.

@@ -815,7 +815,7 @@ func (m model) renderControlBar(w int) string {
 	switch {
 	case m.summaryReady:
 		if m.offer != "" {
-			status = styleLogOK.Render(i18n.T("✓ Done — [Enter] Choose the originals to move  [Esc/q] Exit"))
+			status = styleLogOK.Render(i18n.T("✓ Done — [Enter] Replace the originals…  [Esc/q] Exit"))
 		} else if m.webURL != "" {
 			status = styleLogOK.Render(i18n.T("✓ Done — Web UI still active (add batches in browser) · [Esc/q] Exit"))
 		} else {

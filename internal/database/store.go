@@ -214,6 +214,14 @@ type Store interface {
 	// its stamp differs. partial tells partial hashes from full ones.
 	KnownHash(ctx context.Context, path string, partial bool, stamp fileutil.Stamp) (string, error)
 	SaveHash(ctx context.Context, path string, partial bool, stamp fileutil.Stamp, fileHash string) error
+	// MoveOutput records that the converted copy of a file was moved.
+	MoveOutput(ctx context.Context, driveRoot, fileHash, from, to string) error
+
+	// AddOwnOutput records the hash of a converted file that is now among the
+	// videos of the user, and IsOwnOutput looks for it.
+	AddOwnOutput(ctx context.Context, fileHash string) error
+	IsOwnOutput(ctx context.Context, fileHash string) (bool, error)
+
 	Close() error
 	GetStats(ctx context.Context, driveRoot string) (*Stats, error)
 	GetErrors(ctx context.Context, driveRoot, pathFilter string) ([]ErrorRecord, error)

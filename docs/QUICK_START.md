@@ -35,7 +35,7 @@ Reforge asks where to write the files, tests your graphics card the first time, 
 
 ## 4. Check, then free the space
 
-The new files are in `D:\REFORGED\`, with the same folders as the source. **Reforge never deletes your originals.** When a conversion ends, the terminal and the web page offer to send its originals to the Recycle Bin: watch a few results, then tick the ones you no longer need. You can also do it later, from **Originals** in the main menu or in the [web interface](WEB_UI.md#originals). The space is free once you empty the bin.
+The new files are in `D:\REFORGED\`, with the same folders as the source. **Reforge never deletes your originals.** When a conversion ends, the terminal and the web page offer to replace its originals: watch a few results, then select some or all of them. The originals go to the Recycle Bin, and the new files take their places. You can also do it later, from **Originals** in the main menu or in the [web interface](WEB_UI.md#originals). The space is free once you empty the bin.
 
 ## Next
 

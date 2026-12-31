@@ -41,6 +41,9 @@ func migrateSchema(ctx context.Context, db *sql.DB) error {
 	if err := ensureAV1AndQualityColumns(ctx, db, "run_files"); err != nil {
 		return fmt.Errorf("ensure run_files quality columns: %w", err)
 	}
+	if _, err := db.ExecContext(ctx, createOwnOutputsSQL); err != nil {
+		return fmt.Errorf("create own_outputs: %w", err)
+	}
 	if _, err := db.ExecContext(ctx, createFileHashesSQL); err != nil {
 		return fmt.Errorf("ensure file_hashes: %w", err)
 	}

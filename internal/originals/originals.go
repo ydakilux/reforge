@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ydakilux/reforge/internal/database"
+	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/trash"
 )
 
@@ -30,6 +31,8 @@ const (
 	ReasonNoBin       = "no_bin"       // the drive has no Recycle Bin
 	ReasonBinFull     = "bin_full"     // the file does not fit in the Recycle Bin
 	ReasonFailed      = "failed"       // the system refused the move
+	ReasonTaken       = "taken"        // another file has the name that the copy would get
+	ReasonNoRoom      = "no_room"      // the drive of the original has no room for the copy
 	ReasonUnknown     = "unknown"      // no such conversion
 )
 
@@ -39,7 +42,7 @@ const (
 	metricVMAF     = "vmaf"
 )
 
-// Item is an original whose converted copy is in place.
+// Item is a conversion whose copy still has to take the place of its original.
 type Item struct {
 	ID          string  `json:"id"`
 	Path        string  `json:"path"`
@@ -53,7 +56,8 @@ type Item struct {
 	ScoreMin    float64 `json:"scoreMin"`
 	ConvertedAt string  `json:"convertedAt"`
 	Drive       string  `json:"drive"`
-	Run         int64   `json:"run"` // run that made the copy, 0 when not known
+	Run         int64   `json:"run"`  // run that made the copy, 0 when not known
+	Gone        bool    `json:"gone"` // the original is not there any more: only the copy can be moved
 }
 
 // Bin describes the Recycle Bin of a drive that holds originals.
@@ -82,16 +86,21 @@ type Result struct {
 type Finder struct {
 	Store   database.Store
 	MinVMAF float64
-	// CheckCopy returns what is wrong with a converted copy, or "".
+	// CheckCopy returns what is wrong with a converted copy, or "". Without an
+	// original it only checks that the copy can be read.
 	CheckCopy func(ctx context.Context, original, copyPath string) string
 
-	room func(string) (int64, error) // replaced in tests
-	move func(string) error
+	// PartialHash is the use_partial_hash setting.
+	PartialHash bool
+
+	room   func(string) (int64, error) // replaced in tests
+	move   func(string) error
+	rename func(from, to string) error
 }
 
 // New returns a Finder that uses the Recycle Bin of the system.
-func New(store database.Store, minVMAF float64, checkCopy func(ctx context.Context, original, copyPath string) string) *Finder {
-	return &Finder{Store: store, MinVMAF: minVMAF, CheckCopy: checkCopy, room: trash.Room, move: trash.Move}
+func New(store database.Store, minVMAF float64, partialHash bool, checkCopy func(ctx context.Context, original, copyPath string) string) *Finder {
+	return &Finder{Store: store, MinVMAF: minVMAF, CheckCopy: checkCopy, PartialHash: partialHash, room: trash.Room, move: trash.Move, rename: fileutil.RenameNew}
 }
 
 // List returns the originals that can go, the largest first.
@@ -108,7 +117,9 @@ func (f *Finder) List(ctx context.Context) (Listing, error) {
 		switch reason {
 		case "":
 			out.Items = append(out.Items, item)
-			binFor[item.Drive] = item.Path
+			if !item.Gone {
+				binFor[item.Drive] = item.Path
+			}
 		case ReasonGone: // nothing left to do
 		default:
 			out.Hidden[reason]++
@@ -147,6 +158,10 @@ func TotalSize(items []Item) (total int64) {
 // Trash sends the originals with these IDs to the Recycle Bin. Each one is
 // checked again just before, because the page may have been open for days.
 func (f *Finder) Trash(ctx context.Context, ids []string) ([]Result, error) {
+	return f.each(ctx, ids, f.trashOne)
+}
+
+func (f *Finder) each(ctx context.Context, ids []string, fn func(context.Context, database.RecentRecord) Result) ([]Result, error) {
 	records, err := f.records(ctx)
 	if err != nil {
 		return nil, err
@@ -162,7 +177,7 @@ func (f *Finder) Trash(ctx context.Context, ids []string) ([]Result, error) {
 		}
 		res := Result{ID: id, Reason: ReasonUnknown}
 		if rec, ok := byID[id]; ok {
-			res = f.trashOne(ctx, rec)
+			res = fn(ctx, rec)
 		}
 		results = append(results, res)
 	}
@@ -171,7 +186,11 @@ func (f *Finder) Trash(ctx context.Context, ids []string) ([]Result, error) {
 
 func (f *Finder) trashOne(ctx context.Context, rec database.RecentRecord) Result {
 	res := Result{ID: idOf(rec), Path: rec.SourcePath}
-	if _, res.Reason = f.inspect(rec, driveCheck{}); res.Reason != "" {
+	item, reason := f.inspect(rec, driveCheck{})
+	if item.Gone {
+		reason = ReasonGone
+	}
+	if res.Reason = reason; reason != "" {
 		return res
 	}
 	if problem := f.CheckCopy(ctx, rec.SourcePath, rec.OutputPath); problem != "" {
@@ -182,16 +201,20 @@ func (f *Finder) trashOne(ctx context.Context, rec database.RecentRecord) Result
 		res.Reason, res.Detail = ReasonFailed, ctx.Err().Error()
 		return res
 	}
-	switch err := f.move(rec.SourcePath); {
-	case err == nil:
-	case errors.Is(err, trash.ErrBinFull):
-		res.Reason = ReasonBinFull
-	case errors.Is(err, trash.ErrNoBin):
-		res.Reason = ReasonNoBin
-	default:
-		res.Reason, res.Detail = ReasonFailed, err.Error()
+	if err := f.move(rec.SourcePath); err != nil {
+		res.Reason, res.Detail = trashReason(err)
 	}
 	return res
+}
+
+func trashReason(err error) (reason, detail string) {
+	switch {
+	case errors.Is(err, trash.ErrBinFull):
+		return ReasonBinFull, ""
+	case errors.Is(err, trash.ErrNoBin):
+		return ReasonNoBin, ""
+	}
+	return ReasonFailed, err.Error()
 }
 
 // records returns the kept conversions. When a path was converted several times
@@ -220,12 +243,15 @@ func (f *Finder) records(ctx context.Context) ([]database.RecentRecord, error) {
 // inspect compares a record with the files on disk. The reason is "" when the
 // original can go.
 func (f *Finder) inspect(rec database.RecentRecord, drives driveCheck) (Item, string) {
+	if pathKey(placeOf(rec)) == pathKey(rec.OutputPath) {
+		return Item{}, ReasonGone // replaced earlier
+	}
 	if !drives.online(rec.SourcePath) {
 		return Item{}, ReasonOffline
 	}
 	src, err := os.Lstat(rec.SourcePath)
 	if errors.Is(err, fs.ErrNotExist) {
-		return Item{}, ReasonGone
+		return f.inspectCopyOnly(rec, drives)
 	}
 	if err != nil {
 		return Item{}, ReasonOffline
@@ -246,9 +272,39 @@ func (f *Finder) inspect(rec database.RecentRecord, drives driveCheck) (Item, st
 	if !dst.Mode().IsRegular() || dst.Size() == 0 || dst.Size() != rec.ConvertedSize || os.SameFile(src, dst) {
 		return Item{}, ReasonCopyChanged
 	}
+	item := newItem(rec, dst)
+	item.Size = src.Size()
+	if item.Metric == metricVMAF && item.Score < f.MinVMAF {
+		return Item{}, ReasonLowQuality
+	}
+	return item, ""
+}
+
+// inspectCopyOnly handles an original that is gone. Its copy is offered when it
+// still is where Reforge saved it and its place next to the others is free.
+// Otherwise the user has already sorted it out, and nothing is reported.
+func (f *Finder) inspectCopyOnly(rec database.RecentRecord, drives driveCheck) (Item, string) {
+	if !drives.online(rec.OutputPath) {
+		return Item{}, ReasonGone
+	}
+	dst, err := os.Lstat(rec.OutputPath)
+	if err != nil || !dst.Mode().IsRegular() || dst.Size() == 0 || dst.Size() != rec.ConvertedSize {
+		return Item{}, ReasonGone
+	}
+	if dir, err := os.Stat(filepath.Dir(rec.SourcePath)); err != nil || !dir.IsDir() {
+		return Item{}, ReasonGone
+	}
+	if _, err := os.Lstat(placeOf(rec)); !errors.Is(err, fs.ErrNotExist) {
+		return Item{}, ReasonGone
+	}
+	item := newItem(rec, dst)
+	item.Gone = true
+	return item, ""
+}
+
+func newItem(rec database.RecentRecord, copyInfo fs.FileInfo) Item {
 	item := Item{
-		ID: idOf(rec), Path: rec.SourcePath, CopyPath: rec.OutputPath,
-		Size: src.Size(), CopySize: dst.Size(),
+		ID: idOf(rec), Path: rec.SourcePath, CopyPath: rec.OutputPath, CopySize: copyInfo.Size(),
 		SourceCodec: rec.SourceCodec, TargetCodec: rec.TargetCodec,
 		ConvertedAt: rec.ConvertedAt, Drive: rec.DriveRoot, Run: rec.RunID,
 	}
@@ -258,10 +314,7 @@ func (f *Finder) inspect(rec database.RecentRecord, drives driveCheck) (Item, st
 			item.Metric = metricVMAF
 		}
 	}
-	if item.Metric == metricVMAF && item.Score < f.MinVMAF {
-		return Item{}, ReasonLowQuality
-	}
-	return item, ""
+	return item
 }
 
 func changedSince(info fs.FileInfo, convertedAt string) bool {
