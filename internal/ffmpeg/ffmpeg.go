@@ -152,9 +152,13 @@ func Run(ctx context.Context, ffmpegExe string, args []string, filePath string, 
 		return ExitCodeInternal, ""
 	}
 
+	endWithParent(cmd)
 	if err := cmd.Start(); err != nil {
 		logger.Errorf("Failed to start FFmpeg: %v", err)
 		return ExitCodeInternal, ""
+	}
+	if err := afterStart(cmd); err != nil {
+		logger.Debugf("FFmpeg would keep running if Reforge crashed: %v", err)
 	}
 	unregisterPID := registerActivePID(cmd.Process.Pid)
 	defer unregisterPID()

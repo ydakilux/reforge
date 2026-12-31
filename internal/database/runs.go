@@ -77,7 +77,8 @@ func (s *SQLiteStore) GetRuns(ctx context.Context, limit int) ([]RunSummary, err
 		       COALESCE(SUM(CASE WHEN c.note = 'not_beneficial' THEN 1 ELSE 0 END), 0)  AS not_benef,
 		       COALESCE(SUM(CASE WHEN c.note = 'low_quality' THEN 1 ELSE 0 END), 0)     AS low_qual,
 		       COALESCE(SUM(CASE WHEN c.error IS NOT NULL AND c.error <> '' THEN 1 ELSE 0 END), 0) AS errored,
-		       COALESCE(SUM(CASE WHEN (c.note IS NULL OR c.note = '')
+		       COALESCE(SUM(CASE WHEN c.run_id IS NOT NULL
+		                          AND (c.note IS NULL OR c.note = '')
 		                          AND (c.error IS NULL OR c.error = '')
 		                         THEN 1 ELSE 0 END), 0)                                 AS kept,
 		       COALESCE(COUNT(c.rowid), 0)                                              AS attached,
