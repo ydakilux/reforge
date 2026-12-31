@@ -35,7 +35,7 @@ Reforge asks where to write the files, tests your graphics card the first time, 
 
 ## 4. Check, then free the space
 
-The new files are in `D:\REFORGED\`, with the same folders as the source. **Reforge never deletes your originals.** Watch a few results, then delete the originals yourself: only that frees the space.
+The new files are in `D:\REFORGED\`, with the same folders as the source. **Reforge never deletes your originals.** Watch a few results, then remove the originals yourself, or tick them on the [Originals page](WEB_UI.md#originals) to send them to the Recycle Bin. The space is free once you empty the bin.
 
 ## Next
 

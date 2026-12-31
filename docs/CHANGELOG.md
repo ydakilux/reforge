@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Originals page in the web interface**: lists the originals whose converted copy is still in place, with its quality score or "Not measured", and sends the ones you tick to the Recycle Bin. Nothing is ever deleted for good: an original stays if its drive has no Recycle Bin, if the bin has no room for it, or if the copy cannot be read or is shorter than the original.
+
+### Changed
+- **Changing the PIN in the web settings needs the current PIN** on networks that are allowed in without it. The PC itself is exempt. The same rule protects the Originals page.
+
 ---
 
 ## [0.16.0] - 2026-12-30
