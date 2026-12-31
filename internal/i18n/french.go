@@ -2,6 +2,14 @@ package i18n
 
 // french holds the translations, by English text. Aligned columns keep their width.
 var french = map[string]string{
+	"Waiting for free space on %s": "En attente d'espace libre sur %s",
+	"⏸ Not enough space on %s: %s free, about %s needed for %s. Waiting until there is room.": "⏸ Pas assez d'espace sur %s : %s libres, environ %s nécessaires pour %s. En attente de place.",
+	"▶ There is space again on %s — continuing with %s":                                       "▶ Il y a de nouveau de la place sur %s, reprise de %s",
+	"The GPU works again — the next files use it":                                             "Le GPU refonctionne, les prochains fichiers l'utilisent",
+	"⏳ %d run(s) of the last session continue":                                                "⏳ %d run(s) de la dernière session reprennent",
+	"Waiting up to 5 minutes for %s…":                                                         "Attente de %s, 5 minutes au plus…",
+	"The current run and the queue continue at the next start.":                               "Le run en cours et la file reprendront au prochain démarrage.",
+
 	"\n\nNo conversions have been recorded yet.":                                     "\n\nAucune conversion n'a encore été enregistrée.",
 	"\n\nReason:\n  %s":                                                              "\n\nCause :\n  %s",
 	"\nPress Enter to exit...":                                                       "\nAppuyez sur Entrée pour quitter...",
@@ -281,9 +289,9 @@ var french = map[string]string{
 	"GPU %d: %.0f FPS":          "GPU %d : %.0f FPS",
 	"GPU %d: %.0f FPS (cached)": "GPU %d : %.0f FPS (en cache)",
 
-	"%s cannot encode a %dx%d picture — using the CPU for %s only":            "%s ne peut pas encoder une image de %dx%d. Le CPU est utilisé pour %s seulement",
-	"GPU encoding failed for %s: %s — using the CPU for the rest of this run": "Échec de l'encodage GPU de %s : %s. Le CPU est utilisé pour la suite de ce run",
-	"Generate HTML dashboard and open in browser":                             "Créer le tableau de bord HTML et l'ouvrir dans le navigateur",
+	"%s cannot encode a %dx%d picture — using the CPU for %s only":             "%s ne peut pas encoder une image de %dx%d. Le CPU est utilisé pour %s seulement",
+	"GPU encoding failed for %s: %s — using the CPU until the GPU works again": "Échec de l'encodage GPU de %s : %s. Le CPU est utilisé jusqu'à ce que le GPU refonctionne",
+	"Generate HTML dashboard and open in browser":                              "Créer le tableau de bord HTML et l'ouvrir dans le navigateur",
 
 	"Generated:": "Créé le",
 

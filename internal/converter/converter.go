@@ -61,6 +61,10 @@ type Converter struct {
 	QualityCaps   quality.Capabilities
 	QualityProbed bool
 	probeOnce     sync.Once
+	// OnDriveFull, when non-nil, is called when files start to wait because a
+	// drive is full: once, until all of them have continued.
+	OnDriveFull func()
+	space       spaceGuard
 }
 
 func (c *Converter) capabilities(ffmpegExe string) quality.Capabilities {
@@ -125,6 +129,25 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 	if tempDir == "" {
 		tempDir = filepath.Join(outputRoot, OutputDirName, "_TEMP", sanitized)
 	}
+
+	// Wait for room before spending hours on a file that would not fit. The new
+	// file usually has half the size; if it needs more, see encode below.
+	writePaths := []string{outputRoot}
+	if c.Config.TempDirectory != "" {
+		writePaths = append(writePaths, c.Config.TempDirectory)
+	}
+	cancelled := func(tempPath string) {
+		c.Log.Info(i18n.T("Conversion cancelled: %s", fileName))
+		c.UI.CompleteError(jobID, i18n.T("■ CANCELLED [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
+		c.removeTemp(tempPath)
+	}
+	releaseSpace, ok := c.waitForSpace(ctx, jobID, fileName, writePaths, job.OriginalSize/2)
+	defer func() { releaseSpace() }()
+	if !ok {
+		cancelled("")
+		return
+	}
+
 	if err := os.MkdirAll(tempDir, 0755); err != nil {
 		c.Log.Error(i18n.T("Failed to create temp directory %s: %v", tempDir, err))
 		c.failJob(ctx, jobID, job, fileName, "mkdir_temp_failed")
@@ -146,16 +169,20 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 	// FileNumber keeps the temp name unique even if two jobs share a hash and folder.
 	tempPath := filepath.Join(tempDir, fmt.Sprintf("%s%s_%d%s", TempFilePrefix, hash8, job.FileNumber, outputExt))
 
-	// Once a GPU failure has been handled with a CPU fallback, every later file
-	// goes straight to the matching codec family's CPU encoder (libsvtav1 for AV1,
-	// libx265 for HEVC) instead of retrying the GPU.
+	ffmpegExe := config.ResolveExecutable(c.Config.FFmpegPath, config.ExeName("ffmpeg"), c.ExecDir)
+
+	// After a GPU failure, files go straight to the matching codec family's CPU
+	// encoder (libsvtav1 for AV1, libx265 for HEVC) until the GPU works again.
 	activeEnc := c.SelectedEncoder
 	encoderName := c.Config.VideoEncoder
 	if activeEnc != nil && encoderName == "" {
 		encoderName = activeEnc.Name()
 	}
 	isCPU := encoder.IsCPU(activeEnc) || encoderName == "libx265" || encoderName == "libsvtav1"
-	onCPU := !isCPU && c.FallbackManager != nil && c.FallbackManager.CPUOnly()
+	onCPU := !isCPU && c.FallbackManager != nil && !c.FallbackManager.BackToGPU(func() error {
+		args := slices.Concat(activeEnc.DeviceArgs(job.GPUIndex), activeEnc.QualityArgs("balanced", job.Width))
+		return encoder.Works(ctx, ffmpegExe, activeEnc, args)
+	})
 	if !isCPU && !onCPU && job.VideoInfo != nil && encoder.LosesBitDepth(activeEnc, job.VideoInfo.PixelFormat) {
 		c.Log.Info(i18n.T("%s encodes only 8 bits per color on this GPU — using the CPU for %s, which has more", encoderName, fileName))
 		onCPU = true
@@ -203,7 +230,6 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		}
 	}
 
-	ffmpegExe := config.ResolveExecutable(c.Config.FFmpegPath, config.ExeName("ffmpeg"), c.ExecDir)
 	convStart := time.Now()
 	targetCodec := string(encoder.CodecOf(activeEnc))
 
@@ -304,20 +330,39 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		qualityArgs, effectiveCRF = encoder.ResolveQualityArgs(activeEnc, c.Config.QualityPreset, job.Width, customQ)
 	}
 
-	if effectiveCRF > 0 {
-		c.UI.SetJobStage(jobID, fmt.Sprintf("%s q=%d", strings.ToUpper(targetCodec), effectiveCRF), true)
-	} else {
-		c.UI.SetJobStage(jobID, strings.ToUpper(targetCodec), true)
+	showEncoding := func() {
+		if effectiveCRF > 0 {
+			c.UI.SetJobStage(jobID, fmt.Sprintf("%s q=%d", strings.ToUpper(targetCodec), effectiveCRF), true)
+		} else {
+			c.UI.SetJobStage(jobID, strings.ToUpper(targetCodec), true)
+		}
 	}
+	showEncoding()
 
 	useCodecCrop := ffmpeg.SupportsApplyCropping(ffmpegExe)
 	decoding := DecodeAuto
 	if c.Config.DisableHWDecode {
 		decoding = DecodeCPU
 	}
+	stopped := false // while waiting for free space
 	runFFmpeg := func(encName string, qArgs, devArgs []string, dec Decoding) (int, string) {
 		args := BuildConversionArgs(job.FilePath, tempPath, outputExt, encName, qArgs, devArgs, job.VideoInfo, dec, useCodecCrop)
-		return ffmpeg.Run(ctx, ffmpegExe, args, job.FilePath, job.DurationSeconds, c.Log, onProgress, registerSuspend)
+		for retries := 0; ; retries++ {
+			rc, stderrOut := ffmpeg.Run(ctx, ffmpegExe, args, job.FilePath, job.DurationSeconds, c.Log, onProgress, registerSuspend)
+			if rc == 0 || ctx.Err() != nil || !diskFullMessage(stderrOut) || retries == maxDiskFullRetries {
+				return rc, stderrOut
+			}
+			// The drive filled up. A file of the size of the source always fits next
+			// time, and a larger one would be thrown away.
+			c.removeTemp(tempPath)
+			releaseSpace()
+			var hasRoom bool
+			if releaseSpace, hasRoom = c.waitForSpace(ctx, jobID, fileName, writePaths, job.OriginalSize); !hasRoom {
+				stopped = true
+				return rc, stderrOut
+			}
+			showEncoding()
+		}
 	}
 
 	// Run FFmpeg, with the frames kept on the GPU when possible. If that does not
@@ -330,7 +375,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 	keepOnGPU := decoding == DecodeAuto && ffprobeExe != "" && canKeepFramesOnGPU(encoderName, job.VideoInfo, job.FilePath)
 	if keepOnGPU {
 		rc, stderrOut = runFFmpeg(encoderName, qualityArgs, deviceArgs, DecodeKeepOnGPU)
-		if ctx.Err() == nil {
+		if ctx.Err() == nil && !stopped {
 			if problem := gpuFramesProblem(rc, stderrOut, tempPath, ffprobeExe, job.VideoInfo); problem != "" {
 				c.Log.Info(i18n.T("Encoding %s again without keeping the frames on the GPU: %s", fileName, problem))
 				keepOnGPU = false
@@ -343,10 +388,8 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 
 	// User-requested stop: FFmpeg was killed, which is not a conversion failure.
 	// Clean up and leave no error record or error count behind.
-	if rc != 0 && ctx.Err() != nil {
-		c.Log.Info(i18n.T("Conversion cancelled: %s", fileName))
-		c.UI.CompleteError(jobID, i18n.T("■ CANCELLED [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
-		c.removeTemp(tempPath)
+	if rc != 0 && (stopped || ctx.Err() != nil) {
+		cancelled(tempPath)
 		return
 	}
 
@@ -393,11 +436,12 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		}
 	}
 
-	if rc != 0 && ctx.Err() != nil {
-		c.Log.Info(i18n.T("Conversion cancelled: %s", fileName))
-		c.UI.CompleteError(jobID, i18n.T("■ CANCELLED [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
-		c.removeTemp(tempPath)
+	if rc != 0 && (stopped || ctx.Err() != nil) {
+		cancelled(tempPath)
 		return
+	}
+	if rc == 0 && !isCPU && c.FallbackManager != nil {
+		c.FallbackManager.GPUWorked()
 	}
 
 	if rc != 0 {
@@ -612,10 +656,26 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		baseName := strings.TrimSuffix(filepath.Base(job.FilePath), filepath.Ext(job.FilePath))
 		// Name choice + move are serialised so two workers can neither pick the
 		// same free name nor overwrite each other's output.
-		finalMu.Lock()
-		finalPath := uniqueFinalPath(finalDir, baseName, hash8, outputExt)
-		moveErr := MoveFile(tempPath, finalPath)
-		finalMu.Unlock()
+		var (
+			finalPath string
+			moveErr   error
+		)
+		for retries := 0; ; retries++ {
+			finalMu.Lock()
+			finalPath = uniqueFinalPath(finalDir, baseName, hash8, outputExt)
+			moveErr = MoveFile(tempPath, finalPath)
+			finalMu.Unlock()
+			if !fileutil.IsDiskFull(moveErr) || retries == maxDiskFullRetries {
+				break
+			}
+			// The temp folder is on another drive: keep the file there meanwhile.
+			releaseSpace()
+			var hasRoom bool
+			if releaseSpace, hasRoom = c.waitForSpace(ctx, jobID, fileName, writePaths[:1], newSize); !hasRoom {
+				cancelled(tempPath)
+				return
+			}
+		}
 
 		if errors.Is(moveErr, ErrSourceNotRemoved) {
 			// Output is in place; just report the leftover temp file.
@@ -725,6 +785,9 @@ func gpuRejectsSize(ctx context.Context, ffmpegExe string, enc encoder.Encoder, 
 // removeTemp deletes a temporary output file, logging (not hiding) failures
 // other than "already gone".
 func (c *Converter) removeTemp(path string) {
+	if path == "" {
+		return
+	}
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		c.Log.Warn(i18n.T("Failed to remove temp file %s: %v", path, err))
 	}

@@ -26,6 +26,7 @@ import (
 	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/logging"
 	"github.com/ydakilux/reforge/internal/pipeline"
+	"github.com/ydakilux/reforge/internal/power"
 	"github.com/ydakilux/reforge/internal/quality"
 	"github.com/ydakilux/reforge/internal/tui"
 	"github.com/ydakilux/reforge/internal/types"
@@ -80,6 +81,7 @@ func (r *activeHeadlessRun) nextOrRelease(hub *webui.Hub, drain bool) (webui.Sta
 			return b.Request, true
 		}
 	}
+	hub.SetCurrentBatch(nil)
 	r.busy = false
 	r.wg.Done()
 	return webui.StartRunRequest{}, false
@@ -306,6 +308,22 @@ func RunServe(args []string) {
 	bridge.attachHub(hub)
 	cfgStore := newLiveConfigStore(cfgPath, cfg, bridge)
 
+	startRun := func(req webui.StartRunRequest) *webui.QueuedBatch {
+		runner := &batchRunner{
+			ctx:           ctx,
+			execDir:       execDir,
+			cfgPath:       cfgPath,
+			config:        cfgStore.get,
+			ffmpegExe:     ffmpegExe,
+			machine:       thisPC,
+			storeProvider: storeProvider,
+			hub:           hub,
+			active:        active,
+			logDest:       logger.Out,
+		}
+		return active.startOrQueue(hub, req, func() { go runner.runAll(req) })
+	}
+
 	srv, err := webui.NewServer(webui.ServerConfig{
 		ListenAddr:       cfg.Web.ListenAddr,
 		AuthToken:        cfg.Web.AuthToken,
@@ -347,19 +365,7 @@ func RunServe(args []string) {
 					return nil, err
 				}
 			}
-			runner := &batchRunner{
-				ctx:           ctx,
-				execDir:       execDir,
-				cfgPath:       cfgPath,
-				config:        cfgStore.get,
-				ffmpegExe:     ffmpegExe,
-				machine:       thisPC,
-				storeProvider: storeProvider,
-				hub:           hub,
-				active:        active,
-				logDest:       logger.Out,
-			}
-			return active.startOrQueue(hub, req, func() { go runner.runAll(req) }), nil
+			return startRun(req), nil
 		},
 		Logger: logger,
 	})
@@ -367,6 +373,9 @@ func RunServe(args []string) {
 		fmt.Fprint(os.Stderr, i18n.T("Failed to start Web server on %s: %v\n", cfg.Web.ListenAddr, err))
 		os.Exit(1)
 	}
+	// Before the server starts, so that saved runs come before new requests.
+	pending := restorePendingRuns(cfgPath, hub, logger, func(req webui.StartRunRequest) { startRun(req) })
+	defer pending.close()
 	srv.Start()
 
 	fmt.Println()
@@ -387,10 +396,14 @@ func RunServe(args []string) {
 
 	<-ctx.Done()
 	logger.Info("Shutting down Reforge Web Server...")
+	hub.KeepQueue()
 	active.mu.Lock()
 	ctrl, pipe, ui := active.ctrl, active.pipe, active.ui
 	active.mu.Unlock()
 	if ctrl != nil {
+		if pending != nil {
+			fmt.Println(i18n.T("The current run and the queue continue at the next start."))
+		}
 		_ = executeWebControl("stop_now", ctrl, pipe, ui)
 	}
 	active.wg.Wait()
@@ -420,6 +433,9 @@ type batchRunner struct {
 func (b *batchRunner) runAll(req webui.StartRunRequest) {
 	for {
 		b.run(req)
+		if b.ctx.Err() != nil {
+			b.hub.KeepQueue()
+		}
 		next, ok := b.active.nextOrRelease(b.hub, b.ctx.Err() == nil)
 		if !ok {
 			return
@@ -430,6 +446,13 @@ func (b *batchRunner) runAll(req webui.StartRunRequest) {
 
 func (b *batchRunner) run(req webui.StartRunRequest) {
 	hub, ffmpegExe := b.hub, b.ffmpegExe
+	defer power.KeepAwake()()
+	if hub != nil {
+		hub.SetCurrentBatch(&req)
+	}
+	if req.Restored {
+		b.waitForPaths(b.ctx, req.Paths)
+	}
 
 	store, closeStore, err := b.storeProvider()
 	if err != nil || store == nil {
@@ -635,6 +658,7 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 			TargetCodec:   encoder.CodecOf(selEnc),
 			ForceAV1:      req.ForceAV1,
 			RetryRejected: req.RetryRejected,
+			DoneSince:     req.DoneSince,
 			RunID:         runID,
 			OnFileSkipped: ui.FileSkipped,
 			OnFileStatus: func(fileNum int, status, detail string, heightP int) {
@@ -666,6 +690,9 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 	cancelled := ctrl.Mode() == pipeline.StopModeNow || b.ctx.Err() != nil
 	if cancelled {
 		runLog.Warn(i18n.T("Remote conversion cancelled."))
+		if b.ctx.Err() != nil && hub != nil {
+			hub.KeepQueue() // Reforge is closing: nobody cancelled the queue
+		}
 		if hub != nil {
 			hub.FinishRun(true)
 		}

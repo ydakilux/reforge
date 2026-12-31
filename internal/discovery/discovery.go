@@ -124,6 +124,9 @@ type ProducerConfig struct {
 	// RetryRejected limits the run to files whose earlier conversion was
 	// discarded. It takes precedence over bypass, which would redo good ones too.
 	RetryRejected bool
+	// DoneSince, when set, continues a run that started then: a file with a result
+	// since that time is skipped, also with bypass or RetryRejected.
+	DoneSince time.Time
 	// RunID, when non-zero, is stamped onto every conversion record this
 	// producer writes (currently only the "already_hevc" prescan rows).
 	// Leaving it zero preserves the pre-runs behaviour of writing run_id
@@ -290,6 +293,13 @@ scan:
 
 			targetAV1 := cfg.TargetCodec == encoder.CodecAV1
 			forceHevc, forceAV1 := forceHevc, cfg.ForceAV1
+			if (bypass || cfg.RetryRejected) && doneSince(cfg.DoneSince, driveRoot, fileHash, cfg) {
+				cfg.Log.Debugf("Skipping %s (done before the restart)", filePath)
+				cfg.Stats.IncrFilesSkipped()
+				notifyStatus(globalFileNumber, "skipped", "cached", 0)
+				notifySkipped(info.Size())
+				continue
+			}
 			if cfg.RetryRejected {
 				if !rejectedEarlier(driveRoot, fileHash, filePath, cfg) {
 					cfg.Log.Debugf("Skipping %s (not rejected by an earlier run)", filePath)
@@ -547,4 +557,18 @@ func ResolveFFprobeExe(cfg *types.Config, execDir string) string {
 		}
 	}
 	return ffprobeExe
+}
+
+// doneSince reports whether the file has a result, other than an error, from
+// start or later.
+func doneSince(start time.Time, driveRoot, fileHash string, cfg ProducerConfig) bool {
+	if start.IsZero() {
+		return false
+	}
+	rec, err := cfg.DB.GetRecord(context.Background(), driveRoot, fileHash)
+	if err != nil || rec == nil || rec.Error != "" {
+		return false
+	}
+	done, err := time.Parse(time.RFC3339, rec.ConvertedAt)
+	return err == nil && !done.Before(start)
 }

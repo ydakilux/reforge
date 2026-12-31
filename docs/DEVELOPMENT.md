@@ -52,7 +52,7 @@ The test suite uses Big Buck Bunny sample clips. Run `make download-sample` for 
 
 - **GPU Auto-Detection** - Trial-encode verification ensures encoder actually works before use
 - **Encoder-Specific Quality** - Each encoder gets its own quality normalization (CRF, CQ, QP, global_quality)
-- **Fallback Manager** - GPU error recovery with automatic CPU fallback, kept for the rest of the run
+- **Fallback Manager** - GPU error recovery with automatic CPU fallback, and return to the GPU once a test encode works
 - **Producer-Consumer Pipeline** - Concurrent file processing with configurable queue size
 - **BLAKE3 Hashing** - Fast file identification (partial or full hash), saved so that unchanged files are not read again
 - **Frames Kept on the GPU** - NVENC encodes of common sources decode with NVDEC and never copy frames to system memory
