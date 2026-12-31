@@ -177,3 +177,18 @@ func TestOriginalStaysWhenSomethingFails(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+func TestOriginalsOfOneRun(t *testing.T) {
+	f := newFixture(t)
+	f.add("first", func(r *types.Record) { r.RunID = 1 })
+	f.add("second", func(r *types.Record) { r.RunID = 2 })
+	f.add("old", nil)
+	list, err := f.List(context.Background())
+	if err != nil || len(list.Items) != 3 {
+		t.Fatalf("List = %v, %v", list.Items, err)
+	}
+	items := OfRun(list.Items, 2)
+	if len(items) != 1 || filepath.Base(items[0].Path) != "second.avi" || TotalSize(items) != 100 {
+		t.Errorf("OfRun(2) = %v", items)
+	}
+}

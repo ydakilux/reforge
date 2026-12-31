@@ -35,7 +35,7 @@ Drop a folder on Reforge. It finds the best setting for **each video**, converts
 
 - **No guessing about quality.** Most converters use one setting for everything. Reforge tests short samples of each video and aims for the smallest file that reaches 95 out of 100 on VMAF, the quality score made by Netflix.
 - **No bad surprises.** Every new file is checked. Too low in quality, not smaller, or incomplete: it is thrown away.
-- **Your originals are never touched.** New files go to a separate folder. You decide when the old ones go: tick them on the **Originals** page and they move to the Recycle Bin, never further.
+- **Your originals are never touched.** New files go to a separate folder. You decide when the old ones go: Reforge offers it when a conversion ends, you tick the ones you no longer need, and they move to the Recycle Bin, never further.
 - **No setup puzzle.** It finds your NVIDIA, AMD or Intel card, tests what it can really do, and uses the CPU if there is none.
 - **It stays out of your way.** When you use the PC, it slows down or pauses. When you leave, it goes back to full speed.
 - **It never does the same work twice.** Stop when you like and run it again on the same folder: finished files are skipped, even if you renamed them.
@@ -51,7 +51,7 @@ Drop a folder on Reforge. It finds the best setting for **each video**, converts
    reforge.exe D:\Videos\
    ```
 
-Your new videos are in `D:\REFORGED\`. Check them, then send the originals to the Recycle Bin from the [Originals page](docs/WEB_UI.md#originals), and empty it to free the space.
+Your new videos are in `D:\REFORGED\`. Check them, then send the originals to the Recycle Bin when Reforge [offers it](docs/WEB_UI.md#originals), now or later, and empty the bin to free the space.
 
 More help: [Quick start](docs/QUICK_START.md)
 

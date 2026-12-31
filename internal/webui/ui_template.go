@@ -851,6 +851,9 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
   }
 }
 #tab-originals p:empty, #origModal p:empty { display: none; }
+.orig-offer { display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; align-items: center; justify-content: space-between; border-color: var(--accent); }
+.orig-offer > div:first-child { flex: 1 1 320px; }
+.orig-offer-quality { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.4rem; }
 .orig-tools { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin-bottom: 0.75rem; }
 .orig-tools select, .orig-tools input[type="search"] {
   padding: 0.4rem 0.65rem;
@@ -1078,6 +1081,19 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
           </span>
           <button class="btn btn-sm btn-primary" id="btnActApply" onclick="applyActivityMode()" data-i18n="btn_apply">Appliquer</button>
         </div>
+      </div>
+    </div>
+
+    <div class="card orig-offer" id="origOffer" style="display:none;">
+      <div>
+        <div class="card-title" id="origOfferTitle"></div>
+        <div class="muted" id="origOfferText"></div>
+        <div class="orig-offer-quality" id="origOfferQuality"></div>
+      </div>
+      <div class="controls-bar">
+        <button class="btn btn-primary" id="btnOfferRun" onclick="openOriginalsOf(this.dataset.run)" data-i18n="orig_offer_btn"></button>
+        <button class="btn" id="btnOfferAll" onclick="openOriginalsOf('')"></button>
+        <button class="btn" onclick="dismissOriginalsOffer()" data-i18n="orig_offer_later"></button>
       </div>
     </div>
 
@@ -1370,6 +1386,7 @@ tr.row-active td:first-child { border-left: 3px solid var(--accent-soft); color:
     </div>
     <div class="card">
       <div class="orig-tools">
+        <select id="origRun" onchange="renderOriginals()" data-i18n-aria-label="orig_run"></select>
         <select id="origDrive" onchange="renderOriginals()" data-i18n-aria-label="orig_drive"></select>
         <select id="origQuality" onchange="renderOriginals()" data-i18n-aria-label="col_quality">
           <option value="" data-i18n="orig_q_all"></option>
@@ -1628,6 +1645,13 @@ const I18N = {
     orig_intro: 'Ces vidéos originales ont une copie convertie, toujours en place. Regardez quelques copies, puis cochez les originaux dont vous n\'avez plus besoin. Reforge n\'envoie à la Corbeille que ce que vous cochez.',
     orig_intro_space: 'L\'espace n\'est libéré que lorsque vous videz la Corbeille. D\'ici là, vous pouvez y restaurer les fichiers.',
     orig_drive: 'Disque',
+    orig_run: 'Conversion',
+    orig_run_all: 'Toutes les conversions',
+    orig_offer_title: 'Conversion terminée : faire de la place ?',
+    orig_offer_text: 'de cette conversion peuvent aller à la Corbeille. Rien ne bouge sans votre choix.',
+    orig_offer_btn: 'Voir et choisir',
+    orig_offer_all: 'Toutes les conversions',
+    orig_offer_later: 'Pas maintenant',
     col_quality: 'Qualité',
     orig_q_all: 'Toutes les qualités',
     orig_q_measured: 'Qualité mesurée',
@@ -1947,6 +1971,13 @@ const I18N = {
     orig_intro: 'These original videos have a converted copy that is still in place. Watch a few copies, then tick the originals you no longer need. Reforge sends only what you tick to the Recycle Bin.',
     orig_intro_space: 'The space is freed only when you empty the Recycle Bin. Until then you can restore the files from it.',
     orig_drive: 'Drive',
+    orig_run: 'Run',
+    orig_run_all: 'All runs',
+    orig_offer_title: 'Conversion finished: free up space?',
+    orig_offer_text: 'of this run can go to the Recycle Bin. Nothing moves unless you choose it.',
+    orig_offer_btn: 'See and choose',
+    orig_offer_all: 'All runs',
+    orig_offer_later: 'Not now',
     col_quality: 'Quality',
     orig_q_all: 'Any quality',
     orig_q_measured: 'Quality measured',
@@ -2314,7 +2345,7 @@ function showLang(lang) {
     if (requestedRunId > 0) selectRun(requestedRunId);
   }
   if (cachedDashboard) renderDashboardData(cachedDashboard);
-  if (originals) renderOriginals();
+  if (originals) { renderOriginals(); renderOriginalsOffer(); }
   if (lastAdvisorReport) renderAdvisorReport(lastAdvisorReport);
   if (currentDirPath) browsePath(currentDirPath);
 }
@@ -2406,6 +2437,7 @@ function switchTab(tab, opts) {
   if (tab === 'originals') loadOriginals();
   if (tab === 'config') loadDefaultConfig();
   if (tab === 'live' && liveConcChart) liveConcChart.resize();
+  if (tab === 'live') refreshOriginalsOffer();
 }
 
 function syncFromHash() {
@@ -2786,10 +2818,12 @@ function renderSnapshot(s) {
     }
   }
 
+  refreshOriginalsOffer();
+
   // Launch tab availability banner
   const banner = document.getElementById('launchBannerCard');
   const startBtn = document.getElementById('btnStartRun');
-  const isBusy = ['setup','running','paused','stopping_after_current','stopping_now'].includes(s.state);
+  const isBusy = busyStates.includes(s.state);
   if (!s.canStartRun) {
     banner.style.display = 'block';
     startBtn.disabled = true;
@@ -3588,13 +3622,13 @@ async function selectRun(id) {
     const files = await filesRes.json();
     const samples = concRes.ok ? await concRes.json() : [];
 
-    let metaHTML = '';
+    let metaHTML = '<div class="card orig-offer" id="runOriginals" data-run="' + id + '" style="display:none;"></div>';
     if (runMeta && runMeta.SourcePaths && runMeta.SourcePaths.length > 0) {
       const sortedPaths = runMeta.SourcePaths.slice().sort((a, b) => {
         const al = a.toLowerCase(), bl = b.toLowerCase();
         return al < bl ? -1 : (al > bl ? 1 : 0);
       });
-      metaHTML = '<div class="card" style="padding:0.65rem 0.9rem; margin-bottom:0.75rem;">' +
+      metaHTML += '<div class="card" style="padding:0.65rem 0.9rem; margin-bottom:0.75rem;">' +
         '<div style="font-size:0.8rem; color:var(--muted); margin-bottom:0.35rem; font-weight:600;">📁 ' + esc(t('runs_folders_lbl')) + ' (' + sortedPaths.length + ')</div>' +
         '<div style="max-height:115px; overflow-y:auto; display:flex; flex-direction:column; gap:0.15rem;">' +
         sortedPaths.map(p => '<div style="font-size:0.82rem; word-break:break-all;"><code>' + esc(p) + '</code></div>').join('') +
@@ -3738,6 +3772,8 @@ async function selectRun(id) {
 
       detail.innerHTML = metaHTML + concHTML + barHTML + '<div class="rf-folder-list">' + foldersHTML + '</div>';
     }
+    refreshOriginalsOffer();
+    renderRunOriginals();
     if (samples && samples.length > 0) {
       runConcChart = null;
       runConcChart = renderConcurrencyChart('chartRunConcurrency', null, samples);
@@ -3780,6 +3816,75 @@ const origTicked = new Set();
 const origFailures = new Map(); // id -> result of the last attempt
 const origBatchSize = 10;
 
+const busyStates = ['setup', 'running', 'paused', 'stopping_after_current', 'stopping_now'];
+let origLoadedFor = '';
+
+// refreshOriginalsOffer checks the files again when a run starts or ends, and
+// not at each update, because that wakes up the drives.
+function refreshOriginalsOffer() {
+  if (!latestSnap || (activeTab !== 'live' && activeTab !== 'runs')) return;
+  const key = ((latestSnap.runMeta || {}).runId || 0) + ' ' + busyStates.includes(latestSnap.state);
+  if (key === origLoadedFor || originalsBusy) return;
+  origLoadedFor = key;
+  loadOriginals();
+}
+
+function origQualitySummary(list) {
+  const unmeasured = list.filter(x => !x.metric).length;
+  const badge = (cls, text) => '<span class="badge ' + cls + '">' + esc(text) + '</span>';
+  let html = '';
+  [['vmaf', 1], ['ssim', 3]].forEach(([metric, digits]) => {
+    const scores = list.filter(x => x.metric === metric).map(x => x.score);
+    if (!scores.length) return;
+    const low = scores.reduce((a, b) => Math.min(a, b)).toFixed(digits), high = scores.reduce((a, b) => Math.max(a, b)).toFixed(digits);
+    html += badge(metric === 'vmaf' ? 'b-ok' : '', metric.toUpperCase() + ' ' + (low === high ? low : low + ' – ' + high));
+  });
+  if (unmeasured) html += badge('b-warn', unmeasured + ' ' + t('orig_without_score'));
+  return html;
+}
+
+// renderOriginalsOffer proposes the latest finished run that still has originals,
+// also days later, until the visitor chooses "Not now".
+function renderOriginalsOffer() {
+  const busy = latestSnap && busyStates.includes(latestSnap.state);
+  const current = busy ? (latestSnap.runMeta || {}).runId : 0;
+  const finished = originals.items.filter(x => x.run && x.run !== current);
+  const run = finished.reduce((n, x) => Math.max(n, x.run), 0);
+  const list = finished.filter(x => x.run === run);
+  document.getElementById('origOffer').style.display = run > Number(localStorage.getItem('origOfferDismissed') || 0) ? '' : 'none';
+  document.getElementById('origOfferTitle').textContent = t('orig_offer_title') + ' (Run #' + run + ')';
+  document.getElementById('origOfferText').textContent = countAndSize(list) + ' ' + t('orig_offer_text');
+  document.getElementById('origOfferQuality').innerHTML = origQualitySummary(list);
+  document.getElementById('btnOfferRun').dataset.run = run;
+  const all = document.getElementById('btnOfferAll');
+  all.style.display = originals.items.length > list.length ? '' : 'none';
+  all.textContent = t('orig_offer_all') + ' (' + fmtBytes(sumSizes(originals.items)) + ')';
+}
+
+function dismissOriginalsOffer() {
+  localStorage.setItem('origOfferDismissed', document.getElementById('btnOfferRun').dataset.run);
+  document.getElementById('origOffer').style.display = 'none';
+}
+
+// openOriginalsOf shows the originals of one run, or all of them for ''.
+function openOriginalsOf(run) {
+  ['origDrive', 'origQuality', 'origSearch'].forEach(id => { document.getElementById(id).value = ''; });
+  document.getElementById('origRun').value = run;
+  renderOriginals();
+  switchTab('originals');
+}
+
+// renderRunOriginals puts the same offer in the details of a run.
+function renderRunOriginals() {
+  const box = document.getElementById('runOriginals');
+  if (!box || !originals) return;
+  const list = originals.items.filter(x => x.run === Number(box.dataset.run));
+  box.style.display = list.length ? '' : 'none';
+  box.innerHTML = '<div><div class="muted">' + esc(countAndSize(list) + ' ' + t('orig_offer_text')) + '</div>' +
+    '<div class="orig-offer-quality">' + origQualitySummary(list) + '</div></div>' +
+    '<button class="btn btn-sm btn-primary" data-run="' + box.dataset.run + '" onclick="openOriginalsOf(this.dataset.run)">' + esc(t('orig_offer_btn')) + '</button>';
+}
+
 async function loadOriginals() {
   if (originalsBusy) return;
   if (!originals) document.getElementById('origCount').textContent = t('orig_loading');
@@ -3791,6 +3896,8 @@ async function loadOriginals() {
     const ids = new Set(d.items.map(x => x.id));
     [...origTicked].forEach(id => { if (!ids.has(id)) origTicked.delete(id); });
     renderOriginals();
+    renderOriginalsOffer();
+    renderRunOriginals();
   } catch (e) {
     showToast(e.message);
   }
@@ -3799,9 +3906,11 @@ async function loadOriginals() {
 function originalsShown() {
   const drive = document.getElementById('origDrive').value;
   const quality = document.getElementById('origQuality').value;
+  const run = Number(document.getElementById('origRun').value);
   const words = document.getElementById('origSearch').value.trim().toLowerCase();
   return originals.items.filter(x =>
     (!drive || x.drive === drive) &&
+    (!run || x.run === run) &&
     (!quality || (quality === 'measured') === (x.metric !== '')) &&
     (!words || x.path.toLowerCase().includes(words)));
 }
@@ -3823,6 +3932,13 @@ function renderOriginals() {
   drives.innerHTML = '<option value="">' + esc(t('all_drives')) + '</option>' +
     originals.bins.map(b => '<option value="' + esc(b.drive) + '">' + esc(b.drive) + '</option>').join('');
   drives.value = originals.bins.some(b => b.drive === chosen) ? chosen : '';
+
+  const runs = document.getElementById('origRun');
+  const chosenRun = runs.value;
+  const ids = [...new Set(originals.items.map(x => x.run))].filter(id => id).sort((a, b) => b - a);
+  runs.innerHTML = '<option value="">' + esc(t('orig_run_all')) + '</option>' +
+    ids.map(id => '<option value="' + id + '">Run #' + id + '</option>').join('');
+  runs.value = ids.includes(Number(chosenRun)) ? chosenRun : '';
 
   document.getElementById('origBins').textContent = originals.bins.map(b => b.drive + ' (' +
     (!b.available ? t('orig_bin_none') : b.room < 0 ? t('orig_bin_ok') : t('orig_bin_room') + ' ' + fmtBytes(b.room)) + ')').join(' · ');

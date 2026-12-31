@@ -10,6 +10,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ---
 
+## [0.18.0] - 2026-12-31
+
+### Added
+- **Reforge offers to clean up the originals when a run ends.** The Live page of the Web UI and the final screen in the terminal propose to send the originals of that run to the Recycle Bin, with the quality of each copy. Nothing is ticked in advance and nothing moves unless you confirm it. On the Live page the offer is still there days later, until you choose **Not now**, and each run in **Runs History** has it too. Runs with `--non-interactive` never ask.
+- **Originals in the terminal**: a new entry in the main menu lists all the originals whose converted copy is in place. It follows the same rules as the Originals page of the Web UI. The entries after **Recent runs** move down by one number.
+- The Originals page can show the originals of one run only.
+
+---
+
 ## [0.17.0] - 2026-12-31
 
 ### Added

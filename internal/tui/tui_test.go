@@ -578,3 +578,18 @@ func TestKeyWithNilOnControl(t *testing.T) {
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("p")})
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
 }
+
+func TestOnlyEnterAcceptsTheOfferOfTheSummary(t *testing.T) {
+	for key, want := range map[string]bool{"enter": true, "esc": false, "q": false} {
+		for _, offer := range []string{"clean up?", ""} {
+			next, _ := initialModel(SetupOptions{}, make(chan SetupAnswers, 1)).Update(msgShowSummary{offer: offer})
+			msg := map[string]tea.KeyMsg{
+				"enter": {Type: tea.KeyEnter}, "esc": {Type: tea.KeyEsc}, "q": {Type: tea.KeyRunes, Runes: []rune("q")},
+			}[key]
+			next, cmd := next.Update(msg)
+			if got := next.(model).offerTaken; got != (want && offer != "") || cmd == nil {
+				t.Errorf("%s with offer %q: accepted = %v, quits = %v", key, offer, got, cmd != nil)
+			}
+		}
+	}
+}

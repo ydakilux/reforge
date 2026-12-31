@@ -34,6 +34,12 @@ By default (**Express Mode**), Reforge uses your saved settings and asks only fo
 
 `--non-interactive` asks nothing at all.
 
+## Clean up the originals
+
+When a run ends, its last screen offers to send the originals of that run to the Recycle Bin. Press **Enter** to see them, or **Esc** to leave them where they are. **Originals** in the main menu shows those of all runs, at any time.
+
+The list shows the size and the quality of each copy. **Space** ticks an original, **v** plays the converted copy, and **Enter** sends the ticked ones to the Recycle Bin after a question. Nothing is ticked in advance. The [same rules](WEB_UI.md#originals) as in the web interface apply. With `--non-interactive`, Reforge never asks and never moves an original.
+
 ## During a conversion
 
 | Key | Action |

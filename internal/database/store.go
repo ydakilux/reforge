@@ -68,6 +68,7 @@ type RecentRecord struct {
 	VMAFMin       float64
 	QualityMetric string
 	ConvertedAt   string
+	RunID         int64 // 0 when the run is not known
 }
 
 // FormatStat represents conversion stats for a source format.
