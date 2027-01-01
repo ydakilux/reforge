@@ -74,9 +74,6 @@ go test -race ./...
 # Benchmark tests
 go test -bench=. ./...
 
-# Run tests with timeout
-go test -timeout 30s ./...
-
 # Makefile shortcuts
 make test           # go test ./... -count=1 -timeout 120s
 make test-short     # go test -short ./... (skips integration tests)
@@ -94,9 +91,6 @@ go vet ./...
 
 # Install and run golangci-lint (recommended)
 golangci-lint run
-
-# Check for suspicious constructs
-go vet ./...
 
 # Use staticcheck if installed
 staticcheck ./...
@@ -142,7 +136,7 @@ import (
 ### Error Handling
 - ALWAYS check errors immediately after function calls
 - Use `fmt.Errorf` with `%w` to wrap errors for context
-- Log errors before returning them: `log.Errorf("Failed to X: %v", err)`
+- Return a wrapped error and let the caller log it; log where the error is handled, not at every level
 - Return errors as last return value: `func foo() (string, error)`
 - Use early returns for error conditions
 - Never ignore errors with `_` unless explicitly documented why
@@ -151,7 +145,6 @@ import (
 // Good
 info, err := os.Stat(filePath)
 if err != nil {
-	log.Errorf("Failed to stat file %s: %v", filePath, err)
 	return "", fmt.Errorf("stat failed: %w", err)
 }
 
@@ -168,10 +161,10 @@ info, _ := os.Stat(filePath)
 - Avoid goroutine leaks - ensure all goroutines can exit
 
 ### Logging Standards
-- Use logrus logger from global `log` variable
+- Use the `*logrus.Logger` passed in as a parameter or struct field; there is no global logger
 - Log levels: Debug, Info, Warn, Error, Fatal
 - Include context in log messages: file paths, sizes, percentages
-- Format: `log.Infof("SUCCESS: %s -> %s (%.1f%% reduction)", src, dst, pct)`
+- Messages the user sees go through `i18n.T`: `c.Log.Info(i18n.T("Conversion cancelled: %s", fileName))`. Technical start-up logs stay in plain English
 - Use structured logging with fields when appropriate
 
 ### Function Design
@@ -232,15 +225,16 @@ info, _ := os.Stat(filePath)
 
 ### FFmpeg Integration
 - Parse progress via stdout: `out_time_ms`, `out_time_us`, `out_time`
-- Report progress every 5% increment
+- Report progress each time the whole percentage changes, at most every 500 ms
 - Use flags: `-hide_banner`, `-y`, `-nostats`, `-progress pipe:1`
 - Container format: MKV sources stay MKV, other sources become MP4 with `-movflags +faststart`
 - Quality parameter: each encoder in `internal/encoder` builds its own (`-crf` for libx265 and libsvtav1, `-cq` for NVENC, `-qp_i`/`-qp_p` for AMF, `-global_quality` for QSV)
 
 ### Output Organization
-- Final location: `<Drive>\REFORGED\<ParentFolder>\<filename>.mp4` (or `.mkv`)
-- Temp location: `<Drive>\REFORGED\_TEMP\<ParentFolder>\__tmp__<hash8>.mp4`
-- Sanitize folder names: replace `[\/:*?"<>|]` with `_`
+- `<Drive>` is the output drive the user chose, otherwise the drive of the source; `<Folders>` is the path from the dropped folder onwards
+- Final location: `<Drive>\REFORGED\<Folders>\<filename>.mp4` (or `.mkv`)
+- Temp location: `<Drive>\REFORGED\_TEMP\<Folders>\__tmp__<hash8>_<file number>.mp4` (or `.mkv`); `temp_directory` in the config replaces `<Drive>\REFORGED\_TEMP`
+- Sanitize each folder name: replace `:*?"<>|` with `_` and keep the path separators
 - Handle duplicate filenames by appending hash
 
 ### Seq Logging
@@ -248,6 +242,10 @@ info, _ := os.Stat(filePath)
 - Sends JSON events to Seq server via HTTP POST
 - Uses X-Seq-ApiKey header when API key provided
 - Gracefully continues if Seq is unavailable
+
+### Languages
+- The interface is in English and French. Every new user text needs both: `internal/i18n/french.go` for Go, the `I18N` dictionaries for the web page. Tests fail when one is missing
+- `--help` stays in English
 
 ### Terminal and Web UI
 - While the terminal UI runs, it owns the terminal: never write to stdout/stderr or read stdin; use the logger
@@ -284,4 +282,4 @@ info, _ := os.Stat(filePath)
 - Use `cmd /c start "" "<folder>"` to open folders in Explorer
 - Executable names include .exe extension
 - Config paths with backslashes must be escaped in JSON: `"ffmpeg\\bin\\ffmpeg.exe"`
-- **FFmpeg resolution**: `exec.LookPath("ffmpeg")` resolves to the real `ffmpeg.exe` on PATH (e.g. `C:\ProgramData\chocolatey\bin\ffmpeg.exe`). The legacy `ffmpeg.cmd` WSL wrapper has been removed. Integration tests use a `lookupExe` helper that prefers `.exe` over `.cmd` when both are on PATH.
+- **FFmpeg resolution**: `config.ResolveExecutable` uses the path from the config (relative paths start at the executable's folder), then PATH. Integration tests find FFmpeg with the `lookupExe` helpers
