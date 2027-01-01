@@ -497,7 +497,7 @@ async function renderIdle(s, busy) {
   }
   const last = cachedRuns[0];
   put($('idleBox'), !last ? '' : '<section class="block"><h2>' + esc(t('idle_last')) + '</h2>' + runItem(last) + '</section>' +
-    '<section class="block"><h2>' + esc(t('idle_again')) + '</h2><div class="chips">' + recentFolders().map(p => '<button class="chip" data-act="again" data-path="' + esc(p) + '">' + esc(leaf(p)) + '<small>' + esc(parentOf(p)) + '</small></button>').join('') + '</div></section>');
+    '<section class="block"><h2>' + esc(t('idle_again')) + '</h2><div class="chips">' + recentFolders().map(p => '<button class="chip" data-act="again" data-path="' + esc(p) + '" title="' + esc(p) + '"><span>' + esc(leaf(p)) + '</span><small>' + esc(parentOf(p)) + '</small></button>').join('') + '</div></section>');
 }
 
 // recentFolders lists the folders of the latest runs, each once.
@@ -736,7 +736,7 @@ async function initLaunch() {
 function renderRecentFolders() {
   const list = recentFolders().filter(p => !isPicked(p));
   $('recentFolders').hidden = !list.length;
-  put($('recentChips'), list.map(p => '<button class="chip" data-act="togglePath" data-path="' + esc(p) + '">' + esc(leaf(p)) + '<small>' + esc(parentOf(p)) + '</small></button>').join(''));
+  put($('recentChips'), list.map(p => '<button class="chip" data-act="togglePath" data-path="' + esc(p) + '" title="' + esc(p) + '"><span>' + esc(leaf(p)) + '</span><small>' + esc(parentOf(p)) + '</small></button>').join(''));
 }
 
 // On a phone the folders of the PC open over the page, on a large screen they
@@ -1833,6 +1833,7 @@ window.addEventListener('beforeunload', ev => { if (configDirty) ev.preventDefau
 async function start() {
   applyI18n();
   showTheme();
+  showMenu();
   showPage();
   try {
     const d = await (await fetch('./api/auth/check')).json();
