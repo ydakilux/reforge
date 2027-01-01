@@ -118,21 +118,6 @@ import (
 )
 ```
 
-### Naming Conventions
-- **Variables**: camelCase (`fileHash`, `driveRoot`, `totalDuration`)
-- **Constants**: PascalCase or UPPER_SNAKE_CASE (`MaxQueueSize`, `DEFAULT_CHUNK_SIZE`)
-- **Functions**: camelCase for private, PascalCase for exported (`getFileHash`, `ProcessConversion`)
-- **Structs**: PascalCase (`Config`, `Converter`, `VideoInfo`)
-- **Interfaces**: PascalCase ending in -er when possible (`Reader`, `Converter`, `Hook`)
-- **Acronyms**: Maintain case consistency (URL, ID, JSON, HTTP not Url, Id, Json, Http)
-
-### Types & Struct Tags
-- Use struct tags for JSON marshaling: `json:"field_name,omitempty"`
-- Define custom types for clarity: `type Record struct { ... }`
-- Use pointers for large structs passed to functions
-- Embed interfaces when appropriate
-- Document exported types with comments starting with the type name
-
 ### Error Handling
 - ALWAYS check errors immediately after function calls
 - Use `fmt.Errorf` with `%w` to wrap errors for context
@@ -152,28 +137,12 @@ if err != nil {
 info, _ := os.Stat(filePath)
 ```
 
-### Concurrency Patterns
-- Use sync.Mutex for protecting shared state
-- Prefer channels for goroutine communication
-- Close channels when done producing: `defer close(jobQueue)`
-- Use sync.WaitGroup for coordinating goroutine completion
-- Document thread-safety requirements in comments
-- Avoid goroutine leaks - ensure all goroutines can exit
-
 ### Logging Standards
 - Use the `*logrus.Logger` passed in as a parameter or struct field; there is no global logger
 - Log levels: Debug, Info, Warn, Error, Fatal
 - Include context in log messages: file paths, sizes, percentages
 - Messages the user sees go through `i18n.T`: `c.Log.Info(i18n.T("Conversion cancelled: %s", fileName))`. Technical start-up logs stay in plain English
 - Use structured logging with fields when appropriate
-
-### Function Design
-- Keep functions focused on a single responsibility
-- Limit function length to ~50 lines when possible
-- Use descriptive parameter names: `func getFileHash(filePath string, partial bool)`
-- Document exported functions with comments starting with function name
-- Return early for error conditions
-- Avoid deeply nested conditionals
 
 ### Context & Timeouts
 - Use context.WithTimeout for external command execution
@@ -187,7 +156,6 @@ info, _ := os.Stat(filePath)
 - Handle Windows paths correctly: `filepath.VolumeName()`, backslashes
 - Create directories with os.MkdirAll before writing files
 - Atomic file writes: write to .tmp then rename with os.Rename
-- Use forward slashes (/) in go.mod and import paths
 
 ### Configuration
 - Load config from JSON with defaults
@@ -195,13 +163,6 @@ info, _ := os.Stat(filePath)
 - Validate configuration after loading
 - Use struct tags for JSON field mapping
 - Create default config with proper indentation if missing
-
-### Comments
-- Comment exported functions, types, and constants
-- Use TODO comments for future improvements: `// TODO: implement retry logic`
-- Explain WHY, not WHAT, for complex logic
-- Keep comments concise and up-to-date
-- Use godoc format for package documentation
 
 ### Command Execution
 - Use exec.CommandContext for timeouts
@@ -261,19 +222,6 @@ info, _ := os.Stat(filePath)
 - Test concurrent producer/consumer pipeline
 - Validate output path construction on Windows
 - Test drive root detection with filepath.VolumeName
-
-## Common Pitfalls to Avoid
-
-1. Don't use string concatenation for paths (use filepath.Join)
-2. Don't ignore errors from os.Stat, os.Remove, os.Rename
-3. Don't forget to close channels after producer finishes
-4. Don't block on channel sends without proper buffering
-5. Don't use defer in long-running loops (resource leaks)
-6. Don't hardcode backslashes in go.mod (use forward slashes)
-7. Don't forget context cancellation (defer cancel())
-8. Don't use absolute paths in go.mod - package paths use forward slashes
-9. Don't forget to run `go mod tidy` after changing dependencies
-10. Don't assume paths - resolve executables via PATH if not found
 
 ## Windows-Specific Notes
 
