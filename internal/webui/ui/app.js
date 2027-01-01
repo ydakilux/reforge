@@ -650,7 +650,7 @@ async function applyActivity(mode) {
 }
 
 function squeeze(before, after) {
-  return '<span class="wide">' + fmtBytes(before) + '</span><span class="arrow" aria-hidden="true">\u2192</span><span class="tight">' + fmtBytes(after) + '</span>';
+  return '<span class="before">' + fmtBytes(before) + '</span><span class="arrow" aria-hidden="true">\u2192</span><span>' + fmtBytes(after) + '</span>';
 }
 
 function facts(list) {
