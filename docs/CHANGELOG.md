@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Recent folders** on the **Convert** and **Live** pages, to convert a folder again in two touches.
 - **Undo** after removing something from the queue, and swipe to the left to remove a file on a phone.
 - **Keep going anyway** when the run is paused because the PC is in use.
+- **The left menu can be reduced to its icons**, and stays so on that device.
 - **Mouse and touch in the terminal**: every button, menu entry and list line can be clicked.
 - Light and dark themes in the web interface and in the terminal. Both follow the device; the web interface also lets you choose in **Settings**.
 

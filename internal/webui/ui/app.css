@@ -180,7 +180,7 @@ input:disabled { opacity: 0.4; cursor: not-allowed; }
   height: var(--foot); padding: 0 max(6px, env(safe-area-inset-right)) var(--safe-b) max(6px, env(safe-area-inset-left));
   background: var(--panel); border-top: 1px solid var(--line);
 }
-.nav-brand, .nav .nav-settings { display: none; }
+.nav-brand, .nav .nav-settings, .nav .nav-fold { display: none; }
 .nav-item {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
   color: var(--ink2); text-decoration: none; font-size: min(0.8125rem, 3.35vw); font-weight: 600; line-height: 1.1; text-align: center; border-radius: 16px; position: relative;
@@ -580,6 +580,7 @@ body:is([data-tab="launch"], [data-tab="originals"], .has-dock:not([data-tab="li
   .nav-new .ico { margin: 0; }
   .nav-brand { order: -2; }
   .nav .nav-settings { display: flex; margin-top: auto; }
+  .nav .nav-fold { display: flex; width: 100%; border: 0; background: none; cursor: pointer; }
   .top-settings { display: none; }
   .shell { margin-left: calc(var(--rail) + env(safe-area-inset-left, 0px)); padding-bottom: 40px; }
   .top { padding-inline: var(--gut); min-height: 76px; }
@@ -636,12 +637,25 @@ body:is([data-tab="launch"], [data-tab="originals"], .has-dock:not([data-tab="li
   .nav-new .ico { width: 24px; height: 24px; padding: 0; background: none; }
   .idle[data-tab="live"] .nav-new { background: var(--act-soft); color: var(--ink) !important; }
   .idle[data-tab="live"] .nav-new .ico { color: inherit; }
-  .dock { left: 12px; right: auto; bottom: 80px; width: calc(var(--rail) - 24px); background: var(--well); box-shadow: none; }
+  .dock { z-index: 31; left: 12px; right: auto; bottom: 142px; width: calc(var(--rail) - 24px); background: var(--well); box-shadow: none; }
   .dock-text { display: grid; gap: 0; }
   body.has-dock:not([data-tab="live"]) .shell { padding-bottom: 40px; }
   .live-grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 40px; align-items: start; }
   .live-side { grid-template-columns: 1fr; margin-top: 8px; }
   .dir-list { height: clamp(300px, 100dvh - 540px, 560px); }
+}
+/* Menu reduced to its icons, by choice */
+@media (min-width: 700px) and (min-height: 501px) {
+  :root[data-menu="mini"] { --rail: 76px; }
+  [data-menu="mini"] .nav { padding-inline: calc(10px + env(safe-area-inset-left, 0px)) 10px; }
+  [data-menu="mini"] .nav-brand { justify-content: center; padding: 0; }
+  [data-menu="mini"] .nav-brand b { display: none; }
+  [data-menu="mini"] .nav-item { min-height: 52px; padding: 0; justify-content: center; }
+  [data-menu="mini"] .nav-item span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  [data-menu="mini"] .nav-fold .ico { transform: scaleX(-1); }
+  [data-menu="mini"] .dock { left: auto; right: 20px; bottom: 20px; width: 380px; background: var(--raise); box-shadow: 0 0 0 1px var(--line), 0 10px 30px rgb(0 0 0 / 0.22); }
+  [data-menu="mini"] .dock-text { display: flex; gap: 12px; }
+  [data-menu="mini"] body.has-dock:not([data-tab="live"]) .shell { padding-bottom: 120px; }
 }
 /* ── Phone on its side: little height ─────────────────────────────────── */
 @media (max-height: 500px) and (min-width: 560px) {
@@ -650,6 +664,7 @@ body:is([data-tab="launch"], [data-tab="originals"], .has-dock:not([data-tab="li
   .nav .nav-brand, .nav-item span { display: none; }
   .nav-item { min-height: 48px; padding: 0; margin: 0; justify-content: center; }
   .nav .nav-settings { display: flex; margin-top: 0; }
+  .nav .nav-fold { display: none; }
   .top-settings { display: none; }
   .shell { margin-left: calc(var(--rail) + env(safe-area-inset-left, 0px)); padding-bottom: 24px; }
   .top { min-height: 48px; padding-block: 2px; }

@@ -14,8 +14,8 @@
 <link rel="manifest" href="./manifest.webmanifest" crossorigin="use-credentials">
 <link rel="preload" href="./archivo.woff2" as="font" type="font/woff2" crossorigin>
 <script>
-// Before the first paint, so that the page does not flash in the other theme.
-try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 'auto'; } catch (e) {}
+// Before the first paint, so that the page does not flash in the other theme or move.
+try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 'auto'; document.documentElement.dataset.menu = localStorage.getItem('menu') || 'full'; } catch (e) {}
 </script>
 <style>/*CSS*/</style>
 </head>
@@ -29,6 +29,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
   <symbol id="i-stats" viewBox="0 0 24 24"><path d="M5 20V11M12 20V4M19 20v-6"/></symbol>
   <symbol id="i-originals" viewBox="0 0 24 24"><path d="M4 8h12l-3.5-3.5M20 16H8l3.5 3.5"/></symbol>
   <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+  <symbol id="i-fold" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="3"/><path d="M9.5 5v14M16 9.5L13.5 12l2.5 2.5"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></symbol>
   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1.5"/></symbol>
@@ -50,6 +51,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
   <a class="nav-item nav-originals" href="#originals" data-nav="originals"><svg class="ico"><use href="#i-originals"/></svg><span data-i18n="tab_originals"></span></a>
   <a class="nav-item nav-stats" href="#dashboard" data-nav="dashboard"><svg class="ico"><use href="#i-stats"/></svg><span data-i18n="tab_dashboard"></span></a>
   <a class="nav-item nav-settings" href="#config" data-nav="config"><svg class="ico"><use href="#i-settings"/></svg><span data-i18n="tab_config"></span></a>
+  <button class="nav-item nav-fold" id="navFold" data-act="foldMenu"><svg class="ico"><use href="#i-fold"/></svg><span></span></button>
 </nav>
 
 <div class="shell">

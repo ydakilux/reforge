@@ -12,7 +12,7 @@ reforge.exe serve                             # This PC only
 reforge.exe serve --addr 0.0.0.0:8300 --open  # Your whole network, protected by a PIN
 ```
 
-The same pages adapt to a phone, a tablet and a PC. On a phone the menu is at the bottom of the screen, under your thumb; on a wider screen it is on the left. Language (English or French) and theme (light, dark, or the one of your device) are in **Settings**. The pages load nothing from the internet.
+The same pages adapt to a phone, a tablet and a PC. On a phone the menu is at the bottom of the screen, under your thumb; on a wider screen it is on the left, and **Collapse the menu** reduces it to its icons. Language (English or French) and theme (light, dark, or the one of your device) are in **Settings**. The pages load nothing from the internet.
 
 While a run is in progress, a small bar with its progress and a pause button stays visible on every page. If the PC stops answering, the page says so, dims what it last knew, and connects again by itself.
 

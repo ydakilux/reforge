@@ -147,6 +147,7 @@ function showLang(lang) {
   currentLang = lang;
   applyI18n();
   lastQueueSig = '';
+  showMenu();
   if (latestSnap) renderSnapshot(latestSnap);
   if (drives) renderDrives();
   if (dirListing) renderDir();
@@ -170,6 +171,22 @@ function showTheme() {
   document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.body).backgroundColor;
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', showTheme);
+
+// On a tablet or PC the menu can shrink to its icons, which then get their name as a tooltip.
+function showMenu() {
+  const mini = document.documentElement.dataset.menu === 'mini';
+  const fold = $('navFold');
+  setText(fold.querySelector('span'), t(mini ? 'menu_unfold' : 'menu_fold'));
+  fold.setAttribute('aria-expanded', String(!mini));
+  document.querySelectorAll('.nav-item').forEach(el => { el.title = mini ? el.querySelector('span').textContent : ''; });
+}
+
+function foldMenu() {
+  const next = document.documentElement.dataset.menu === 'mini' ? 'full' : 'mini';
+  try { localStorage.setItem('menu', next); } catch (e) { /* private mode: only for this visit */ }
+  document.documentElement.dataset.menu = next;
+  showMenu();
+}
 
 // ── Pages: #live, #launch, #runs, #runs/42, #dashboard, #originals, #config ─
 
@@ -905,7 +922,7 @@ function folderNames(paths) {
 
 function renderRunsList() {
   if (!cachedRuns.length) {
-    put($('runsListPane'), '<div class="empty"><p>' + esc(t('runs_none')) + '</p></div>');
+    put($('runsListPane'), '<div class="empty"><p>' + esc(t('runs_none')) + '</p><p class="hint">' + esc(t('runs_none_why')) + '</p></div>');
     return;
   }
   const shown = openRun || (wideScreen.matches ? cachedRuns[0].ID : 0);
@@ -1045,7 +1062,7 @@ function renderDashboard() {
   const before = st.KeptOriginal || 0, after = st.KeptConverted || 0, freed = Math.max(0, before - after);
   const week = (d.spaceSavedWeek || {}).BytesSaved || 0, month = (d.spaceSavedMonth || {}).BytesSaved || 0;
   lastPut.delete($('dbHero'));
-  put($('dbHero'), !st.TotalFiles ? '<p class="empty">' + esc(t('runs_none')) + '</p>' :
+  put($('dbHero'), !st.TotalFiles ? '<div class="empty"><p>' + esc(t('runs_none')) + '</p><p class="hint">' + esc(t('runs_none_why')) + '</p></div>' :
     '<p class="figure">' + fmtBytes(freed) + '</p><p class="hint">' + esc(t('db_freed_on').replace('{n}', num(st.SuccessCount))) + ' <a href="#originals">' + esc(t('db_freed_how')) + '</a></p>' +
     '<div class="squeeze">' + squeeze(before, after) + '</div>' + shrinkBar(before, after) +
     '<dl class="figures">' + [
@@ -1598,6 +1615,7 @@ const actions = {
   },
   preset: el => { launchPreset = el.dataset.preset; renderLaunchChoices(); },
   startRun,
+  foldMenu,
   statsDrive: el => { statsDrive = el.dataset.drive; check('[data-act="statsDrive"]', b => b === el); loadDashboard(); },
   range: el => setRange(Number(el.dataset.days)),
   moreRecent: () => { recentShown += 20; renderDashboard(); },
