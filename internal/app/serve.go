@@ -510,12 +510,7 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 
 	b.refreshHardware()
 
-	switch cfg.VideoEncoder {
-	case "", "auto":
-		cfg.VideoEncoder = b.bestHEVC
-	case "auto_av1":
-		cfg.VideoEncoder = b.bestAV1
-	}
+	cfg.VideoEncoder = resolveEncoder(cfg.VideoEncoder, b.bestHEVC, b.bestAV1)
 
 	reg := encoder.NewRegistry()
 	encoder.RegisterAll(reg, cfg.AV1FilmGrain)

@@ -362,7 +362,8 @@ label.row { cursor: pointer; }
 
 /* ── New run ──────────────────────────────────────────────────────────── */
 .launch-where h2, .launch-how h2 { margin-bottom: 12px; }
-.launch-how .choices + h2 { margin-top: 28px; }
+.launch-how h2:not(:first-child) { margin-top: 28px; }
+#redoNote { margin: 10px 0 0; }
 .launch-how { margin-top: 32px; }
 .fold h2 { margin: 0 !important; }
 #launchMore { margin-top: 24px; }

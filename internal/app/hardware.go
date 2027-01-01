@@ -170,6 +170,24 @@ func sweepParallel(ctx context.Context, ffmpegExe, refPath string, enc encoder.E
 	return res, nil
 }
 
+// resolveEncoder returns the encoder that a setting stands for on this computer.
+// "auto" also chooses the format: AV1 makes the smallest files, but only a
+// graphics card converts to it fast enough, so without one it is HEVC.
+func resolveEncoder(setting, bestHEVC, bestAV1 string) string {
+	switch setting {
+	case "", "auto":
+		if bestAV1 != "" && bestAV1 != "libsvtav1" {
+			return bestAV1
+		}
+		return bestHEVC
+	case "auto_hevc":
+		return bestHEVC
+	case "auto_av1":
+		return bestAV1
+	}
+	return setting
+}
+
 func webCapabilities(bestHEVC, bestAV1 string, caps quality.Capabilities) webui.CapabilitiesInfo {
 	return webui.CapabilitiesInfo{
 		BestHEVC: bestHEVC,

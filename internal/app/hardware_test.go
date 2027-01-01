@@ -239,6 +239,29 @@ func TestOldCacheIsTestedOnce(t *testing.T) {
 	}
 }
 
+func TestAutoChoosesTheFormatOfTheCard(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin:/bin")
+	tests := []struct{ setting, works, want string }{
+		{"auto", "hevc_nvenc av1_nvenc", "av1_nvenc"},
+		{"auto", "hevc_nvenc", "hevc_nvenc"},
+		{"auto", "", "libx265"},
+		{"auto_hevc", "hevc_nvenc av1_nvenc", "hevc_nvenc"},
+		{"auto_av1", "hevc_nvenc", "libsvtav1"},
+		{"hevc_nvenc", "hevc_nvenc av1_nvenc", "hevc_nvenc"}, // a saved choice stays
+	}
+	for _, tt := range tests {
+		pc := newFakePC(t)
+		pc.become("8", "10de:2d18=1", tt.works)
+		if got := pc.start(tt.setting, false).config.VideoEncoder; got != tt.want {
+			t.Errorf("%s with %q: %s, want %s", tt.setting, tt.works, got, tt.want)
+		}
+		hevc, av1 := probeBestEncoders(pc.ffmpeg, pc.cfgPath, pc.info, logrus.New())
+		if got := resolveEncoder(tt.setting, hevc, av1); got != tt.want {
+			t.Errorf("web run, %s with %q: %s, want %s", tt.setting, tt.works, got, tt.want)
+		}
+	}
+}
+
 func TestFailedSpeedTest(t *testing.T) {
 	t.Setenv("PATH", "/usr/bin:/bin")
 	const both = "10de:2d18=1 1002:150e=1"
@@ -253,6 +276,7 @@ func TestFailedSpeedTest(t *testing.T) {
 		{"next card, AV1", "auto_av1", false, "av1_nvenc av1_amf", []string{"av1_nvenc"}, "av1_amf"},
 		{"next card, saved encoder", "hevc_nvenc", false, "hevc_nvenc hevc_amf", []string{"hevc_nvenc"}, "hevc_amf"},
 		{"both cards fail", "auto", false, "hevc_nvenc hevc_amf", []string{"hevc_nvenc", "hevc_amf"}, "libx265"},
+		{"best format", "auto", false, "av1_nvenc hevc_nvenc", []string{"av1_nvenc"}, "hevc_nvenc"},
 		{"only card", "auto_av1", false, "av1_nvenc", []string{"av1_nvenc"}, "libsvtav1"},
 		{"--encoder", "hevc_nvenc", true, "hevc_nvenc hevc_amf", []string{"hevc_nvenc"}, "libx265"},
 	}
@@ -280,6 +304,9 @@ func TestFailedSpeedTest(t *testing.T) {
 			switch tt.enc {
 			case "auto":
 				want = "hevc_nvenc"
+				if strings.Contains(tt.works, "av1") {
+					want = "av1_nvenc"
+				}
 			case "auto_av1":
 				want = "av1_nvenc"
 			}

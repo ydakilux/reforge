@@ -117,6 +117,8 @@ type App struct {
 	svtEncoder      *encoder.SvtAV1Encoder
 	bestHEVCEncoder string
 	bestAV1Encoder  string
+	autoFormat      bool   // video_encoder is "auto": Reforge chooses the format
+	savedEncoder    string // video_encoder as it is in the config file
 	qualityCaps     quality.Capabilities
 	encoderRegistry *encoder.Registry
 	fbManager       *fallback.FallbackManager
@@ -193,7 +195,10 @@ func (a *App) startCompanionWebServer() {
 	a.remoteActive = &activeHeadlessRun{}
 	remoteActive := a.remoteActive
 	ffmpegExe := cfgpkg.ResolveExecutable(a.config.FFmpegPath, cfgpkg.ExeName("ffmpeg"), a.execDir)
-	cfgStore := newLiveConfigStore(a.configFilePath, a.config, a.activity)
+	// Saving another setting must not replace "auto" by the encoder found today.
+	saved := a.config
+	saved.VideoEncoder = a.savedEncoder
+	cfgStore := newLiveConfigStore(a.configFilePath, saved, a.activity)
 	a.savedConfig = cfgStore.get
 
 	remoteActive.reserveForMainRun()
@@ -415,11 +420,29 @@ func (a *App) runSetupPhase() (setupResult, error) {
 	interactive := !a.config.NonInteractive
 	ask := interactive && !a.config.ExpressSetup
 
+	// A file that Reforge converted to H.265 is converted again when AV1 is the
+	// format now: say how many, unless the command line already decided.
+	var countHEVC func([]string) int
+	hevcDone := 0
+	if !a.opts.EncoderExplicit && !a.opts.Bypass && !a.opts.RetryRejected {
+		if interactive {
+			countHEVC = a.countHEVC
+		}
+		if len(a.opts.Paths) > 0 && defaultCodec == "av1" {
+			hevcDone = a.countHEVC(a.opts.Paths)
+			if hevcDone > 0 && !interactive {
+				a.log.Warn(i18n.T("Videos already converted to H.265 that are converted again to AV1: %d. Use --encoder auto_hevc to leave them.", hevcDone))
+			}
+		}
+	}
+
 	setupOpts := tui.SetupOptions{
 		StartupCh:            startupCh,
 		DrivesCh:             drivesCh,
 		NeedFolder:           len(a.opts.Paths) == 0,
 		VideoExtensions:      a.config.FileExtensions,
+		CountHEVC:            countHEVC,
+		HEVCDone:             hevcDone,
 		NeedCodec:            ask && !a.opts.EncoderExplicit,
 		DefaultCodec:         defaultCodec,
 		HEVCEncoderLabel:     a.bestHEVCEncoder,
@@ -842,6 +865,7 @@ func (a *App) loadConfig() error {
 		return i18n.Errorf("failed to load config: %w", err)
 	}
 	a.config = cfg
+	a.savedEncoder = cfg.VideoEncoder
 	a.configFilePath = configPath
 	if err := setLanguage(a.opts.Language, cfg.Language); err != nil {
 		return err
@@ -950,13 +974,12 @@ func (a *App) selectEncoder(ffmpegExe string) error {
 		return best
 	}
 
-	// Resolve best HEVC encoder (needed for "auto" and for the interactive codec picker).
-	needBothFamilies := !a.opts.EncoderExplicit && !a.config.NonInteractive
-	if a.config.VideoEncoder == "auto" || needBothFamilies {
+	// "auto" chooses between both formats, and so does the interactive codec picker.
+	needBothFamilies := a.config.VideoEncoder == "auto" || (!a.opts.EncoderExplicit && !a.config.NonInteractive)
+	if a.config.VideoEncoder == "auto_hevc" || needBothFamilies {
 		a.bestHEVCEncoder = detectBest(encoder.CodecHEVC)
 	}
 
-	// Resolve best AV1 encoder (needed for "auto_av1" and for the interactive codec picker).
 	if a.config.VideoEncoder == "auto_av1" || needBothFamilies {
 		a.bestAV1Encoder = detectBest(encoder.CodecAV1)
 	}
@@ -988,16 +1011,15 @@ func (a *App) selectEncoder(ffmpegExe string) error {
 	}
 
 	requestedEncoder := a.config.VideoEncoder
+	a.autoFormat = requestedEncoder == "auto"
 	fellBackToCPU := false
 	usedDetectionCache := false
 
 	switch a.config.VideoEncoder {
-	case "auto":
-		a.config.VideoEncoder = a.bestHEVCEncoder
+	case "auto", "auto_hevc":
+		a.config.VideoEncoder = resolveEncoder(requestedEncoder, a.bestHEVCEncoder, a.bestAV1Encoder)
 		usedDetectionCache = true
-		if a.bestHEVCEncoder == "libx265" {
-			fellBackToCPU = true
-		}
+		fellBackToCPU = a.config.VideoEncoder == "libx265"
 	case "auto_av1":
 		// Note: resolving auto_av1 -> libsvtav1 is normal on GPUs without HW AV1
 		// (e.g. RTX 30-series) and must NOT trigger an error-style CPU fallback prompt.
@@ -1055,38 +1077,25 @@ func (a *App) selectEncoder(ffmpegExe string) error {
 		}
 	}
 
-	if requestedEncoder == "auto" {
-		a.proposeFixEncoder(a.config.VideoEncoder)
-	}
-
 	a.log.Infof("Selected encoder: %s (libvmaf=%v, ssim=%v)", a.config.VideoEncoder, a.qualityCaps.HasVMAF, a.qualityCaps.HasSSIM)
 	return nil
 }
 
-func (a *App) proposeFixEncoder(bestEncoder string) {
-	if a.config.NonInteractive {
-		return
+// countHEVC counts the videos under paths that an AV1 run would convert again.
+func (a *App) countHEVC(paths []string) int {
+	store, done, err := a.borrowStoreForWeb()
+	if err != nil {
+		a.log.Warnf("Cannot look for earlier H.265 conversions: %v", err)
+		return 0
 	}
-
-	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprint(os.Stderr, i18n.T("VideoEncoder is currently set to \"auto\". Auto-detected best encoder: %s\n", bestEncoder))
-	fmt.Fprint(os.Stderr, i18n.T("Fixing \"video_encoder\": %q in your config file will speed up application startup on future runs.\n", bestEncoder))
-	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprint(os.Stderr, i18n.T("Save %q as your default video_encoder in %s? [Y/n] ", bestEncoder, filepath.Base(a.configFilePath)))
-
-	scanner := bufio.NewScanner(os.Stdin)
-	if !scanner.Scan() {
-		return
+	if done != nil {
+		defer done()
 	}
-	answer := strings.TrimSpace(strings.ToLower(scanner.Text()))
-	if answer == "" || answer == "y" || answer == "yes" {
-		a.config.VideoEncoder = bestEncoder
-		if err := cfgpkg.SaveConfig(a.configFilePath, a.config); err != nil {
-			a.log.Warnf("Failed to update config file: %v", err)
-		} else {
-			a.log.Infof("Saved video_encoder: %s to %s", bestEncoder, a.configFilePath)
-		}
+	n, err := database.CountKeptHEVC(context.Background(), store, paths)
+	if err != nil {
+		a.log.Warnf("Cannot look for earlier H.265 conversions: %v", err)
 	}
+	return n
 }
 
 func (a *App) confirmCPUFallback(cpuEncoderName string) error {
@@ -1181,6 +1190,14 @@ func (a *App) replaceFailedEncoder(ffmpegExe string, failed map[string]bool) {
 		a.bestAV1Encoder = next.Name()
 	} else {
 		a.bestHEVCEncoder = next.Name()
+	}
+	// AV1 was only chosen because a card does it: without one, go back to HEVC.
+	if a.autoFormat && codec == encoder.CodecAV1 && encoder.IsCPU(next) {
+		if hevc, ok := a.encoderRegistry.Get(a.bestHEVCEncoder); ok {
+			next = hevc
+			a.selectedEncoder = next
+			a.config.VideoEncoder = next.Name()
+		}
 	}
 	a.config.MaxParallelJobs = recommendedParallelForEncoder(cache, a.hardware, next.Name(), 1)
 

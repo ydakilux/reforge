@@ -133,6 +133,25 @@ func (m setupModel) updateStepCodec(msg tea.KeyMsg) (setupModel, tea.Cmd) {
 	return m, nil
 }
 
+func (m setupModel) updateStepRedoHEVC(msg tea.KeyMsg) (setupModel, tea.Cmd) {
+	key, moved := m.moveYesNo(strings.ToLower(msg.String()))
+	if moved {
+		return m, nil
+	}
+	switch key {
+	case "y":
+		m.answers.CodecFamily, m.answers.KeepHEVC = "av1", false
+		return m.advanceAndReturn()
+	case "n":
+		m.answers.CodecFamily, m.answers.KeepHEVC = "hevc", true
+		return m.advanceAndReturn()
+	case "ctrl+c", "esc":
+		m.answers.Cancelled = true
+		m.step = stepDone
+	}
+	return m, nil
+}
+
 func (m setupModel) updateStepQualityPreset(msg tea.KeyMsg) (setupModel, tea.Cmd) {
 	opts := m.availablePresetOptions()
 	switch strings.ToLower(msg.String()) {
@@ -532,6 +551,9 @@ func (m setupModel) updateStepFolder(msg tea.Msg) (setupModel, tea.Cmd) {
 		case "c":
 			if len(m.selectedPaths) > 0 {
 				m.scan = scanPaths(m.selectedPaths, m.opts.VideoExtensions)
+				if m.opts.CountHEVC != nil {
+					m.opts.HEVCDone = m.opts.CountHEVC(m.selectedPaths)
+				}
 				m.advance() // → stepConfirm
 				return m, nil
 			}

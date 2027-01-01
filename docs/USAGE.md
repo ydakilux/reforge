@@ -117,7 +117,7 @@ reforge.exe [flags] <directory>
 |------|---------|-------------|
 | `--config` | `reforge.json` | Path to config file |
 | `--dry-run` | `false` | Preview mode, no actual conversion |
-| `--encoder` | `auto` | Encoder: `auto`, `auto_av1`, `hevc_nvenc`, `hevc_amf`, `hevc_qsv`, `libx265`, `av1_nvenc`, `av1_amf`, `av1_qsv`, `libsvtav1` |
+| `--encoder` | `auto` | Encoder: `auto` (best format for this PC), `auto_hevc`, `auto_av1`, `hevc_nvenc`, `hevc_amf`, `hevc_qsv`, `libx265`, `av1_nvenc`, `av1_amf`, `av1_qsv`, `libsvtav1` |
 | `--preset` | *(config)* | Quality preset: `auto_vmaf`, `high_quality`, `balanced`, `space_saver` |
 | `--auto-crf` | `false` | Shortcut for `--preset auto_vmaf` (per-file VMAF binary search) |
 | `--target-vmaf` | `95.0` | Target VMAF score when using `--auto-crf` / `auto_vmaf` |

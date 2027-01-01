@@ -17,7 +17,7 @@ import (
 // Returned as a fresh slice so callers cannot mutate the canonical list.
 func ValidEncoders() []string {
 	return []string{
-		"auto", "auto_av1",
+		"auto", "auto_hevc", "auto_av1",
 		"hevc_nvenc", "hevc_amf", "hevc_qsv", "libx265",
 		"av1_nvenc", "av1_amf", "av1_qsv", "libsvtav1",
 	}

@@ -222,6 +222,10 @@ type Store interface {
 	AddOwnOutput(ctx context.Context, fileHash string) error
 	IsOwnOutput(ctx context.Context, fileHash string) (bool, error)
 
+	// GetKeptHEVC lists the originals whose kept copy is HEVC and that were
+	// never tried with AV1: a run to AV1 converts them again.
+	GetKeptHEVC(ctx context.Context) ([]SourceFile, error)
+
 	Close() error
 	GetStats(ctx context.Context, driveRoot string) (*Stats, error)
 	GetErrors(ctx context.Context, driveRoot, pathFilter string) ([]ErrorRecord, error)

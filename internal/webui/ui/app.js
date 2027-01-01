@@ -71,7 +71,12 @@ function fmtCodec(raw) {
     h264: 'H.264', hevc: 'H.265', h265: 'H.265', av1: 'AV1', mpeg2video: 'MPEG-2', mpeg4: 'MPEG-4', vp9: 'VP9'};
   return known[s.toLowerCase()] || s.toUpperCase();
 }
-const encoderFamily = enc => /av1/i.test(enc || '') ? 'av1' : 'hevc';
+// "auto" is AV1 when the graphics card makes it, as resolveEncoder in the program.
+function encoderFamily(enc) {
+  const gpu = (latestSnap && latestSnap.capabilities || {}).bestAv1;
+  if (!enc || enc === 'auto') enc = gpu === 'libsvtav1' ? '' : gpu;
+  return /av1/i.test(enc || '') ? 'av1' : 'hevc';
+}
 const familyName = fam => fam === 'av1' ? 'AV1' : 'H.265';
 
 // noteLabel names a result code of the database, such as low_quality. A code
@@ -790,11 +795,15 @@ function renderLaunchChoices() {
   const enc = $('cfgEncoder').value;
   check('[data-act="codec"]', b => b.dataset.codec === encoderFamily(enc));
   check('[data-act="preset"]', b => b.dataset.preset === launchPreset);
-  $('fieldFilmGrain').hidden = enc !== 'libsvtav1' && enc !== 'auto_av1';
   const caps = (latestSnap && latestSnap.capabilities) || {};
+  $('fieldFilmGrain').hidden = enc !== 'libsvtav1' && !(enc === 'auto_av1' && caps.bestAv1 === 'libsvtav1');
   const how = e => !e ? '' : t(/^lib/.test(e) ? 'codec_cpu' : 'codec_gpu');
   setText($('bestHevc'), how(caps.bestHevc));
   setText($('bestAv1'), how(caps.bestAv1));
+
+  const redo = encoderFamily(enc) === 'av1' && !$('cfgBypass').checked && !$('cfgRetryRejected').checked ? hevcDone : 0;
+  $('redoNote').hidden = !redo;
+  if (redo) setText($('redoNote'), tn('redo_hevc', redo));
 
   const s = latestSnap;
   const banner = $('launchBanner');
@@ -804,6 +813,19 @@ function renderLaunchChoices() {
   if (!banner.hidden) setText(banner, t(blocked ? 'launch_unavailable' : 'launch_busy'));
   btn.disabled = !s || blocked || !selectedPaths.length;
   setText(btn, t(isBusy() ? 'btn_enqueue' : $('cfgDryRun').checked ? 'btn_simulate' : 'btn_start'));
+}
+
+// The videos of the chosen folders that are H.265 already: AV1 redoes them.
+let hevcDone = 0;
+async function countHevcDone() {
+  const asked = selectedPaths;
+  let n = 0;
+  if (asked.length) {
+    try { n = (await (await apiFetch('./api/runs/check', post({paths: asked}))).json()).hevcDone || 0; } catch (e) { /* only a hint */ }
+  }
+  if (asked !== selectedPaths) return; // other folders were chosen meanwhile
+  hevcDone = n;
+  renderLaunchChoices();
 }
 
 async function browsePath(path) {
@@ -857,12 +879,15 @@ function renderSelectedPaths() {
   $('btnBrowse').classList.toggle('btn-go', !n);
   setText($('btnPicked'), n ? t('btn_picked').replace('{n}', num(n)) : t('btn_close'));
   renderRecentFolders();
+  if (checkedPaths !== selectedPaths) { checkedPaths = selectedPaths; countHevcDone(); }
 }
+let checkedPaths = null;
 
 // A retry handles the rejected files only, whatever their codec: the options
 // that widen the selection do not apply to it.
 function onRetryRejected() {
   ['cfgForceHevc', 'cfgForceAv1', 'cfgBypass'].forEach(id => { $(id).disabled = $('cfgRetryRejected').checked; });
+  renderLaunchChoices();
 }
 
 async function startRun() {
@@ -1610,7 +1635,7 @@ const actions = {
   addOpen: () => { if (dirListing) togglePath(dirListing.path); },
   togglePath: el => togglePath(el.dataset.path),
   codec: el => {
-    if (encoderFamily($('cfgEncoder').value) !== el.dataset.codec) $('cfgEncoder').value = el.dataset.codec === 'av1' ? 'auto_av1' : 'auto';
+    if (encoderFamily($('cfgEncoder').value) !== el.dataset.codec) $('cfgEncoder').value = el.dataset.codec === 'av1' ? 'auto_av1' : 'auto_hevc';
     renderLaunchChoices();
   },
   preset: el => { launchPreset = el.dataset.preset; renderLaunchChoices(); },

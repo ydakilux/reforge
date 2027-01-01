@@ -18,6 +18,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Light and dark themes in the web interface and in the terminal. Both follow the device; the web interface also lets you choose in **Settings**.
 
 ### Changed
+- **The default format follows your graphics card**: AV1 if the card makes it, H.265 otherwise, in the web page, the terminal and with `--non-interactive`. A format that you saved stays. `auto_hevc` is the new name of the old `auto`. Videos that you converted to H.265 earlier are converted again to AV1: the web page shows how many, and the terminal asks first. See [Which format by default](ENCODERS.md#which-format-by-default).
+- The terminal no longer asks to write the encoder it found into `reforge.json`.
 - **New design for the web interface and the terminal**, made for phone, tablet and PC alike: large buttons, menu at the bottom on a phone and on the left on a PC, and one bar that shows what the run has converted, saved and still has to do.
 - **New names in the web interface**: New Run is now **Convert**, Runs History is **History**, Stats & Dashboard is **Stats**. The language choice moved to **Settings**.
 - **Stopping right now needs a one second press** on the web page, because the work on the current files is lost.
@@ -28,6 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - The web pages no longer load anything from the internet. The HTML file made by `reforge.exe dashboard` still does.
 
 ### Fixed
+- Saving a setting in the web page during a conversion no longer replaces the automatic choice of the encoder by the one in use.
 - If the port of the web interface is already in use, `reforge.exe serve` says so and how to solve it.
 
 ---

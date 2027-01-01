@@ -39,6 +39,8 @@ func (m setupModel) frame() string {
 		body = m.viewStepConfirm(w)
 	case stepCodec:
 		body = m.viewStepCodec(w)
+	case stepRedoHEVC:
+		body = m.viewStepRedoHEVC(w)
 	case stepQualityPreset:
 		body = m.viewStepQualityPreset(w)
 	case stepFilmGrain:
@@ -335,6 +337,14 @@ func (m setupModel) viewStepCodec(w int) string {
 		choices([]choice{{"1", "1  H.265 (HEVC)", hevc}, {"2", "2  AV1", av1}}, m.codecCursor, w)
 }
 
+func (m setupModel) viewStepRedoHEVC(w int) string {
+	text := i18n.T("%d of these videos are already converted to H.265. Convert them again to AV1?", m.opts.HEVCDone)
+	if m.opts.HEVCDone == 1 {
+		text = i18n.T("1 of these videos is already converted to H.265. Convert it again to AV1?")
+	}
+	return m.renderAnsweredAbove(w) + question(text, w) + choices(m.yesNoChoices(), m.yesNoAt(), w)
+}
+
 func (m setupModel) viewStepQualityPreset(w int) string {
 	var list []choice
 	for i, opt := range m.availablePresetOptions() {
@@ -356,6 +366,11 @@ func (m setupModel) viewStepFilmGrain(w int) string {
 func (m setupModel) yesNoChoices() []choice {
 	yes, no := i18n.T("Yes"), i18n.T("No")
 	switch m.step {
+	case stepRedoHEVC:
+		return []choice{
+			{"y", i18n.T("Yes, use AV1"), i18n.T("Smaller files, but it takes the time of a new conversion")},
+			{"n", i18n.T("No, use H.265"), i18n.T("Only the other videos are converted")},
+		}
 	case stepBypass:
 		return []choice{
 			{"y", yes, i18n.T("Convert them all again")},

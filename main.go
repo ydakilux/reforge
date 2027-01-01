@@ -78,7 +78,7 @@ func main() {
 		forceHevcFlag  = flag.Bool("force-hevc", false, "Re-compress files that are already H.265/HEVC")
 		forceAV1Flag   = flag.Bool("force-av1", false, "Re-compress files that are already AV1 (when targeting AV1)")
 		sameDrive      = flag.Bool("same-drive", false, "Write output to the same drive as the source (skip drive prompt)")
-		encoderFlag    = flag.String("encoder", "auto", "Video encoder (auto, auto_av1, hevc_nvenc, hevc_amf, hevc_qsv, libx265, av1_nvenc, av1_amf, av1_qsv, libsvtav1)")
+		encoderFlag    = flag.String("encoder", "auto", "Video encoder (auto: best format for this PC, auto_hevc, auto_av1, hevc_nvenc, hevc_amf, hevc_qsv, libx265, av1_nvenc, av1_amf, av1_qsv, libsvtav1)")
 		presetFlag     = flag.String("preset", "", "Quality preset (auto_vmaf, high_quality, balanced, space_saver)")
 		autoCRFFlag    = flag.Bool("auto-crf", false, "Use per-file VMAF binary search (shortcut for --preset auto_vmaf)")
 		targetVMAFFlag = flag.Float64("target-vmaf", 0, "Target VMAF score for Auto-CRF (default: 95.0)")

@@ -26,7 +26,7 @@ var (
 	).Replace(pageHTML)
 )
 
-const encoderOptions = `<option value="auto">H.265, auto</option><option value="auto_av1">AV1, auto</option>` +
+const encoderOptions = `<option value="auto" data-i18n="enc_auto"></option><option value="auto_hevc">H.265, auto</option><option value="auto_av1">AV1, auto</option>` +
 	`<option value="av1_nvenc">AV1 NVIDIA (av1_nvenc)</option><option value="av1_amf">AV1 AMD (av1_amf)</option>` +
 	`<option value="av1_qsv">AV1 Intel (av1_qsv)</option><option value="libsvtav1">AV1 CPU (libsvtav1)</option>` +
 	`<option value="hevc_nvenc">H.265 NVIDIA (hevc_nvenc)</option><option value="hevc_amf">H.265 AMD (hevc_amf)</option>` +

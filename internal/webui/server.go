@@ -231,6 +231,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	mux.HandleFunc("/api/queue", s.requireAuth(s.handleQueue))
 	mux.HandleFunc("/api/queue/remove", s.requireAuth(s.handleQueueRemove))
 	mux.HandleFunc("/api/runs/start", s.requireAuth(s.handleStartRun))
+	mux.HandleFunc("/api/runs/check", s.requireAuth(s.handleCheckRun))
 	mux.HandleFunc("/api/runs", s.requireAuth(s.handleRuns))
 	mux.HandleFunc("/api/runs/", s.requireAuth(s.handleRunFiles))
 	mux.HandleFunc("/api/dashboard", s.requireAuth(s.handleDashboard))
@@ -950,6 +951,36 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, data)
 	})
+}
+
+// handleCheckRun counts the videos in the chosen folders that were converted to
+// HEVC earlier. A run to AV1 converts them again, which the page tells.
+func (s *Server) handleCheckRun(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, i18n.T("POST required"))
+		return
+	}
+	var req struct {
+		Paths []string `json:"paths"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, i18n.T("invalid JSON"))
+		return
+	}
+	store, done, err := s.cfg.StoreProvider()
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if done != nil {
+		defer done()
+	}
+	n, err := database.CountKeptHEVC(r.Context(), store, req.Paths)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"hevcDone": n})
 }
 
 func (s *Server) handleDrives(w http.ResponseWriter, _ *http.Request) {

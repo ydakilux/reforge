@@ -211,8 +211,7 @@ var french = map[string]string{
 	"Converted to":     "Converti en",
 	"Files:      %d\n": "Fichiers:   %d\n",
 
-	"Fixed low CRF/CQ prioritizing visual transparency":                                                    "CRF/CQ bas et fixe, priorité à la qualité visuelle",
-	"Fixing \"video_encoder\": %q in your config file will speed up application startup on future runs.\n": "Fixer \"video_encoder\": %q dans la configuration accélérera les prochains démarrages.\n",
+	"Fixed low CRF/CQ prioritizing visual transparency": "CRF/CQ bas et fixe, priorité à la qualité visuelle",
 
 	"Format Breakdown":          "Formats",
 	"GET or POST required":      "GET ou POST requis",
@@ -278,7 +277,6 @@ var french = map[string]string{
 	"Remaining":                                                 "Restant",
 	"Remote conversion cancelled.":                              "Conversion à distance annulée.",
 	"Resolution mismatch for %s: source %dx%d -> encoded %dx%d": "Résolution différente pour %s : source %dx%d -> encodé %dx%d",
-	"Save %q as your default video_encoder in %s? [Y/n] ":       "Enregistrer %q comme video_encoder par défaut dans %s ? [Y/n] ",
 
 	"Saved":                        "Gagné",
 	"Saved:          %s  (%.1f%%)": "Gain:           %s  (%.1f%%)",
@@ -341,9 +339,8 @@ var french = map[string]string{
 	"Verifying VMAF %d/%d…": "Vérification VMAF %d/%d…",
 	"Verifying quality…":    "Vérification de la qualité…",
 
-	"VideoEncoder is currently set to \"auto\". Auto-detected best encoder: %s\n": "VideoEncoder est réglé sur « auto ». Meilleur encodeur détecté : %s\n",
-	"Waiting for active Web UI batch to finish before shutting down...":           "Attente de la fin du lot lancé depuis l'interface Web avant de quitter...",
-	"Warning: %v; this PIN is valid until the server stops\n":                     "Attention : %v ; ce PIN est valable jusqu'à l'arrêt du serveur\n",
+	"Waiting for active Web UI batch to finish before shutting down...": "Attente de la fin du lot lancé depuis l'interface Web avant de quitter...",
+	"Warning: %v; this PIN is valid until the server stops\n":           "Attention : %v ; ce PIN est valable jusqu'à l'arrêt du serveur\n",
 
 	"Yes":                               "Oui",
 	"[%d/%d] Converting: %s (%dp)\n":    "[%d/%d] Conversion : %s (%dp)\n",
@@ -641,4 +638,11 @@ var french = map[string]string{
 	"balanced":                                         "équilibrée",
 	"compact":                                          "compacte",
 	"high quality":                                     "haute qualité",
+	"%d of these videos are already converted to H.265. Convert them again to AV1?": "%d de ces vidéos sont déjà converties en H.265. Les reconvertir en AV1 ?",
+	"1 of these videos is already converted to H.265. Convert it again to AV1?":     "1 de ces vidéos est déjà convertie en H.265. La reconvertir en AV1 ?",
+	"No, use H.265":                                            "Non, en H.265",
+	"Only the other videos are converted":                      "Seules les autres vidéos sont converties",
+	"Smaller files, but it takes the time of a new conversion": "Fichiers plus petits, mais c'est le temps d'une nouvelle conversion",
+	"Videos already converted to H.265 that are converted again to AV1: %d. Use --encoder auto_hevc to leave them.": "Vidéos déjà converties en H.265 et reconverties en AV1 : %d. Utilisez --encoder auto_hevc pour les laisser.",
+	"Yes, use AV1": "Oui, en AV1",
 }

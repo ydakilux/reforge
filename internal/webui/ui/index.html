@@ -172,6 +172,8 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
         <button class="choice" role="radio" data-act="codec" data-codec="av1"><b>AV1</b><span data-i18n="codec_av1_sub"></span><small id="bestAv1"></small></button>
       </div>
 
+      <p class="note" id="redoNote" role="status" hidden></p>
+
       <h2 data-i18n="launch_quality"></h2>
       <div class="choices two" role="radiogroup" id="presetChoice" data-i18n-aria-label="launch_quality">
         <button class="choice" role="radio" data-act="preset" data-preset="auto_vmaf"><b data-i18n="preset_auto_vmaf"></b><span data-i18n="preset_auto_vmaf_sub"></span></button>

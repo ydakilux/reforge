@@ -88,6 +88,12 @@ type SetupOptions struct {
 	// Case-insensitive.  Empty = count all files.
 	VideoExtensions []string
 
+	// CountHEVC counts the videos under paths that an AV1 run converts again
+	// because they were converted to HEVC; nil to not ask. HEVCDone is that
+	// count for the paths of the command line.
+	CountHEVC func(paths []string) int
+	HEVCDone  int
+
 	// Each "Need*" flag = true means the question must be asked.
 	// The corresponding "Default*" value is shown as the pre-filled suggestion.
 	NeedCodec            bool
@@ -123,6 +129,7 @@ type SetupOptions struct {
 type SetupAnswers struct {
 	Paths           []string // selected folders/files; nil when NeedFolder was false
 	CodecFamily     string   // "" = unchanged, "hevc" or "av1"
+	KeepHEVC        bool     // H.265 was chosen to leave the videos that are H.265 already
 	QualityPreset   string   // "" = unchanged, "auto_vmaf", "high_quality", "balanced", "space_saver"
 	FilmGrain       int
 	FilmGrainChosen bool
@@ -143,6 +150,7 @@ const (
 	stepFolder                         // directory picker (multi-select)
 	stepConfirm                        // preview: dir/file counts before proceeding
 	stepCodec                          // HEVC vs AV1 selector
+	stepRedoHEVC                       // AV1 converts again what is H.265 already
 	stepQualityPreset                  // Auto-VMAF / High Quality / Balanced / Space Saver
 	stepFilmGrain                      // SVT-AV1 film grain synthesis selector (0 / 6 / 10)
 	stepBypass
@@ -318,6 +326,10 @@ func (m *setupModel) nextStepAfter(s setupStep) setupStep {
 			if m.opts.NeedCodec {
 				return next
 			}
+		case stepRedoHEVC:
+			if m.opts.CountHEVC != nil && m.opts.HEVCDone > 0 && (m.activeCodecFamily() == "av1" || m.answers.KeepHEVC) {
+				return next
+			}
 		case stepQualityPreset:
 			if m.opts.NeedQualityPreset {
 				return next
@@ -418,6 +430,8 @@ func (m setupModel) update(msg tea.Msg) (setupModel, tea.Cmd) {
 			return m.updateStepConfirm(msg)
 		case stepCodec:
 			return m.updateStepCodec(msg)
+		case stepRedoHEVC:
+			return m.updateStepRedoHEVC(msg)
 		case stepQualityPreset:
 			return m.updateStepQualityPreset(msg)
 		case stepFilmGrain:

@@ -6,6 +6,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/ydakilux/reforge/internal/theme"
 )
 
 // TestSetupStepsFitTheTerminal draws every question on small and large screens.
@@ -39,5 +41,24 @@ func TestSetupGoesBackToThePreviousQuestion(t *testing.T) {
 	m, _ = m.update(tea.KeyMsg{Type: tea.KeyShiftTab})
 	if got := m.step; got != first {
 		t.Errorf("step = %d after going back, want %d", got, first)
+	}
+}
+
+func TestSetupAsksBeforeConvertingHEVCAgain(t *testing.T) {
+	count := func([]string) int { return 3 }
+	opts := SetupOptions{DefaultCodec: "av1", CountHEVC: count, HEVCDone: 3, NeedOutputDrive: true}
+	for key, want := range map[string]string{"y": "av1", "n": "hevc", "enter": "hevc"} {
+		m := newSetupModel(opts)
+		if m.step != stepRedoHEVC {
+			t.Fatalf("step = %d, want the question about H.265 (%d)", m.step, stepRedoHEVC)
+		}
+		m, _ = m.update(theme.KeyMsg(key))
+		if m.answers.CodecFamily != want || m.step != stepOutputDrive {
+			t.Errorf("%s: codec %q and step %d, want %q and %d", key, m.answers.CodecFamily, m.step, want, stepOutputDrive)
+		}
+	}
+	opts.DefaultCodec = "hevc"
+	if m := newSetupModel(opts); m.step != stepOutputDrive {
+		t.Errorf("with H.265, step = %d, want no question", m.step)
 	}
 }
