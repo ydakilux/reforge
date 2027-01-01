@@ -74,9 +74,6 @@ go test -race ./...
 # Benchmark tests
 go test -bench=. ./...
 
-# Run tests with timeout
-go test -timeout 30s ./...
-
 # Makefile shortcuts
 make test           # go test ./... -count=1 -timeout 120s
 make test-short     # go test -short ./... (skips integration tests)
@@ -94,9 +91,6 @@ go vet ./...
 
 # Install and run golangci-lint (recommended)
 golangci-lint run
-
-# Check for suspicious constructs
-go vet ./...
 
 # Use staticcheck if installed
 staticcheck ./...
@@ -124,25 +118,10 @@ import (
 )
 ```
 
-### Naming Conventions
-- **Variables**: camelCase (`fileHash`, `driveRoot`, `totalDuration`)
-- **Constants**: PascalCase or UPPER_SNAKE_CASE (`MaxQueueSize`, `DEFAULT_CHUNK_SIZE`)
-- **Functions**: camelCase for private, PascalCase for exported (`getFileHash`, `ProcessConversion`)
-- **Structs**: PascalCase (`Config`, `Converter`, `VideoInfo`)
-- **Interfaces**: PascalCase ending in -er when possible (`Reader`, `Converter`, `Hook`)
-- **Acronyms**: Maintain case consistency (URL, ID, JSON, HTTP not Url, Id, Json, Http)
-
-### Types & Struct Tags
-- Use struct tags for JSON marshaling: `json:"field_name,omitempty"`
-- Define custom types for clarity: `type Record struct { ... }`
-- Use pointers for large structs passed to functions
-- Embed interfaces when appropriate
-- Document exported types with comments starting with the type name
-
 ### Error Handling
 - ALWAYS check errors immediately after function calls
 - Use `fmt.Errorf` with `%w` to wrap errors for context
-- Log errors before returning them: `log.Errorf("Failed to X: %v", err)`
+- Return a wrapped error and let the caller log it; log where the error is handled, not at every level
 - Return errors as last return value: `func foo() (string, error)`
 - Use early returns for error conditions
 - Never ignore errors with `_` unless explicitly documented why
@@ -151,7 +130,6 @@ import (
 // Good
 info, err := os.Stat(filePath)
 if err != nil {
-	log.Errorf("Failed to stat file %s: %v", filePath, err)
 	return "", fmt.Errorf("stat failed: %w", err)
 }
 
@@ -159,28 +137,12 @@ if err != nil {
 info, _ := os.Stat(filePath)
 ```
 
-### Concurrency Patterns
-- Use sync.Mutex for protecting shared state
-- Prefer channels for goroutine communication
-- Close channels when done producing: `defer close(jobQueue)`
-- Use sync.WaitGroup for coordinating goroutine completion
-- Document thread-safety requirements in comments
-- Avoid goroutine leaks - ensure all goroutines can exit
-
 ### Logging Standards
-- Use logrus logger from global `log` variable
+- Use the `*logrus.Logger` passed in as a parameter or struct field; there is no global logger
 - Log levels: Debug, Info, Warn, Error, Fatal
 - Include context in log messages: file paths, sizes, percentages
-- Format: `log.Infof("SUCCESS: %s -> %s (%.1f%% reduction)", src, dst, pct)`
+- Messages the user sees go through `i18n.T`: `c.Log.Info(i18n.T("Conversion cancelled: %s", fileName))`. Technical start-up logs stay in plain English
 - Use structured logging with fields when appropriate
-
-### Function Design
-- Keep functions focused on a single responsibility
-- Limit function length to ~50 lines when possible
-- Use descriptive parameter names: `func getFileHash(filePath string, partial bool)`
-- Document exported functions with comments starting with function name
-- Return early for error conditions
-- Avoid deeply nested conditionals
 
 ### Context & Timeouts
 - Use context.WithTimeout for external command execution
@@ -194,7 +156,6 @@ info, _ := os.Stat(filePath)
 - Handle Windows paths correctly: `filepath.VolumeName()`, backslashes
 - Create directories with os.MkdirAll before writing files
 - Atomic file writes: write to .tmp then rename with os.Rename
-- Use forward slashes (/) in go.mod and import paths
 
 ### Configuration
 - Load config from JSON with defaults
@@ -202,13 +163,6 @@ info, _ := os.Stat(filePath)
 - Validate configuration after loading
 - Use struct tags for JSON field mapping
 - Create default config with proper indentation if missing
-
-### Comments
-- Comment exported functions, types, and constants
-- Use TODO comments for future improvements: `// TODO: implement retry logic`
-- Explain WHY, not WHAT, for complex logic
-- Keep comments concise and up-to-date
-- Use godoc format for package documentation
 
 ### Command Execution
 - Use exec.CommandContext for timeouts
@@ -232,15 +186,16 @@ info, _ := os.Stat(filePath)
 
 ### FFmpeg Integration
 - Parse progress via stdout: `out_time_ms`, `out_time_us`, `out_time`
-- Report progress every 5% increment
+- Report progress each time the whole percentage changes, at most every 500 ms
 - Use flags: `-hide_banner`, `-y`, `-nostats`, `-progress pipe:1`
 - Container format: MKV sources stay MKV, other sources become MP4 with `-movflags +faststart`
 - Quality parameter: each encoder in `internal/encoder` builds its own (`-crf` for libx265 and libsvtav1, `-cq` for NVENC, `-qp_i`/`-qp_p` for AMF, `-global_quality` for QSV)
 
 ### Output Organization
-- Final location: `<Drive>\REFORGED\<ParentFolder>\<filename>.mp4` (or `.mkv`)
-- Temp location: `<Drive>\REFORGED\_TEMP\<ParentFolder>\__tmp__<hash8>.mp4`
-- Sanitize folder names: replace `[\/:*?"<>|]` with `_`
+- `<Drive>` is the output drive the user chose, otherwise the drive of the source; `<Folders>` is the path from the dropped folder onwards
+- Final location: `<Drive>\REFORGED\<Folders>\<filename>.mp4` (or `.mkv`)
+- Temp location: `<Drive>\REFORGED\_TEMP\<Folders>\__tmp__<hash8>_<file number>.mp4` (or `.mkv`); `temp_directory` in the config replaces `<Drive>\REFORGED\_TEMP`
+- Sanitize each folder name: replace `:*?"<>|` with `_` and keep the path separators
 - Handle duplicate filenames by appending hash
 
 ### Seq Logging
@@ -248,6 +203,10 @@ info, _ := os.Stat(filePath)
 - Sends JSON events to Seq server via HTTP POST
 - Uses X-Seq-ApiKey header when API key provided
 - Gracefully continues if Seq is unavailable
+
+### Languages
+- The interface is in English and French. Every new user text needs both: `internal/i18n/french.go` for Go, the `I18N` dictionaries for the web page. Tests fail when one is missing
+- `--help` stays in English
 
 ### Terminal and Web UI
 - While the terminal UI runs, it owns the terminal: never write to stdout/stderr or read stdin; use the logger
@@ -264,19 +223,6 @@ info, _ := os.Stat(filePath)
 - Validate output path construction on Windows
 - Test drive root detection with filepath.VolumeName
 
-## Common Pitfalls to Avoid
-
-1. Don't use string concatenation for paths (use filepath.Join)
-2. Don't ignore errors from os.Stat, os.Remove, os.Rename
-3. Don't forget to close channels after producer finishes
-4. Don't block on channel sends without proper buffering
-5. Don't use defer in long-running loops (resource leaks)
-6. Don't hardcode backslashes in go.mod (use forward slashes)
-7. Don't forget context cancellation (defer cancel())
-8. Don't use absolute paths in go.mod - package paths use forward slashes
-9. Don't forget to run `go mod tidy` after changing dependencies
-10. Don't assume paths - resolve executables via PATH if not found
-
 ## Windows-Specific Notes
 
 - Drive roots use backslashes: `D:\`
@@ -284,4 +230,4 @@ info, _ := os.Stat(filePath)
 - Use `cmd /c start "" "<folder>"` to open folders in Explorer
 - Executable names include .exe extension
 - Config paths with backslashes must be escaped in JSON: `"ffmpeg\\bin\\ffmpeg.exe"`
-- **FFmpeg resolution**: `exec.LookPath("ffmpeg")` resolves to the real `ffmpeg.exe` on PATH (e.g. `C:\ProgramData\chocolatey\bin\ffmpeg.exe`). The legacy `ffmpeg.cmd` WSL wrapper has been removed. Integration tests use a `lookupExe` helper that prefers `.exe` over `.cmd` when both are on PATH.
+- **FFmpeg resolution**: `config.ResolveExecutable` uses the path from the config (relative paths start at the executable's folder), then PATH. Integration tests find FFmpeg with the `lookupExe` helpers
