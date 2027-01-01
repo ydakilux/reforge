@@ -143,7 +143,7 @@ func TestRenderAdvisorText_ConsistentEnglishAndExplicitUnits(t *testing.T) {
 	}
 
 	outSaved := renderAdvisorText(rep, `✓ Saved "Archive AV1" to reforge.json`)
-	if !strings.Contains(outSaved, "Press [Enter], [Esc], or [q] to return to the main menu.") {
-		t.Errorf("expected return-to-menu prompt after saving, got:\n%s", outSaved)
+	if !strings.HasSuffix(outSaved, "reforge.json\n") {
+		t.Errorf("expected the confirmation at the end after saving, got:\n%s", outSaved)
 	}
 }

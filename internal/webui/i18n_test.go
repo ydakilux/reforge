@@ -44,7 +44,7 @@ func TestPageTextsExistInBothLanguages(t *testing.T) {
 			t.Errorf("%s has no French text", key)
 		}
 	}
-	used := regexp.MustCompile(`\bt\('(\w+)'\)|data-i18n(?:-[a-z-]+)?="(\w+)"`)
+	used := regexp.MustCompile(`\btn?\('(\w+)'[,)]|data-i18n(?:-[a-z-]+)?="(\w+)"`)
 	for _, m := range used.FindAllStringSubmatch(webUIHTML, -1) {
 		if key := m[1] + m[2]; en[key] == "" {
 			t.Errorf("the page uses the unknown text %s", key)

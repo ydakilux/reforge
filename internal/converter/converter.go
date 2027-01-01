@@ -248,7 +248,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		caps := c.capabilities(ffmpegExe)
 		extEnc, isExt := activeEnc.(encoder.ExtendedEncoder)
 		if isExt && caps.HasVMAF && customQ <= 0 {
-			c.UI.SetJobStage(jobID, i18n.T("Auto-CRF · preparing…"), true)
+			c.UI.SetJobStage(jobID, i18n.T("Finding the best setting…"), true)
 			var keepOnGPU func(qualityArgs []string) (decodeArgs, encodeArgs []string)
 			if !c.Config.DisableHWDecode && canKeepFramesOnGPU(encoderName, job.VideoInfo, job.FilePath) {
 				keepOnGPU = func(qualityArgs []string) ([]string, []string) {

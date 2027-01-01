@@ -8,6 +8,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **The web interface can be installed on the home screen** of a phone or tablet and opens like an app.
+- **Recent folders** on the **Convert** and **Live** pages, to convert a folder again in two touches.
+- **Undo** after removing something from the queue, and swipe to the left to remove a file on a phone.
+- **Keep going anyway** when the run is paused because the PC is in use.
+- **Mouse and touch in the terminal**: every button, menu entry and list line can be clicked.
+- Light and dark themes in the web interface and in the terminal. Both follow the device; the web interface also lets you choose in **Settings**.
+
+### Changed
+- **New design for the web interface and the terminal**, made for phone, tablet and PC alike: large buttons, menu at the bottom on a phone and on the left on a PC, and one bar that shows what the run has converted, saved and still has to do.
+- **New names in the web interface**: New Run is now **Convert**, Runs History is **History**, Stats & Dashboard is **Stats**. The language choice moved to **Settings**.
+- **Stopping right now needs a one second press** on the web page, because the work on the current files is lost.
+- **The terminal shows the result of each file** during a run instead of the technical log. `l` shows the log.
+- **The main menu is shorter**, so the numbers of its entries changed. **Stats** now contains the formats, the rejected files and the errors.
+- In the setup questions of the terminal you can go back to the previous one.
+- Sizes are written in Go and Mo in French.
+- The web pages no longer load anything from the internet. The HTML file made by `reforge.exe dashboard` still does.
+
+### Fixed
+- If the port of the web interface is already in use, `reforge.exe serve` says so and how to solve it.
+
 ---
 
 ## [0.19.0] - 2026-12-31

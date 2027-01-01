@@ -2,368 +2,492 @@ package tui
 
 import (
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/i18n"
+	"github.com/ydakilux/reforge/internal/theme"
 )
+
+// folderChrome counts the lines around the folder list: header, steps, blank,
+// question, current folder, and the blank before the buttons.
+const folderChrome = 7
+
+var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
+func (m setupModel) innerWidth() int { return max(20, m.width-2) }
+
+func (m setupModel) view() string { return theme.Strip(m.frame()) }
+
+// frame draws the screen with the marks of what can be pressed.
+func (m setupModel) frame() string {
+	w := m.innerWidth()
+	header := theme.Spread(theme.Brand.Render("Reforge"), theme.Muted.Render(m.stepCount()), w) + "\n" + m.stepBar(w) + "\n"
+	var body string
+	switch m.step {
+	case stepStartup:
+		body = m.viewStepStartup()
+	case stepFolder:
+		body = m.viewStepFolder(w)
+	case stepConfirm:
+		body = m.viewStepConfirm(w)
+	case stepCodec:
+		body = m.viewStepCodec(w)
+	case stepQualityPreset:
+		body = m.viewStepQualityPreset(w)
+	case stepFilmGrain:
+		body = m.viewStepFilmGrain(w)
+	case stepBypass, stepForceHevc:
+		body = m.viewStepYesNo(w)
+	case stepParallelJobs:
+		body = m.viewStepParallelJobs(w)
+	case stepOutputDrive:
+		body = m.viewStepOutputDrive(w)
+	case stepDriveSpaceWarn:
+		body = m.viewStepDriveSpaceWarn(w)
+	}
+	return indent(theme.Page(header, body, "\n"+m.footer(w), w, max(1, m.height)))
+}
+
+// ── Where the user is ────────────────────────────────────────────────────────
+
+// steps lists the questions of this setup, as far as they are known.
+func (m setupModel) steps() []setupStep {
+	m.spaceRisks = nil
+	var out []setupStep
+	for s := stepStartup; ; {
+		if s = m.nextStepAfter(s); s == stepDone {
+			return out
+		}
+		out = append(out, s)
+	}
+}
+
+func (m setupModel) stepAt() (at, total int) {
+	all := m.steps()
+	for i, s := range all {
+		if s <= m.step {
+			at = i + 1
+		}
+	}
+	return at, len(all)
+}
+
+func (m setupModel) stepCount() string {
+	at, total := m.stepAt()
+	if m.step == stepStartup || total == 0 {
+		return ""
+	}
+	return i18n.T("Step %d of %d", at, total)
+}
+
+func (m setupModel) stepBar(w int) string {
+	at, total := m.stepAt()
+	if m.step == stepStartup || total == 0 {
+		return theme.Temper(0, w)
+	}
+	return theme.Temper(at*100/total, w)
+}
+
+// ── Buttons ──────────────────────────────────────────────────────────────────
+
+func (m setupModel) footer(w int) string { return theme.Bar(w, m.height, m.buttons()...) }
+
+func (m setupModel) buttons() []theme.Button {
+	cancel := theme.Button{Key: "esc", Label: i18n.T("Cancel")}
+	next := theme.Button{Key: "enter", Label: i18n.T("Continue"), Primary: true}
+	var out []theme.Button
+	if len(m.past) > 0 && !m.fpGotoOverlay && !m.fpDriveOverlay {
+		out = append(out, theme.Button{Key: "shift+tab", Label: i18n.T("Back")})
+	}
+	switch m.step {
+	case stepStartup:
+		return []theme.Button{cancel}
+	case stepFolder:
+		if m.fpGotoOverlay || m.fpDriveOverlay {
+			return []theme.Button{{Key: "enter", Label: i18n.T("Open"), Primary: true}, {Key: "esc", Label: i18n.T("Back")}}
+		}
+		if n := len(m.selectedPaths); n > 0 {
+			out = append(out, theme.Button{Key: "c", Label: i18n.T("Continue (%d)", n), Primary: true})
+		} else {
+			out = append(out, theme.Button{Key: " ", Label: i18n.T("Choose")})
+		}
+		if len(m.opts.AvailableDrives) > 0 {
+			out = append(out, theme.Button{Key: "tab", Label: i18n.T("Drives")})
+		}
+		return append(out, theme.Button{Key: "ctrl+g", Label: i18n.T("Type a path")}, theme.Button{Key: "q", Label: i18n.T("Cancel")})
+	case stepDriveSpaceWarn:
+		if m.opts.NeedOutputDrive {
+			out = []theme.Button{{Key: "n", Label: i18n.T("Other drive")}}
+		}
+		return append(out, theme.Button{Key: "y", Label: i18n.T("Convert anyway"), Primary: true}, cancel)
+	case stepOutputDrive:
+		if m.driveYesAsked {
+			return append(out, next, theme.Button{Key: "esc", Label: i18n.T("Keep the source drive")})
+		}
+	}
+	return append(out, next, cancel)
+}
+
+// ── Lists of answers ─────────────────────────────────────────────────────────
+
+// choice is one answer. Its key answers at once, as a press on it does.
+type choice struct{ key, title, desc string }
+
+// choices draws the answers, with the description on a second line when the
+// screen is narrow.
+func choices(list []choice, cursor, w int) string {
+	titleW := 0
+	for _, c := range list {
+		titleW = max(titleW, lipgloss.Width(c.title))
+	}
+	var lines []string
+	for i, c := range list {
+		mark := "  "
+		if i == cursor {
+			mark = "▌ "
+		}
+		title := mark + c.title
+		if w >= 76 {
+			title += strings.Repeat(" ", titleW-lipgloss.Width(c.title)+3)
+			if i == cursor {
+				lines = append(lines, theme.Row("key:"+c.key, true, title+c.desc, w))
+			} else {
+				lines = append(lines, theme.Row("key:"+c.key, false, theme.Strong.Render(title)+theme.Muted.Render(c.desc), w))
+			}
+		} else {
+			style := theme.Strong
+			if i == cursor {
+				style = theme.Brand
+			}
+			lines = append(lines, theme.Row("key:"+c.key, i == cursor, style.Render(title), w))
+			for _, l := range strings.Split(lipgloss.NewStyle().Width(w-4).Render(c.desc), "\n") {
+				if c.desc != "" {
+					lines = append(lines, theme.KeyZone(c.key, theme.Muted.Render("  "+l)))
+				}
+			}
+		}
+		lines = append(lines, "")
+	}
+	return strings.Join(lines, "\n")
+}
+
+func question(text string, w int) string {
+	return theme.Strong.Width(w).Render(text) + "\n\n"
+}
+
+func hint(text string, w int) string { return theme.Muted.Width(w).Render(text) + "\n" }
+
+// ── Steps ────────────────────────────────────────────────────────────────────
 
 func (m setupModel) viewStepStartup() string {
 	var b strings.Builder
-	spinner := setupStyleSpinner.Render(spinnerFrames[m.startupTick%len(spinnerFrames)])
-	b.WriteString(spinner + "  " + setupStyleLabel.Render(i18n.T("Initialising…")) + "\n\n")
+	spinner := theme.Brand.Render(spinnerFrames[m.startupTick%len(spinnerFrames)])
+	b.WriteString(spinner + " " + theme.Strong.Render(i18n.T("Initialising…")) + "\n\n")
 	for i, line := range m.startupLines {
+		style := theme.Muted
 		if i == len(m.startupLines)-1 {
-			b.WriteString("  " + setupStyleStartupLine.Render(line) + "\n")
-		} else {
-			b.WriteString("  " + setupStyleStartupDim.Render(line) + "\n")
+			style = theme.Text
 		}
+		b.WriteString("  " + style.Render(line) + "\n")
 	}
-	b.WriteString("\n" + setupStyleHint.Render(i18n.T("  [Esc] cancel")) + "\n")
 	return b.String()
 }
 
 func (m setupModel) viewStepFolder(w int) string {
-	inner := w - 4
 	var b strings.Builder
-	b.WriteString(setupStyleLabel.Render(i18n.T("Select input folder")) + "\n")
 	if m.fpGotoOverlay {
-		hint := setupStyleHint.Render(i18n.T("[Enter] go   [Esc] cancel"))
-		b.WriteString(hint + "\n\n")
-		b.WriteString(setupStyleHint.Render(i18n.T("  Path: ")) + m.fpGotoInput.View() + "\n")
-	} else if m.fpDriveOverlay {
-		hint := setupStyleHint.Render(i18n.T("[↑/k][↓/j] navigate drives   [Enter] jump   [Tab/Esc] close"))
-		b.WriteString(hint + "\n")
-		b.WriteString(setupStyleCurrent.Render("  "+m.fp.CurrentDirectory) + "\n\n")
-		for i, d := range m.opts.AvailableDrives {
-			cursor := "  "
-			style := setupStyleDriveNormal
-			if i == m.fpDriveCursor {
-				cursor = setupStyleCursor.Render("❯ ")
-				style = setupStyleDriveSelected
-			}
-			b.WriteString(style.Render(truncate(cursor+d.Label, inner)) + "\n")
-		}
-	} else {
-		hint := setupStyleHint.Render(m.folderHint())
-		b.WriteString(hint + "\n")
-		b.WriteString(setupStyleCurrent.Render("  "+m.fp.CurrentDirectory) + "\n\n")
-		b.WriteString(m.renderFpWithScrollbar(inner))
-		if len(m.selectedPaths) > 0 {
-			_, selH := m.splitHeights()
-			itemRows := selH - 1
-			if itemRows < 1 {
-				itemRows = 1
-			}
-			paths := m.selectedPaths
-			if len(paths) > itemRows {
-				paths = paths[len(paths)-itemRows:]
-			}
-			b.WriteString("\n")
-			label := i18n.T("  Selected (%d)", len(m.selectedPaths))
-			if len(m.selectedPaths) > itemRows {
-				label += i18n.T("  [showing last %d]", itemRows)
-			}
-			b.WriteString(setupStyleLabel.Render(label+i18n.T("  [d] remove last  [c] Confirm")) + "\n")
-			for _, p := range paths {
-				b.WriteString(setupStyleAnswer.Render("  ✓ "+truncate(p, inner-4)) + "\n")
-			}
+		return question(i18n.T("Go to which folder?"), w) + m.fpGotoInput.View()
+	}
+	if m.fpDriveOverlay {
+		b.WriteString(question(i18n.T("Which drive?"), w))
+		b.WriteString(driveRows(m.opts.AvailableDrives, m.fpDriveCursor, 0, w))
+		return b.String()
+	}
+	b.WriteString(theme.Strong.Render(i18n.T("What do you want to convert?")) + "\n")
+	up := theme.KeyZone("left", lipgloss.NewStyle().Foreground(theme.Ink).Background(theme.Raise).Render(" ← "))
+	b.WriteString(up + " " + theme.Muted.Render(cutLeft(m.fp.CurrentDirectory, w-5)) + "\n\n")
+	b.WriteString(m.folderRows(w))
+	if n := len(m.selectedPaths); n > 0 {
+		_, rows := m.splitHeights()
+		b.WriteString(theme.Strong.Render(i18n.T("Chosen: %d", n)) + "\n")
+		for _, p := range m.selectedPaths[max(0, n-rows):] {
+			b.WriteString(theme.Zone("drop:"+p, theme.OK.Render("✓ "+cutLeft(p, w-6))+theme.Muted.Render("  ✕")) + "\n")
 		}
 	}
 	return b.String()
+}
+
+// folderRows draws the open folder. A press on the box chooses a folder, and a
+// press on its name opens it.
+func (m setupModel) folderRows(w int) string {
+	h := m.fp.Height
+	var b strings.Builder
+	for i := m.fpMin; i < m.fpMin+h; i++ {
+		if i < 0 || i >= len(m.fpFiles) {
+			if i == m.fpMin && len(m.fpFiles) == 0 {
+				b.WriteString(theme.Muted.Render(i18n.T("This folder is empty.")))
+			}
+			b.WriteString("\n")
+			continue
+		}
+		e := m.fpFiles[i]
+		box := "[ ] "
+		full := filepath.Join(m.fp.CurrentDirectory, e.Name())
+		chosen := slices.ContainsFunc(m.selectedPaths, func(p string) bool { return strings.EqualFold(p, full) })
+		if chosen {
+			box = "[✓] "
+		}
+		name, id := e.Name(), "file:"
+		if e.IsDir() {
+			name, id = name+" ›", "open:"
+		}
+		id += strconv.Itoa(i)
+		name = theme.Cut(name, w-7)
+		style := theme.Text
+		if !e.IsDir() {
+			style = theme.Muted
+		}
+		mark, boxStyle := "  ", theme.Muted
+		if chosen {
+			boxStyle = theme.OK
+		}
+		if i == m.fpCursor {
+			mark, style = "▌ ", theme.Selected
+			boxStyle = theme.Selected
+			name += strings.Repeat(" ", max(0, w-6-lipgloss.Width(name)))
+		}
+		b.WriteString(theme.Zone("pick:"+strconv.Itoa(i), boxStyle.Render(mark+box)) + theme.Zone(id, style.Render(name)) + "\n")
+	}
+	return b.String()
+}
+
+// pressed handles a press on a folder, a file or a chosen path.
+func (m setupModel) pressed(zone string) (setupModel, tea.Cmd) {
+	what, arg, _ := strings.Cut(zone, ":")
+	if what == "drop" {
+		m.selectedPaths = togglePath(slices.Clone(m.selectedPaths), arg)
+		m.syncFpHeight()
+		return m, nil
+	}
+	i, err := strconv.Atoi(arg)
+	if err != nil {
+		return m, nil
+	}
+	if what == "drive" {
+		if m.step == stepFolder {
+			m.fpDriveCursor = i
+		} else {
+			m.driveCursor = i
+		}
+		return m.update(theme.KeyMsg("enter"))
+	}
+	if i >= len(m.fpFiles) {
+		return m, nil
+	}
+	// The file picker keeps its own cursor: walk to the line that was pressed.
+	for m.fpCursor != i {
+		key := "down"
+		if m.fpCursor > i {
+			key = "up"
+		}
+		m, _ = m.updateStepFolder(theme.KeyMsg(key))
+	}
+	if what == "open" {
+		return m.updateStepFolder(theme.KeyMsg("right"))
+	}
+	return m.updateStepFolder(theme.KeyMsg(" "))
 }
 
 func (m setupModel) viewStepConfirm(w int) string {
-	inner := w - 4
 	var b strings.Builder
-	b.WriteString(setupStyleLabel.Render(i18n.T("Conversion overview")) + "\n\n")
-	b.WriteString(setupStyleHint.Render(i18n.T("  Directories : ")) +
-		setupStyleAnswer.Render(strconv.Itoa(m.scan.totalDirs)) + "\n")
-	b.WriteString(setupStyleHint.Render(i18n.T("  Video files : ")) +
-		setupStyleAnswer.Render(strconv.Itoa(m.scan.totalFiles)) + "\n\n")
-	b.WriteString(setupStyleLabel.Render(i18n.T("  Source paths:")) + "\n")
+	size := fileutil.FormatBytes(m.scan.totalSizeBytes)
+	text := i18n.T("%d videos to check, %s", m.scan.totalFiles, size)
+	if m.scan.totalFiles == 1 {
+		text = i18n.T("1 video to check, %s", size)
+	}
+	b.WriteString(question(text, w))
+	if m.scan.totalFiles == 0 {
+		b.WriteString(theme.Caution.Render(i18n.T("There is no video in these folders.")) + "\n\n")
+	}
 	for _, d := range m.scan.baseDirs {
-		b.WriteString(setupStyleAnswer.Render("    • "+truncate(d, inner-6)) + "\n")
+		b.WriteString(theme.OK.Render("✓ ") + theme.Text.Render(cutLeft(d, w-2)) + "\n")
 	}
-	b.WriteString("\n" + setupStyleHint.Render(i18n.T("  [Enter/Space] Start   [b/Backspace] Back   [q] Cancel")) + "\n")
+	b.WriteString("\n" + hint(i18n.T("The originals stay where they are. The new files go to a REFORGED folder."), w))
 	return b.String()
 }
 
-// folderHint lists the keys of the folder picker.
-func (m setupModel) folderHint() string {
-	tab := ""
-	if len(m.opts.AvailableDrives) > 0 {
-		tab = i18n.T("  [Tab] switch drive")
-	}
-	return i18n.T("[Space] toggle highlighted  [←/h] up  [→/l/Enter] open  [d] remove last  [q] cancel%s  [Ctrl+G] go to path", tab)
-}
-
-func (m setupModel) viewStepCodec() string {
-	var b strings.Builder
-	b.WriteString(m.renderAnsweredAbove())
-	b.WriteString(setupStyleLabel.Render(i18n.T("Select target video codec")) + "\n")
-	b.WriteString(setupStyleHint.Render(i18n.T("  [↑/k] [↓/j] navigate   [1-2 / Enter] confirm   [Esc] cancel")) + "\n\n")
-
-	hevcSub := i18n.T("Fast hardware/CPU encoding, universal compatibility")
+func (m setupModel) viewStepCodec(w int) string {
+	hevc, av1 := i18n.T("Plays everywhere, fast to convert"), i18n.T("Smaller files, for recent devices")
 	if m.opts.HEVCEncoderLabel != "" {
-		hevcSub = i18n.T("Encoder: %s  —  fast encoding, universal compatibility", m.opts.HEVCEncoderLabel)
+		hevc += " (" + m.opts.HEVCEncoderLabel + ")"
 	}
-	av1Sub := i18n.T("Maximum space savings (25–35% smaller at identical quality)")
 	if m.opts.AV1EncoderLabel != "" {
-		av1Sub = i18n.T("Encoder: %s  —  maximum space savings at identical quality", m.opts.AV1EncoderLabel)
+		av1 += " (" + m.opts.AV1EncoderLabel + ")"
 	}
-
-	choices := []struct{ title, sub string }{
-		{"1. HEVC / H.265", hevcSub},
-		{"2. AV1", av1Sub},
-	}
-	for i, ch := range choices {
-		cursor := "  "
-		style := setupStyleDriveNormal
-		if i == m.codecCursor {
-			cursor = setupStyleCursor.Render("❯ ")
-			style = setupStyleDriveSelected
-		}
-		b.WriteString(cursor + style.Render(ch.title) + "  " + setupStyleHint.Render(ch.sub) + "\n")
-	}
-	return b.String()
+	return m.renderAnsweredAbove(w) + question(i18n.T("Which format?"), w) +
+		choices([]choice{{"1", "1  H.265 (HEVC)", hevc}, {"2", "2  AV1", av1}}, m.codecCursor, w)
 }
 
-func (m setupModel) viewStepQualityPreset() string {
-	var b strings.Builder
-	b.WriteString(m.renderAnsweredAbove())
-	b.WriteString(setupStyleLabel.Render(i18n.T("Select quality mode")) + "\n")
-	b.WriteString(setupStyleHint.Render(i18n.T("  [↑/k] [↓/j] navigate   [1-4 / Enter] confirm   [Esc] cancel")) + "\n\n")
-
-	opts := m.availablePresetOptions()
-	for i, opt := range opts {
-		cursor := "  "
-		style := setupStyleDriveNormal
-		if i == m.presetCursor {
-			cursor = setupStyleCursor.Render("❯ ")
-			style = setupStyleDriveSelected
-		}
-		title := fmt.Sprintf("%d. %s", i+1, opt.label)
-		b.WriteString(cursor + style.Render(title) + "  " + setupStyleHint.Render(opt.desc) + "\n")
+func (m setupModel) viewStepQualityPreset(w int) string {
+	var list []choice
+	for i, opt := range m.availablePresetOptions() {
+		n := strconv.Itoa(i + 1)
+		list = append(list, choice{n, n + "  " + opt.label, opt.desc})
 	}
-	return b.String()
+	return m.renderAnsweredAbove(w) + question(i18n.T("Which quality?"), w) + choices(list, m.presetCursor, w)
 }
 
-func (m setupModel) viewStepFilmGrain() string {
-	var b strings.Builder
-	b.WriteString(m.renderAnsweredAbove())
-	b.WriteString(setupStyleLabel.Render(i18n.T("AV1 Film Grain Synthesis (libsvtav1)")) + "\n")
-	b.WriteString(setupStyleHint.Render(i18n.T("  Preserves natural cinema texture while saving 15–25% extra space on grainy movies")) + "\n")
-	b.WriteString(setupStyleHint.Render(i18n.T("  [↑/k] [↓/j] navigate   [1-3 / Enter] confirm   [Esc] cancel")) + "\n\n")
-
-	items := []struct{ title, desc string }{
-		{i18n.T("1. None (0)"), i18n.T("Clean videos, animation / CGI, screen recordings (safe default)")},
-		{i18n.T("2. Light (6)"), i18n.T("Modern movies & streaming (recommended for cinema — prevents banding)")},
-		{i18n.T("3. Strong (10)"), i18n.T("Classic 35mm film / heavy grain")},
-	}
-	for i, it := range items {
-		cursor := "  "
-		style := setupStyleDriveNormal
-		if i == m.grainCursor {
-			cursor = setupStyleCursor.Render("❯ ")
-			style = setupStyleDriveSelected
-		}
-		b.WriteString(cursor + style.Render(it.title) + "  " + setupStyleHint.Render(it.desc) + "\n")
-	}
-	return b.String()
+func (m setupModel) viewStepFilmGrain(w int) string {
+	return m.renderAnsweredAbove(w) + question(i18n.T("Rebuild the film grain? It saves 15 to 25% more on grainy films."), w) +
+		choices([]choice{
+			{"1", i18n.T("1  No"), i18n.T("Clean videos, animation, screen recordings")},
+			{"2", i18n.T("2  Light"), i18n.T("Recent films and series")},
+			{"3", i18n.T("3  Strong"), i18n.T("Old 35 mm films with heavy grain")},
+		}, m.grainCursor, w)
 }
 
-func (m setupModel) viewStepYesNo() string {
-	var b strings.Builder
-	b.WriteString(m.renderAnsweredAbove())
-	var question string
+func (m setupModel) yesNoChoices() []choice {
+	yes, no := i18n.T("Yes"), i18n.T("No")
+	switch m.step {
+	case stepBypass:
+		return []choice{
+			{"y", yes, i18n.T("Convert them all again")},
+			{"r", i18n.T("Only the rejected ones"), i18n.T("Those without a gain or with a low quality")},
+			{"n", no, i18n.T("Only the new videos")},
+		}
+	case stepForceHevc:
+		return []choice{{"y", yes, ""}, {"n", no, i18n.T("Leave them as they are")}}
+	}
+	return []choice{{"y", yes, i18n.T("Choose the drive next")}, {"n", no, i18n.T("Keep each video on its drive")}}
+}
+
+func (m setupModel) viewStepYesNo(w int) string {
+	text := i18n.T("Compress the videos that are already H.265 again?")
 	if m.step == stepBypass {
-		question = i18n.T("Force re-conversion of already-processed files? (bypass DB check)")
+		text = i18n.T("Redo the videos that Reforge already handled?")
 	} else if m.activeCodecFamily() == "av1" {
-		question = i18n.T("Convert files that are already HEVC/H.265 to AV1?")
-	} else {
-		question = i18n.T("Re-compress files that are already HEVC/H.265?")
+		text = i18n.T("Convert the videos that are already H.265 to AV1?")
 	}
-	b.WriteString(setupStyleLabel.Render(question) + "\n")
-	hint := i18n.T("  [y] Yes   [n / Enter] No   [Esc] cancel")
-	if m.step == stepBypass {
-		hint = i18n.T("  [y] Yes, all   [r] Only the rejected ones (no gain or low quality)   [n / Enter] No   [Esc] cancel")
-	}
-	b.WriteString(setupStyleHint.Render(hint) + "\n")
-	return b.String()
+	return m.renderAnsweredAbove(w) + question(text, w) + choices(m.yesNoChoices(), m.yesNoAt(), w)
 }
 
-func (m setupModel) viewStepParallelJobs() string {
+func (m setupModel) viewStepParallelJobs(w int) string {
+	side := lipgloss.NewStyle().Background(theme.Raise).Foreground(theme.Ink).Bold(true)
+	pad := func(s string) string {
+		return side.Render(strings.Repeat(" ", 7)) + "\n" + side.Render("   "+s+"   ") + "\n" + side.Render(strings.Repeat(" ", 7))
+	}
+	value := lipgloss.NewStyle().Foreground(theme.Accent).Bold(true).Width(9).Align(lipgloss.Center).Render(strconv.Itoa(m.parallelJobs()))
+	return m.renderAnsweredAbove(w) + question(i18n.T("How many videos at once?"), w) +
+		lipgloss.JoinHorizontal(lipgloss.Center, theme.KeyZone("-", pad("−")), value, theme.KeyZone("+", pad("+"))) + "\n\n" +
+		hint(i18n.T("From 1 to 8. %d is recommended for this PC.", m.opts.DefaultParallel), w)
+}
+
+// driveRows lists drives; need is the space that the output may take.
+func driveRows(drives []DriveInfo, cursor int, need int64, w int) string {
 	var b strings.Builder
-	b.WriteString(m.renderAnsweredAbove())
-	b.WriteString(setupStyleLabel.Render(
-		i18n.T("Parallel conversion jobs  (recommended: %d)", m.opts.DefaultParallel),
-	) + "\n")
-	b.WriteString(setupStyleHint.Render(i18n.T("  Enter a number 1–8, or press Enter to accept the recommendation")) + "\n  ")
-	b.WriteString(m.ti.View() + "\n")
+	for i, d := range drives {
+		mark, style := "  ", theme.Text
+		switch {
+		case need > 0 && d.FreeBytes >= need:
+			style = theme.OK
+		case need > 0 && d.FreeBytes > 0:
+			style = theme.Problem
+		}
+		if i == cursor {
+			mark = "▌ "
+		}
+		b.WriteString(theme.Row("drive:"+strconv.Itoa(i), i == cursor, style.Render(theme.Cut(mark+d.Label, w)), w) + "\n\n")
+	}
 	return b.String()
 }
 
 func (m setupModel) viewStepOutputDrive(w int) string {
-	inner := w - 4
-	var b strings.Builder
-	b.WriteString(m.renderAnsweredAbove())
-
-	// Total file size for display — prefer scan result; fall back to pre-computed value.
-	totalBytes := m.scan.totalSizeBytes
-	if totalBytes == 0 {
-		totalBytes = m.opts.TotalFileSizeBytes
+	total := m.scan.totalSizeBytes
+	if total == 0 {
+		total = m.opts.TotalFileSizeBytes
 	}
-
+	out := m.renderAnsweredAbove(w)
 	if !m.driveYesAsked {
-		b.WriteString(setupStyleLabel.Render(i18n.T("Write output to a different drive?")) + "\n")
-		if totalBytes > 0 {
-			b.WriteString(setupStyleHint.Render(i18n.T("  Total video size to convert: %s", fileutil.FormatBytes(totalBytes))) + "\n")
+		out += question(i18n.T("Write the new files to another drive?"), w)
+		if total > 0 {
+			out += hint(i18n.T("The videos take %s.", fileutil.FormatBytes(total)), w) + "\n"
 		}
-		b.WriteString(setupStyleHint.Render(i18n.T("  [y] Yes   [n / Enter] No — use source drive   [Esc] cancel")) + "\n")
-	} else {
-		b.WriteString(setupStyleLabel.Render(i18n.T("Select output drive")) + "\n")
-		if totalBytes > 0 {
-			b.WriteString(setupStyleHint.Render(i18n.T("  Space needed: %s", fileutil.FormatBytes(totalBytes))) + "\n")
-		}
-		b.WriteString(setupStyleHint.Render(i18n.T("  [↑/k] [↓/j] navigate   [Enter] confirm   [Esc] use source drive")) + "\n\n")
-		if len(m.opts.AvailableDrives) == 0 {
-			b.WriteString(setupStyleHint.Render(i18n.T("  Detecting drives…  (press Esc to use the source drive)")) + "\n")
-		}
-		for i, d := range m.opts.AvailableDrives {
-			cursor := "  "
-			var style lipgloss.Style
-			if i == m.driveCursor {
-				cursor = setupStyleCursor.Render("❯ ")
-				style = setupStyleDriveSelected
-			} else if totalBytes > 0 && d.FreeBytes > 0 {
-				if d.FreeBytes >= totalBytes {
-					style = setupStyleDriveEnough
-				} else {
-					style = setupStyleDriveInsufficient
-				}
-			} else {
-				style = setupStyleDriveNormal
-			}
-			line := truncate(cursor+d.Label, inner)
-			b.WriteString(style.Render(line) + "\n")
-		}
+		return out + choices(m.yesNoChoices(), m.yesNoAt(), w)
 	}
+	out += question(i18n.T("Which drive?"), w)
+	if total > 0 {
+		out += hint(i18n.T("Up to %s are needed.", fileutil.FormatBytes(total)), w) + "\n"
+	}
+	if len(m.opts.AvailableDrives) == 0 {
+		return out + hint(i18n.T("Looking for the drives…"), w)
+	}
+	return out + driveRows(m.opts.AvailableDrives, m.driveCursor, total, w)
+}
+
+func (m setupModel) viewStepDriveSpaceWarn(w int) string {
+	var b strings.Builder
+	b.WriteString(m.renderAnsweredAbove(w))
+	b.WriteString(theme.Caution.Bold(true).Render(i18n.T("The drive may become full")) + "\n\n")
+	for _, r := range m.spaceRisks {
+		b.WriteString(theme.Strong.Render(r.root) + "\n")
+		b.WriteString(theme.Muted.Render(i18n.T("  Free: %s", fileutil.FormatBytes(r.freeBytes))) + "\n")
+		b.WriteString(theme.Muted.Render(i18n.T("  Needed at most: %s", fileutil.FormatBytes(r.needBytes))) + "\n\n")
+	}
+	b.WriteString(hint(i18n.T("This counts the new files as large as the originals. They are usually much smaller."), w))
 	return b.String()
 }
 
-// renderAnsweredAbove renders a compact summary of questions already answered.
-func (m *setupModel) renderAnsweredAbove() string {
-	var b strings.Builder
-	if !m.opts.NeedFolder && len(m.answers.Paths) == 0 {
-		// paths came from CLI — nothing to show
-	} else if len(m.answers.Paths) > 0 {
-		label := i18n.T("Paths")
-		if len(m.answers.Paths) == 1 {
-			label = i18n.T("Folder")
+// renderAnsweredAbove recalls the earlier answers on one line, or on one line
+// each when there is room.
+func (m setupModel) renderAnsweredAbove(w int) string {
+	var parts []string
+	add := func(asked bool, step setupStep, value string) {
+		if asked && m.step > step && value != "" {
+			parts = append(parts, value)
 		}
-		b.WriteString(setupStyleHint.Render("  "+label+"  ") +
-			setupStyleAnswer.Render(strings.Join(m.answers.Paths, ", ")) + "\n")
 	}
-	if m.step > stepCodec && m.opts.NeedCodec && m.answers.CodecFamily != "" {
-		b.WriteString(setupStyleHint.Render(i18n.T("  Target codec  ")) +
-			setupStyleAnswer.Render(strings.ToUpper(m.answers.CodecFamily)) + "\n")
-	}
-	if m.step > stepQualityPreset && m.opts.NeedQualityPreset && m.answers.QualityPreset != "" {
-		b.WriteString(setupStyleHint.Render(i18n.T("  Quality mode  ")) +
-			setupStyleAnswer.Render(m.answers.QualityPreset) + "\n")
-	}
-	if m.step > stepFilmGrain && m.opts.NeedFilmGrain && m.answers.FilmGrainChosen {
-		b.WriteString(setupStyleHint.Render(i18n.T("  Film grain  ")) +
-			setupStyleAnswer.Render(strconv.Itoa(m.answers.FilmGrain)) + "\n")
-	}
-	if m.step > stepBypass && m.opts.NeedBypass {
-		val := i18n.T("No")
-		if m.answers.Bypass {
-			val = i18n.T("Yes")
-		} else if m.answers.RetryRejected {
-			val = i18n.T("Only the rejected ones")
+	if n := len(m.answers.Paths); n > 0 {
+		name := filepath.Base(m.answers.Paths[0])
+		if n > 1 {
+			name = fmt.Sprintf("%s +%d", name, n-1)
 		}
-		b.WriteString(setupStyleHint.Render(i18n.T("  Bypass DB check  ")) +
-			setupStyleAnswer.Render(val) + "\n")
+		parts = append(parts, name)
 	}
-	if m.step > stepForceHevc && m.opts.NeedForceHevc && !m.answers.RetryRejected {
-		val := i18n.T("No")
-		if m.answers.ForceHevc {
-			val = i18n.T("Yes")
+	add(m.opts.NeedCodec, stepCodec, map[string]string{"hevc": "H.265", "av1": "AV1"}[m.answers.CodecFamily])
+	for _, opt := range m.availablePresetOptions() {
+		if opt.id == m.answers.QualityPreset {
+			add(m.opts.NeedQualityPreset, stepQualityPreset, opt.label)
 		}
-		b.WriteString(setupStyleHint.Render(i18n.T("  Re-compress HEVC  ")) +
-			setupStyleAnswer.Render(val) + "\n")
 	}
-	if b.Len() > 0 {
-		b.WriteString("\n")
+	if m.answers.FilmGrainChosen {
+		add(m.opts.NeedFilmGrain, stepFilmGrain, i18n.T("grain %d", m.answers.FilmGrain))
 	}
-	return b.String()
+	if m.answers.Bypass {
+		add(m.opts.NeedBypass, stepBypass, i18n.T("redo all"))
+	} else if m.answers.RetryRejected {
+		add(m.opts.NeedBypass, stepBypass, i18n.T("rejected ones only"))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return theme.OK.Render("✓ ") + theme.Muted.Render(theme.Cut(strings.Join(parts, ", "), w-2)) + "\n\n"
 }
 
-var (
-	scrollThumbStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#7C3AED"))
-	scrollTrackStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#374151"))
-)
-
-func (m setupModel) renderFpWithScrollbar(maxWidth int) string {
-	raw := m.fp.View()
-	lines := strings.Split(raw, "\n")
-	// The filepicker pads with trailing newlines up to Height; trim the final
-	// empty element from the split but keep blank padding lines.
-	if len(lines) > 0 && lines[len(lines)-1] == "" {
-		lines = lines[:len(lines)-1]
-	}
-
-	total := len(m.fpFiles)
-	visible := m.fp.Height
-	needScroll := total > visible && visible > 0
-
-	if !needScroll {
-		return raw
-	}
-
-	scrollOffset := m.fpMin
-
-	thumbSize := visible * visible / total
-	if thumbSize < 1 {
-		thumbSize = 1
-	}
-
-	maxOff := total - visible
-	scrollRange := visible - thumbSize
-	thumbStart := 0
-	if maxOff > 0 {
-		thumbStart = scrollOffset * scrollRange / maxOff
-	}
-	thumbEnd := thumbStart + thumbSize
-
-	contentWidth := maxWidth - 2
-	if contentWidth < 10 {
-		contentWidth = 10
-	}
-
-	var b strings.Builder
-	for i := 0; i < visible; i++ {
-		line := ""
-		if i < len(lines) {
-			line = lines[i]
+// cutLeft shortens a path and keeps its end, which says the most.
+func cutLeft(s string, w int) string {
+	r := []rune(s)
+	for len(r) > 1 && lipgloss.Width(string(r))+1 > w && lipgloss.Width(s) > w {
+		r = r[1:]
+		if lipgloss.Width(string(r))+1 <= w {
+			return "…" + string(r)
 		}
-		visWidth := lipgloss.Width(line)
-		if visWidth < contentWidth {
-			line += strings.Repeat(" ", contentWidth-visWidth)
-		}
-
-		glyph := "░"
-		style := scrollTrackStyle
-		if i >= thumbStart && i < thumbEnd {
-			glyph = "█"
-			style = scrollThumbStyle
-		}
-		b.WriteString(line + style.Render(glyph) + "\n")
 	}
-	return b.String()
+	return string(r)
 }

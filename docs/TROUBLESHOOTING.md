@@ -26,7 +26,7 @@ Your FFmpeg was built without `libvmaf`. Reforge then only shows an SSIM score: 
 Reforge deletes a conversion that saves nothing (`not_beneficial`) or looks worse than allowed (`low_quality`), and does not try that file again. A retry makes sense after an update that improves the measurement (such as 0.14.0), or with another encoder or preset:
 
 - **Terminal**: `reforge.exe --retry-rejected D:\Videos\`, or answer `r` to the re-conversion question (Express Mode does not ask it).
-- **Web page**: tick **Retry only the rejected files** in **New Run**. The box is cleared once the run is started.
+- **Web page**: tick **Retry only the rejected videos** in **Convert**, under **More options**. The box is cleared once the run is started.
 - **Scripts**: `reforge.exe --non-interactive --retry-rejected D:\Videos\`
 
 Only rejected files in the given folders are converted: good conversions, new files and failed files are left alone. Sources in HEVC or AV1 need no `--force-hevc` or `--force-av1`, but AV1 is never converted to HEVC. Do not leave the option in a task that runs every day: a file that is rejected again would be converted again each time.

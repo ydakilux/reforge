@@ -158,7 +158,7 @@ func TestRenderFolderLineTruncationKeepsHead(t *testing.T) {
 
 	out, _ := m.renderDetailFilesFull(40)
 	for _, line := range strings.Split(out, "\n") {
-		if strings.Contains(line, "📁") {
+		if strings.ContainsAny(line, "▼▶") {
 			if lipgloss.Width(line) > 40 {
 				t.Errorf("folder line wider than 40: %d", lipgloss.Width(line))
 			}

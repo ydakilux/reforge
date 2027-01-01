@@ -52,7 +52,7 @@ func (a *App) originalsOffer() (offer string) {
 			return
 		}
 		if items := originals.OfRun(list.Items, a.runID); len(items) > 0 {
-			offer = i18n.T("Replace the originals of this run with the new files (%d)? [Enter]", len(items))
+			offer = i18n.T("Replace the originals of this run with the new files (%d)?", len(items))
 		}
 	})
 	return offer

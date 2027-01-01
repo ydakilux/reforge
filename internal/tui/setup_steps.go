@@ -3,13 +3,14 @@ package tui
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/i18n"
+	"github.com/ydakilux/reforge/internal/theme"
 )
 
 func (m setupModel) updateStepStartup(msg tea.KeyMsg) (setupModel, tea.Cmd) {
@@ -28,6 +29,9 @@ func (m setupModel) updateStepConfirm(msg tea.KeyMsg) (setupModel, tea.Cmd) {
 		copy(m.answers.Paths, m.selectedPaths)
 		return m.advanceAndReturn()
 	case "backspace", "b":
+		if prev, ok := m.back(); ok {
+			return prev, nil
+		}
 		m.step = stepFolder
 		return m, nil
 	case "ctrl+c", "esc", "q":
@@ -197,42 +201,75 @@ func (m setupModel) updateStepFilmGrain(msg tea.KeyMsg) (setupModel, tea.Cmd) {
 	return m, nil
 }
 
+// moveYesNo handles the arrows in a list of yesNoChoices. It reports the key of
+// the line that Enter chooses, and whether it used the key.
+func (m *setupModel) moveYesNo(key string) (string, bool) {
+	choices := m.yesNoChoices()
+	at := m.yesNoAt()
+	switch key {
+	case "up", "k":
+		m.yesNoCursor = max(0, at-1)
+	case "down", "j":
+		m.yesNoCursor = min(len(choices)-1, at+1)
+	case "enter", " ":
+		return choices[at].key, false
+	default:
+		return key, false
+	}
+	return "", true
+}
+
+// yesNoAt is the line of the cursor. "No", the last line, is the default.
+func (m setupModel) yesNoAt() int {
+	if last := len(m.yesNoChoices()) - 1; m.yesNoCursor < 0 || m.yesNoCursor > last {
+		return last
+	}
+	return m.yesNoCursor
+}
+
 func (m setupModel) updateStepYesNo(msg tea.KeyMsg) (setupModel, tea.Cmd) {
-	switch strings.ToLower(msg.String()) {
-	case "y":
+	key, moved := m.moveYesNo(strings.ToLower(msg.String()))
+	if moved {
+		return m, nil
+	}
+	switch key {
+	case "y", "r", "n":
 		if m.step == stepBypass {
-			m.answers.Bypass = true
+			m.answers.Bypass, m.answers.RetryRejected = key == "y", key == "r"
+		} else if key != "r" {
+			m.answers.ForceHevc = key == "y"
 		} else {
-			m.answers.ForceHevc = true
+			return m, nil
 		}
-		return m.advanceAndReturn()
-	case "r":
-		if m.step == stepBypass {
-			m.answers.RetryRejected = true
-			return m.advanceAndReturn()
-		}
-	case "n", "enter":
 		return m.advanceAndReturn()
 	case "ctrl+c", "esc":
 		m.answers.Cancelled = true
 		m.step = stepDone
-		return m, nil
 	}
 	return m, nil
+}
+
+// parallelJobs is the number typed, or the recommended one.
+func (m setupModel) parallelJobs() int {
+	if v, err := strconv.Atoi(strings.TrimSpace(m.ti.Value())); err == nil && v >= 1 {
+		return min(v, 8)
+	}
+	return m.opts.DefaultParallel
 }
 
 func (m setupModel) updateStepParallelJobs(msg tea.KeyMsg) (setupModel, tea.Cmd) {
 	switch msg.String() {
 	case "enter":
-		n := m.opts.DefaultParallel
-		if v, err := strconv.Atoi(strings.TrimSpace(m.ti.Value())); err == nil && v >= 1 {
-			if v > 8 {
-				v = 8
-			}
-			n = v
-		}
-		m.answers.ParallelJobs = n
+		m.answers.ParallelJobs = m.parallelJobs()
 		return m.advanceAndReturn()
+	case "up", "right", "+":
+		m.ti.SetValue(strconv.Itoa(min(8, m.parallelJobs()+1)))
+		m.ti.CursorEnd()
+		return m, nil
+	case "down", "left", "-":
+		m.ti.SetValue(strconv.Itoa(max(1, m.parallelJobs()-1)))
+		m.ti.CursorEnd()
+		return m, nil
 	case "ctrl+c", "esc":
 		m.answers.Cancelled = true
 		m.step = stepDone
@@ -246,12 +283,17 @@ func (m setupModel) updateStepParallelJobs(msg tea.KeyMsg) (setupModel, tea.Cmd)
 
 func (m setupModel) updateStepOutputDrive(msg tea.KeyMsg) (setupModel, tea.Cmd) {
 	if !m.driveYesAsked {
-		switch strings.ToLower(msg.String()) {
+		key, moved := m.moveYesNo(strings.ToLower(msg.String()))
+		if moved {
+			return m, nil
+		}
+		switch key {
 		case "y":
+			m.remember()
 			m.driveYesAsked = true
 			m.driveWantsDiff = true
 			return m, nil
-		case "n", "enter":
+		case "n":
 			m.answers.OutputDrive = ""
 			return m.advanceAndReturn()
 		case "ctrl+c", "esc":
@@ -308,6 +350,7 @@ func (m setupModel) updateStepDriveSpaceWarn(msg tea.KeyMsg) (setupModel, tea.Cm
 		// Re-open drive selection so the user can pick another drive.
 		if m.opts.NeedOutputDrive {
 			m.spaceRisks = nil
+			m.past = slices.DeleteFunc(slices.Clone(m.past), func(p setupModel) bool { return p.step == stepOutputDrive })
 			m.driveYesAsked = false
 			m.driveWantsDiff = false
 			m.answers.OutputDrive = ""
@@ -388,36 +431,6 @@ func (m *setupModel) computeSpaceRisks(outputDrive string) []driveSpaceRisk {
 		risks = append(risks, driveSpaceRisk{root: outputDrive, freeBytes: free, needBytes: totalNeed})
 	}
 	return risks
-}
-
-// viewStepDriveSpaceWarn renders the "destination may be full" confirmation.
-func (m setupModel) viewStepDriveSpaceWarn(w int) string {
-	var b strings.Builder
-	b.WriteString(m.renderAnsweredAbove())
-	b.WriteString(setupStyleWarn.Render(i18n.T("⚠  Destination may run out of space")) + "\n\n")
-
-	if m.answers.OutputDrive == "" {
-		b.WriteString(setupStyleHint.Render(i18n.T("  You chose to keep the source drive(s) as output.")) + "\n")
-	} else {
-		b.WriteString(setupStyleHint.Render(i18n.T("  Output drive: %s", m.answers.OutputDrive)) + "\n")
-	}
-	b.WriteString(setupStyleHint.Render(i18n.T("  Worst-case estimate assumes converted files are the same size as the source.")) + "\n")
-	b.WriteString(setupStyleHint.Render(i18n.T("  Compressed output (HEVC/AV1) is usually smaller, but this is not guaranteed.")) + "\n\n")
-
-	for _, r := range m.spaceRisks {
-		short := i18n.T("  %s  free %s   need up to %s   shortfall %s",
-			r.root,
-			fileutil.FormatBytes(r.freeBytes),
-			fileutil.FormatBytes(r.needBytes),
-			fileutil.FormatBytes(r.needBytes-r.freeBytes),
-		)
-		b.WriteString(setupStyleDriveInsufficient.Render(short) + "\n")
-	}
-
-	b.WriteString("\n")
-	b.WriteString(setupStyleHint.Render(i18n.T("  Proceed anyway?")) + "\n")
-	b.WriteString(setupStyleHint.Render(i18n.T("  [y] Yes — proceed   [n / Backspace] Back to drive selection   [Esc] cancel")) + "\n")
-	return b.String()
 }
 
 func (m setupModel) updateStepFolder(msg tea.Msg) (setupModel, tea.Cmd) {
@@ -504,6 +517,10 @@ func (m setupModel) updateStepFolder(msg tea.Msg) (setupModel, tea.Cmd) {
 			m.answers.Cancelled = true
 			m.step = stepDone
 			return m, nil
+		case "enter": // a file cannot be opened: choose it
+			if m.fpCursor >= 0 && m.fpCursor < len(m.fpFiles) && !m.fpFiles[m.fpCursor].IsDir() {
+				return m.updateStepFolder(theme.KeyMsg(" "))
+			}
 		case " ":
 			if m.fpCursor >= 0 && m.fpCursor < len(m.fpFiles) {
 				entry := m.fpFiles[m.fpCursor]

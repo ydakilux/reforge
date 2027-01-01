@@ -253,6 +253,8 @@ info, _ := os.Stat(filePath)
 - While the terminal UI runs, it owns the terminal: never write to stdout/stderr or read stdin; use the logger
 - In the web page, never put names or paths into inline handlers; use `data-` attributes and `this.dataset`
 - Never log the web token
+- The web page is `internal/webui/ui/` (HTML, CSS, JS, font), embedded in the program; it must load nothing from the internet
+- Terminal colors, bars and buttons come from `internal/theme`; draw buttons as zones so that they can be clicked, and keep every screen usable at 40 columns
 
 ## Testing Requirements
 

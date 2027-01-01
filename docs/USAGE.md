@@ -22,7 +22,9 @@ How to start a conversion, every command-line option, the reports, and where the
 
 ![Main menu in the terminal](../assets/terminal-menu.png)
 
-The menu also gives access to the reports, the PC test, the web server and the language. It comes back after each report, until you start a conversion or quit. Any argument on the command line skips the menu.
+The menu also gives access to the history, the originals, the statistics, the PC test, the web server and the language. In a wide window, a preview of the selected entry is shown next to it. The menu comes back after each page, until you start a conversion or quit. Any argument on the command line skips the menu.
+
+Every button in the terminal can be clicked, or touched if your terminal passes touches on, for example over SSH from a tablet. The key of each button is written on it, and narrow windows are supported down to 40 columns.
 
 ### The questions at the start
 
@@ -42,13 +44,18 @@ The list shows the size and the quality of each new file. **a** selects all, **S
 
 ## During a conversion
 
+![Conversion in the terminal](../assets/terminal-run.png)
+
+The finished files are listed with their result. `l` shows the full technical log instead, and `l` again goes back.
+
 | Key | Action |
 |-----|--------|
 | `p` | Pause / resume (running FFmpeg processes are suspended; timers and ETA exclude paused time) |
 | `e` | Cycle the PC-in-use mode: `eco` → `auto-pause` → `100%` |
 | `s` | Finish the current files, then stop (also works while paused) |
-| `q` / `Ctrl+C` | Cancel everything now — asks for confirmation (`y` or a second `Ctrl+C`); any other key keeps going |
-| `↑` `↓` `PgUp` `PgDn` `G` | Scroll the log |
+| `l` | Show the log, or the finished files |
+| `q` / `Ctrl+C` | Stop everything now — asks for confirmation (`y` or a second `Ctrl+C`); any other key keeps going |
+| `↑` `↓` `PgUp` `PgDn` `G` | Scroll the list |
 
 A cancelled file is not recorded as an error and its temporary file is removed, so it is picked up again on the next run.
 
@@ -69,7 +76,7 @@ Reforge watches keyboard/mouse input and fullscreen games/videos. While someone 
 | `pause` | FFmpeg processes are suspended (0% CPU/GPU) — a manual `[p]` pause is never overridden |
 | `off` | Always 100% |
 
-Full speed is restored after `activity.idle_minutes` (default `3`) of inactivity. Set it in `reforge.json` (`"activity": {"mode": "eco", "idle_minutes": 3}`), with `--activity-mode` / `--idle-minutes`, with `[e]` in the TUI, or live from the **PC Activity Mode** card in the Web UI.
+Full speed is restored after `activity.idle_minutes` (default `3`) of inactivity. Set it in `reforge.json` (`"activity": {"mode": "eco", "idle_minutes": 3}`), with `--activity-mode` / `--idle-minutes`, with `[e]` in the TUI, or live from **While the PC is in use** on the Live page of the web interface.
 
 ## Where the files go
 

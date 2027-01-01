@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/zeebo/blake3"
+
+	"github.com/ydakilux/reforge/internal/i18n"
 )
 
 const HashChunkSize = 16 * 1024 * 1024 // 16 MB
@@ -161,14 +163,15 @@ func GetFileHash(filePath string, partial bool) (string, error) {
 func FormatBytes(bytes int64) string {
 	const unit = 1024
 	if bytes < unit {
-		return fmt.Sprintf("%d B", bytes)
+		return fmt.Sprintf("%d %s", bytes, i18n.T("B"))
 	}
 	div, exp := int64(unit), 0
 	for n := bytes / unit; n >= unit; n /= unit {
 		div *= unit
 		exp++
 	}
-	return fmt.Sprintf("%.1f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
+	units := []string{i18n.T("KB"), i18n.T("MB"), i18n.T("GB"), i18n.T("TB"), i18n.T("PB"), i18n.T("EB")}
+	return fmt.Sprintf("%.1f %s", float64(bytes)/float64(div), units[exp])
 }
 
 // FmtElapsed formats a duration as "Xh MMm SSs", "Mm SSs", or "Xs".

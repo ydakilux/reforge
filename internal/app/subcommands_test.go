@@ -43,6 +43,9 @@ func TestRenderStatsShowsSizesPerCodec(t *testing.T) {
 			"AV1                 1   200.0 GB    50.0 GB   150.0 GB (75.0%)",
 			"Total               2   800.0 GB   350.0 GB   450.0 GB (56.2%)",
 		} {
+			if lang == "fr" {
+				line = strings.ReplaceAll(line, "GB", "Go")
+			}
 			if !strings.Contains(out.String(), line+"\n") {
 				t.Errorf("%s: missing %q in:\n%s", lang, line, out.String())
 			}

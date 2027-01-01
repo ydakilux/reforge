@@ -91,6 +91,8 @@ type JobSnapshot struct {
 	Pct         int    `json:"pct"`
 	ElapsedText string `json:"elapsedText"`
 	ETAText     string `json:"etaText"`
+	ElapsedSecs int64  `json:"elapsedSecs"`
+	ETASecs     int64  `json:"etaSecs"` // 0 while unknown
 }
 
 // LiveStats mirrors types.Stats in JSON-friendly form for the live run.
@@ -133,6 +135,7 @@ type Snapshot struct {
 	ElapsedSecs   int64                        `json:"elapsedSecs"`
 	ElapsedText   string                       `json:"elapsedText"`
 	GlobalETAText string                       `json:"globalEtaText"`
+	ETASecs       int64                        `json:"etaSecs"` // 0 while unknown
 	TotalFiles    int                          `json:"totalFiles"`
 	DoneFiles     int                          `json:"doneFiles"`
 	TotalBytes    int64                        `json:"totalBytes"`
@@ -916,9 +919,11 @@ func (h *Hub) Snapshot() Snapshot {
 	for _, j := range h.jobs {
 		jElapsed := h.activeDurationLocked(j.startedAt, now)
 		etaTxt := "—"
+		var etaSecs int64
 		if j.pct > 0 && jElapsed > 0 {
 			rem := time.Duration(float64(jElapsed) * float64(100-j.pct) / float64(j.pct))
 			etaTxt = "~" + fmtShortDuration(rem.Round(time.Second))
+			etaSecs = int64(rem.Seconds())
 		}
 		active = append(active, progress.Job{Pct: j.pct, Elapsed: jElapsed})
 		jobsOut = append(jobsOut, JobSnapshot{
@@ -931,10 +936,15 @@ func (h *Hub) Snapshot() Snapshot {
 			Pct:         j.pct,
 			ElapsedText: fmtShortDuration(jElapsed.Round(time.Second)),
 			ETAText:     etaTxt,
+			ElapsedSecs: int64(jElapsed.Seconds()),
+			ETASecs:     etaSecs,
 		})
 	}
 
-	var globalETA string
+	var (
+		globalETA     string
+		globalETASecs int64
+	)
 	if (state == StateRunning || state == StatePaused) && totalFiles > 0 && !h.firstJobStart.IsZero() {
 		run := progress.Run{
 			Elapsed:    h.activeDurationLocked(h.firstJobStart, now),
@@ -946,6 +956,7 @@ func (h *Hub) Snapshot() Snapshot {
 		}
 		if rem, ok := progress.Remaining(run); ok && rem > 0 {
 			globalETA = "~" + fmtShortDuration(rem.Round(time.Second))
+			globalETASecs = int64(rem.Seconds())
 		}
 	}
 
@@ -1021,6 +1032,7 @@ func (h *Hub) Snapshot() Snapshot {
 		ElapsedSecs:   int64(elapsedRounded.Seconds()),
 		ElapsedText:   fileutil.FmtElapsed(elapsedRounded),
 		GlobalETAText: globalETA,
+		ETASecs:       globalETASecs,
 		TotalFiles:    totalFiles,
 		DoneFiles:     doneFiles,
 		TotalBytes:    totalBytes,

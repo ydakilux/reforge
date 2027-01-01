@@ -812,6 +812,8 @@ func (a *App) runSummaryPhase() {
 		a.log.Info(line)
 	}
 
+	sizes := a.collectSummaryData(elapsed)
+	a.ui.Freed(sizes.originalBytes, sizes.finalBytes)
 	replaced := a.ui.ShowSummary(tuiSummary, a.originalsOffer(), !a.config.NonInteractive) && a.chooseOriginals()
 
 	boxSummary := a.buildStatsSummaryBox(elapsed)

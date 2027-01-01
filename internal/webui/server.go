@@ -54,7 +54,7 @@ type DirChild struct {
 	Path string `json:"path"`
 }
 
-// StartRunRequest carries parameters submitted from the "New Run" web tab.
+// StartRunRequest carries parameters submitted from the "Convert" page.
 type StartRunRequest struct {
 	Paths         []string `json:"paths"`
 	Encoder       string   `json:"encoder"`       // e.g. "auto", "auto_av1", "hevc_nvenc", "libsvtav1"
@@ -111,6 +111,9 @@ type ConfigDTO struct {
 
 // ConfigToDTO converts a types.Config into a safe JSON DTO (omitting the raw AuthToken).
 func ConfigToDTO(cfg types.Config) ConfigDTO {
+	if cfg.QualityPreset == "" {
+		cfg.QualityPreset = "balanced" // what an unset preset stands for
+	}
 	return ConfigDTO{
 		VideoEncoder:       cfg.VideoEncoder,
 		QualityPreset:      cfg.QualityPreset,
@@ -211,8 +214,9 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleIndex)
-	mux.HandleFunc("/favicon.png", s.handleFavicon)
-	mux.HandleFunc("/favicon.ico", s.handleFavicon)
+	for path, a := range assets {
+		mux.HandleFunc(path, a.serve)
+	}
 	mux.HandleFunc("/api/auth/check", s.handleAuthCheck)
 	mux.HandleFunc("/api/auth/login", s.handleAuthLogin)
 	mux.HandleFunc("/api/auth/logout", s.handleAuthLogout)
@@ -391,12 +395,6 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
 	_, _ = w.Write([]byte(strings.Replace(webUIHTML, `<html lang="fr">`, `<html lang="`+i18n.Current()+`">`, 1)))
-}
-
-func (s *Server) handleFavicon(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "image/png")
-	w.Header().Set("Cache-Control", "public, max-age=86400")
-	_, _ = w.Write(faviconPNG)
 }
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
@@ -1105,7 +1103,8 @@ func (s *Server) timingMiddleware(next http.Handler) http.Handler {
 
 func gzipMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/events" || r.URL.Path == "/favicon.png" || r.URL.Path == "/favicon.ico" || !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		_, asset := assets[r.URL.Path] // already compressed, or tiny
+		if r.URL.Path == "/api/events" || asset || !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
 			next.ServeHTTP(w, r)
 			return
 		}

@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Reforge</title>
+<meta name="theme-color" content="#14181f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Reforge">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="icon" type="image/png" sizes="64x64" href="./favicon.png">
+<link rel="apple-touch-icon" href="./icon-180.png">
+<link rel="manifest" href="./manifest.webmanifest" crossorigin="use-credentials">
+<link rel="preload" href="./archivo.woff2" as="font" type="font/woff2" crossorigin>
+<script>
+// Before the first paint, so that the page does not flash in the other theme.
+try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 'auto'; } catch (e) {}
+</script>
+<style>/*CSS*/</style>
+</head>
+<body data-tab="live">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-live" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-runs" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.5-5.8L4 8.5"/><path d="M4 4v4.5h4.5M12 8v4.5l3 2"/></symbol>
+  <symbol id="i-stats" viewBox="0 0 24 24"><path d="M5 20V11M12 20V4M19 20v-6"/></symbol>
+  <symbol id="i-originals" viewBox="0 0 24 24"><path d="M4 8h12l-3.5-3.5M20 16H8l3.5 3.5"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1.5"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V6M6 12l6-6 6 6"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 5.5L8 12l6.5 6.5"/></symbol>
+  <symbol id="i-next" viewBox="0 0 24 24"><path d="M9.5 5.5L16 12l-6.5 6.5"/></symbol>
+  <symbol id="i-leaf" viewBox="0 0 24 24"><path d="M5 19c0-9 5-14 15-14 0 10-5 14-11 14-2 0-3-1-4 0zM5 19c2-4 5-7 9-9"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3L5 13.5h6L10.5 21 19 10.5h-6z"/></symbol>
+</svg>
+
+<nav class="nav" data-i18n-aria-label="nav_label">
+  <a class="nav-brand" href="#live"><img src="./favicon.png" alt="" width="36" height="36"><b>Reforge</b></a>
+  <a class="nav-item nav-live" href="#live" data-nav="live"><svg class="ico"><use href="#i-live"/></svg><span data-i18n="tab_live"></span></a>
+  <a class="nav-item nav-runs" href="#runs" data-nav="runs"><svg class="ico"><use href="#i-runs"/></svg><span data-i18n="tab_runs"></span></a>
+  <a class="nav-item nav-new" href="#launch" data-nav="launch"><svg class="ico"><use href="#i-plus"/></svg><span data-i18n="tab_launch"></span></a>
+  <a class="nav-item nav-originals" href="#originals" data-nav="originals"><svg class="ico"><use href="#i-originals"/></svg><span data-i18n="tab_originals"></span></a>
+  <a class="nav-item nav-stats" href="#dashboard" data-nav="dashboard"><svg class="ico"><use href="#i-stats"/></svg><span data-i18n="tab_dashboard"></span></a>
+  <a class="nav-item nav-settings" href="#config" data-nav="config"><svg class="ico"><use href="#i-settings"/></svg><span data-i18n="tab_config"></span></a>
+</nav>
+
+<div class="shell">
+<header class="top">
+  <a class="icon-btn top-back" href="#runs" data-i18n-aria-label="back"><svg class="ico"><use href="#i-back"/></svg></a>
+  <h1 id="pageTitle"></h1>
+  <span class="state" id="hdrState" role="status"><i class="state-dot"></i><span id="hdrStateTxt"></span></span>
+  <a class="icon-btn top-settings" href="#config" data-nav="config" data-i18n-aria-label="tab_config"><svg class="ico"><use href="#i-settings"/></svg></a>
+</header>
+
+<main id="main">
+
+<!-- LIVE -->
+<section class="page" id="tab-live">
+  <div class="live-grid">
+    <div class="live-main">
+      <div class="run" id="run">
+        <div class="run-head">
+          <div>
+            <p class="run-time" id="runTime"></p>
+            <p class="run-sub" id="runSub"></p>
+          </div>
+          <div class="run-actions" id="runActions">
+            <button class="btn btn-big" id="btnPauseResume" data-act="pause"></button>
+            <button class="btn btn-big" id="btnStop" data-act="stopSheet"><svg class="ico"><use href="#i-stop"/></svg><span data-i18n="btn_stop"></span></button>
+          </div>
+        </div>
+        <div class="billet" id="billet" role="img"></div>
+        <ul class="billet-key" id="billetKey"></ul>
+      </div>
+      <div class="offer" id="origOffer" hidden></div>
+      <div id="idleBox" hidden></div>
+
+      <section class="block" id="jobsBlock">
+        <h2><span data-i18n="active_jobs"></span> <span class="count" id="activeJobsCount"></span></h2>
+        <div class="jobs" id="activeJobsList"></div>
+      </section>
+
+      <section class="block" id="queueBlock">
+        <div class="block-head">
+          <h2><span data-i18n="queue_title"></span> <span class="count" id="queueCount"></span></h2>
+          <button class="btn btn-quiet" id="btnShowAllQueue" data-act="fullQueue" hidden></button>
+        </div>
+        <div id="queuedBatchesBox"></div>
+        <div id="queueFilesBox"></div>
+      </section>
+    </div>
+
+    <div class="live-side">
+      <section class="panel" id="activityCard">
+        <h2 data-i18n="act_card_title"></h2>
+        <p class="hint" id="actDetail"></p>
+        <div class="seg" role="radiogroup" id="actMode" data-i18n-aria-label="act_card_title">
+          <button role="radio" data-act="activity" data-mode="eco"><svg class="ico"><use href="#i-leaf"/></svg><span data-i18n="act_opt_eco"></span></button>
+          <button role="radio" data-act="activity" data-mode="pause"><svg class="ico"><use href="#i-pause"/></svg><span data-i18n="act_opt_pause"></span></button>
+          <button role="radio" data-act="activity" data-mode="off"><svg class="ico"><use href="#i-bolt"/></svg><span data-i18n="act_opt_off"></span></button>
+        </div>
+        <p class="hint" id="actExplain"></p>
+        <div class="row" id="actIdleRow">
+          <label for="actIdle" data-i18n="act_idle_label"></label>
+          <input type="number" id="actIdle" min="1" max="120" value="3">
+        </div>
+      </section>
+
+      <section class="panel" id="resultsCard">
+        <h2 data-i18n="results_title"></h2>
+        <div class="squeeze" id="resultsSqueeze"></div>
+        <dl class="facts" id="resultsFacts"></dl>
+      </section>
+
+      <section class="panel" id="liveConcurrencyCard" hidden>
+        <h2 data-i18n="conc_title"></h2>
+        <div class="chart" id="chartLiveConcurrency"></div>
+      </section>
+    </div>
+  </div>
+
+  <details class="panel fold" id="logFold">
+    <summary><h2 data-i18n="live_log_title"></h2><svg class="ico caret"><use href="#i-next"/></svg></summary>
+    <div class="log-box" id="liveLogBox" tabindex="0"></div>
+  </details>
+</section>
+
+<!-- NEW RUN -->
+<section class="page" id="tab-launch">
+  <p class="note" id="launchBanner" hidden></p>
+  <div class="launch-grid">
+    <section class="launch-where">
+      <h2 data-i18n="launch_where"></h2>
+      <div class="picked-list" id="selectedPathsList"></div>
+      <button class="btn btn-big btn-wide" id="btnBrowse" data-act="openBrowser"></button>
+      <div id="recentFolders" hidden>
+        <p class="hint" data-i18n="launch_recent"></p>
+        <div class="chips" id="recentChips"></div>
+      </div>
+      <dialog class="browser" id="browser" data-i18n-aria-label="launch_where">
+        <div class="chips" id="driveChips"></div>
+        <div class="browser-path">
+          <button class="icon-btn" id="btnUp" data-act="browseUp" data-i18n-aria-label="btn_parent_dir"><svg class="ico"><use href="#i-up"/></svg></button>
+          <div class="crumbs" id="crumbs"></div>
+        </div>
+        <div class="dir-list" id="dirList"></div>
+        <div class="browser-foot">
+          <button class="btn btn-quiet" id="btnAddOpen" data-act="addOpen"></button>
+          <form class="inline-form" id="manualPathForm">
+            <input type="text" id="manualPathInput" autocomplete="off" autocapitalize="off" spellcheck="false" data-i18n-placeholder="manual_path_ph" data-i18n-aria-label="manual_path_ph">
+            <button class="btn" data-i18n="btn_add"></button>
+          </form>
+          <button class="btn btn-go btn-wide" id="btnPicked" data-act="closeBrowser"></button>
+        </div>
+      </dialog>
+    </section>
+
+    <section class="launch-how">
+      <h2 data-i18n="launch_codec"></h2>
+      <div class="choices two" role="radiogroup" id="codecChoice" data-i18n-aria-label="launch_codec">
+        <button class="choice" role="radio" data-act="codec" data-codec="hevc"><b>H.265</b><span data-i18n="codec_hevc_sub"></span><small id="bestHevc"></small></button>
+        <button class="choice" role="radio" data-act="codec" data-codec="av1"><b>AV1</b><span data-i18n="codec_av1_sub"></span><small id="bestAv1"></small></button>
+      </div>
+
+      <h2 data-i18n="launch_quality"></h2>
+      <div class="choices two" role="radiogroup" id="presetChoice" data-i18n-aria-label="launch_quality">
+        <button class="choice" role="radio" data-act="preset" data-preset="auto_vmaf"><b data-i18n="preset_auto_vmaf"></b><span data-i18n="preset_auto_vmaf_sub"></span></button>
+        <button class="choice" role="radio" data-act="preset" data-preset="balanced"><b data-i18n="preset_balanced"></b><span data-i18n="preset_balanced_sub"></span></button>
+        <button class="choice" role="radio" data-act="preset" data-preset="high_quality"><b data-i18n="preset_high_quality"></b><span data-i18n="preset_high_quality_sub"></span></button>
+        <button class="choice" role="radio" data-act="preset" data-preset="space_saver"><b data-i18n="preset_space_saver"></b><span data-i18n="preset_space_saver_sub"></span></button>
+      </div>
+
+      <details class="panel fold" id="launchMore">
+        <summary><h2 data-i18n="launch_more"></h2><svg class="ico caret"><use href="#i-next"/></svg></summary>
+        <div class="rows">
+          <div class="row"><label for="cfgOutputDrive" data-i18n="lbl_output_drive"></label><select id="cfgOutputDrive"><option value="" data-i18n="opt_same_drive"></option></select></div>
+          <div class="row"><label for="cfgEncoder" data-i18n="lbl_encoder"></label><select id="cfgEncoder"><!--ENCODERS--></select></div>
+          <div class="row" id="fieldFilmGrain"><label for="cfgFilmGrain" data-i18n="grain_label"></label>
+            <select id="cfgFilmGrain"><option value="0" data-i18n="grain_0"></option><option value="6" data-i18n="grain_6"></option><option value="10" data-i18n="grain_10"></option></select></div>
+          <div class="row"><label for="cfgJobs"><span data-i18n="lbl_parallel"></span><small data-i18n="lbl_parallel_sub"></small></label><input type="number" id="cfgJobs" min="0" max="8" value="0"></div>
+          <div class="row"><label for="cfgTargetVmaf"><span data-i18n="lbl_target_vmaf"></span><small data-i18n="lbl_target_vmaf_sub"></small></label><input type="number" id="cfgTargetVmaf" min="80" max="99" step="0.5" value="95"></div>
+          <div class="row"><label for="cfgMinVmaf"><span data-i18n="lbl_min_vmaf"></span><small data-i18n="lbl_min_vmaf_sub"></small></label><input type="number" id="cfgMinVmaf" min="70" max="98" step="0.5" value="92"></div>
+          <label class="row"><span data-i18n="chk_force_hevc"></span><input type="checkbox" role="switch" id="cfgForceHevc"></label>
+          <label class="row"><span data-i18n="chk_force_av1"></span><input type="checkbox" role="switch" id="cfgForceAv1"></label>
+          <label class="row"><span data-i18n="chk_bypass"></span><input type="checkbox" role="switch" id="cfgBypass"></label>
+          <label class="row"><span data-i18n="chk_retry_rejected"></span><input type="checkbox" role="switch" id="cfgRetryRejected"></label>
+          <label class="row"><span data-i18n="chk_no_verify"></span><input type="checkbox" role="switch" id="cfgNoVerify"></label>
+          <label class="row"><span data-i18n="chk_dry_run"></span><input type="checkbox" role="switch" id="cfgDryRun"></label>
+        </div>
+      </details>
+    </section>
+  </div>
+  <div class="action-bar">
+    <div class="action-text" id="tray" role="status"></div>
+    <button class="btn btn-go" id="btnStartRun" data-act="startRun"></button>
+  </div>
+</section>
+
+<!-- HISTORY -->
+<section class="page" id="tab-runs">
+  <div class="runs-grid">
+    <div class="runs-list" id="runsListPane"></div>
+    <div class="run-detail" id="runDetailPane"></div>
+  </div>
+</section>
+
+<!-- STATS -->
+<section class="page" id="tab-dashboard">
+  <div class="chips" id="dbDrives" role="radiogroup" data-i18n-aria-label="lbl_drive"></div>
+  <div class="stats-hero" id="dbHero"></div>
+  <section class="block">
+    <div class="block-head">
+      <h2 data-i18n="db_tl_title"></h2>
+      <div class="seg seg-tight" role="radiogroup" id="tlPresets" data-i18n-aria-label="lbl_period">
+        <button role="radio" data-act="range" data-days="7" data-i18n="preset_7d"></button>
+        <button role="radio" data-act="range" data-days="30" data-i18n="preset_30d"></button>
+        <button role="radio" data-act="range" data-days="90" data-i18n="preset_90d"></button>
+        <button role="radio" data-act="range" data-days="365" data-i18n="preset_1y"></button>
+        <button role="radio" data-act="range" data-days="0" data-i18n="preset_all"></button>
+      </div>
+    </div>
+    <div class="chart" id="chartTimeline"></div>
+    <details class="sub-fold">
+      <summary data-i18n="db_custom_range"></summary>
+      <div class="date-range"><label><span data-i18n="lbl_from"></span><input type="date" id="tlFrom"></label><label><span data-i18n="lbl_to"></span><input type="date" id="tlTo"></label></div>
+    </details>
+  </section>
+  <div class="stats-grid">
+    <section class="block"><h2 data-i18n="db_sizes_title"></h2><div id="dbSizes"></div></section>
+    <section class="block"><h2 data-i18n="db_outcome_title"></h2><div id="dbOutcome"></div></section>
+    <section class="block"><h2 data-i18n="db_formats_title"></h2><div id="dbFormats"></div></section>
+    <section class="block"><h2 data-i18n="db_recent_title"></h2><div class="files" id="dbRecent"></div><button class="btn btn-quiet" id="btnMoreRecent" data-act="moreRecent" data-i18n="show_more" hidden></button></section>
+  </div>
+</section>
+
+<!-- ORIGINALS -->
+<section class="page" id="tab-originals">
+  <p class="lead" data-i18n="orig_intro"></p>
+  <div class="filters">
+    <input type="search" id="origSearch" data-i18n-placeholder="orig_search" data-i18n-aria-label="orig_search">
+    <select id="origRun" data-i18n-aria-label="orig_run"></select>
+    <select id="origDrive" data-i18n-aria-label="lbl_drive"></select>
+    <select id="origQuality" data-i18n-aria-label="col_quality">
+      <option value="" data-i18n="orig_q_all"></option>
+      <option value="measured" data-i18n="orig_q_measured"></option>
+      <option value="unmeasured" data-i18n="orig_q_unmeasured"></option>
+    </select>
+  </div>
+  <label class="tick-row tick-all"><input type="checkbox" id="origAll"><span id="origAllText"></span><span class="hint" id="origCount"></span></label>
+  <div class="orig-list" id="origBody"></div>
+  <p class="hint" id="origBins"></p>
+  <p class="hint" id="origHidden"></p>
+  <div class="action-bar">
+    <div class="action-text" id="origSelection" role="status"></div>
+    <button class="btn btn-go" id="btnOrigTrash" data-act="askTrash" data-i18n="orig_btn"></button>
+  </div>
+</section>
+
+<!-- SETTINGS -->
+<section class="page" id="tab-config">
+  <p class="note" id="cfgRestartBanner" data-i18n="cfg_restart_warn" hidden></p>
+
+  <div class="chips jump">
+    <button class="chip" data-act="jump" data-to="setLook" data-i18n="set_look"></button>
+    <button class="chip" data-act="jump" data-to="setRuns" data-i18n="cfg_sec1_title"></button>
+    <button class="chip" data-act="jump" data-to="setPC" data-i18n="cfg_sec2_title"></button>
+    <button class="chip" data-act="jump" data-to="setPhone" data-i18n="set_jump_phone"></button>
+    <button class="chip" data-act="jump" data-to="setAccess" data-i18n="set_jump_access"></button>
+  </div>
+
+  <section class="set" id="setLook">
+    <h2 data-i18n="set_look"></h2>
+    <div class="rows panel">
+      <div class="row"><span data-i18n="lang_label"></span>
+        <div class="seg seg-tight" role="radiogroup" data-i18n-aria-label="lang_label"><button role="radio" data-act="lang" data-lang="fr" lang="fr">Fran&ccedil;ais</button><button role="radio" data-act="lang" data-lang="en" lang="en">English</button></div></div>
+      <div class="row"><span data-i18n="theme_label"></span>
+        <div class="seg seg-tight" role="radiogroup" data-i18n-aria-label="theme_label"><button role="radio" data-act="theme" data-theme-choice="auto" data-i18n="theme_auto"></button><button role="radio" data-act="theme" data-theme-choice="light" data-i18n="theme_light"></button><button role="radio" data-act="theme" data-theme-choice="dark" data-i18n="theme_dark"></button></div></div>
+    </div>
+  </section>
+
+  <section class="set">
+    <div><h2 data-i18n="adv_title"></h2><p class="hint" data-i18n="adv_sub"></p></div>
+    <div class="panel">
+      <button class="btn btn-wide" id="btnRunAdvisor" data-act="advisor" data-i18n="adv_btn"></button>
+      <div id="advisorResultBox"></div>
+    </div>
+  </section>
+
+  <form id="configForm" autocomplete="off">
+  <section class="set" id="setRuns">
+    <div><h2 data-i18n="cfg_sec1_title"></h2><p class="hint" data-i18n="cfg_sec1_sub"></p></div>
+    <div class="rows panel">
+      <div class="row"><label for="defEncoder" data-i18n="lbl_encoder"></label><select id="defEncoder"><!--ENCODERS--></select></div>
+      <div class="row"><label for="defPreset" data-i18n="launch_quality"></label>
+        <select id="defPreset"><option value="auto_vmaf" data-i18n="preset_auto_vmaf"></option><option value="balanced" data-i18n="preset_balanced"></option><option value="high_quality" data-i18n="preset_high_quality"></option><option value="space_saver" data-i18n="preset_space_saver"></option></select></div>
+      <div class="row"><label for="defOutputDrive" data-i18n="lbl_output_drive"></label><select id="defOutputDrive"></select></div>
+      <details class="sub-fold"><summary><span data-i18n="launch_more"></span><svg class="ico caret"><use href="#i-next"/></svg></summary>
+      <div class="row"><label for="defJobs" data-i18n="lbl_parallel"></label><input type="number" id="defJobs" min="1" max="8" value="1"></div>
+      <div class="row"><label for="defTargetVmaf"><span data-i18n="lbl_target_vmaf"></span><small data-i18n="lbl_target_vmaf_sub"></small></label><input type="number" id="defTargetVmaf" min="70" max="99.5" step="0.5" value="95"></div>
+      <div class="row"><label for="defMinVmaf"><span data-i18n="lbl_min_vmaf"></span><small data-i18n="lbl_min_vmaf_sub"></small></label><input type="number" id="defMinVmaf" min="60" max="99" step="0.5" value="92"></div>
+      <div class="row"><label for="defFilmGrain"><span data-i18n="grain_label"></span><small data-i18n="grain_range"></small></label><input type="number" id="defFilmGrain" min="0" max="50" value="0"></div>
+      <label class="row"><span data-i18n="cfg_verify"></span><input type="checkbox" role="switch" id="defVerifyQuality"></label>
+      <label class="row"><span data-i18n="chk_force_hevc"></span><input type="checkbox" role="switch" id="defForceHevc"></label>
+      <label class="row"><span data-i18n="chk_force_av1"></span><input type="checkbox" role="switch" id="defForceAv1"></label>
+      <label class="row"><span data-i18n="chk_bypass"></span><input type="checkbox" role="switch" id="defBypass"></label>
+      </details>
+    </div>
+  </section>
+
+  <section class="set" id="setPC">
+    <div><h2 data-i18n="cfg_sec2_title"></h2></div>
+    <div class="rows panel">
+      <div class="row"><label for="defActivityMode" data-i18n="act_card_title"></label><select id="defActivityMode"><option value="eco" data-i18n="act_opt_eco"></option><option value="pause" data-i18n="act_opt_pause"></option><option value="off" data-i18n="act_opt_off"></option></select></div>
+      <div class="row"><label for="defIdleMinutes" data-i18n="act_idle_label"></label><input type="number" id="defIdleMinutes" min="1" max="120" value="3"></div>
+      <details class="sub-fold"><summary><span data-i18n="launch_more"></span><svg class="ico caret"><use href="#i-next"/></svg></summary>
+      <label class="row"><span data-i18n="cfg_express"></span><input type="checkbox" role="switch" id="defExpressSetup"></label>
+      <label class="row"><span data-i18n="cfg_no_hwdec"></span><input type="checkbox" role="switch" id="defDisableHwDecode"></label>
+      <label class="row"><span data-i18n="cfg_partial_hash"></span><input type="checkbox" role="switch" id="defPartialHash"></label>
+      </details>
+    </div>
+  </section>
+
+  <section class="set" id="setPhone">
+    <div><h2 data-i18n="cfg_sec4_title"></h2><p class="hint" data-i18n="cfg_ntf_help"></p></div>
+    <div class="rows panel">
+      <label class="row"><span data-i18n="cfg_ntf_en"></span><input type="checkbox" role="switch" id="defNotifyEnabled"></label>
+      <div id="notifyDetails" hidden>
+        <div class="row stack"><label for="defNotifyTopic" data-i18n="cfg_ntf_topic"></label><input type="text" id="defNotifyTopic" maxlength="64" spellcheck="false" autocapitalize="off"></div>
+        <p class="hint"><span data-i18n="cfg_ntf_server"></span> <span id="notifyServer"></span></p>
+        <div class="btn-row"><button type="button" class="btn" id="btnNotifyTest" data-act="notifyTest" data-i18n="btn_ntf_test"></button><a class="btn" id="notifyOpen" data-i18n="cfg_ntf_open"></a></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="set" id="setAccess">
+    <div><h2 data-i18n="cfg_sec3_title"></h2><p class="hint" data-i18n="cfg_nopin_help"></p></div>
+    <div class="rows panel">
+      <label class="row"><span data-i18n="cfg_web_en"></span><input type="checkbox" role="switch" id="defWebEnabled"></label>
+      <div class="row"><span data-i18n="cfg_reach"></span>
+        <div class="seg seg-tight" role="radiogroup" data-i18n-aria-label="cfg_reach"><button type="button" role="radio" data-act="reach" data-host="127.0.0.1" data-i18n="cfg_sec2_title"></button><button type="button" role="radio" data-act="reach" data-host="0.0.0.0" data-i18n="cfg_reach_net"></button></div></div>
+      <div class="row stack"><label for="defNewAuthToken"><span data-i18n="cfg_pin_lbl"></span><small id="defAuthStatus"></small></label><input type="password" id="defNewAuthToken" autocomplete="new-password" data-i18n-placeholder="cfg_pin_ph"></div>
+      <input type="checkbox" id="defClearAuthToken" hidden>
+      <button type="button" class="btn btn-quiet" id="btnClearPIN" data-act="clearPIN"></button>
+      <label class="row"><span data-i18n="cfg_nopin_tailscale"></span><input type="checkbox" role="switch" id="defNoPinTailscale"></label>
+      <label class="row"><span data-i18n="cfg_nopin_local"></span><input type="checkbox" role="switch" id="defNoPinLocal"></label>
+      <details class="sub-fold"><summary><span data-i18n="cfg_listen_addr"></span><svg class="ico caret"><use href="#i-next"/></svg></summary>
+      <div class="row stack"><label for="defWebListenAddr"><small data-i18n="cfg_listen_sub"></small></label><input type="text" id="defWebListenAddr" placeholder="127.0.0.1:8300" spellcheck="false" autocapitalize="off" data-i18n-aria-label="cfg_listen_addr"></div>
+      </details>
+    </div>
+  </section>
+  </form>
+
+  <p class="hint about"><span id="aboutVersion"></span></p>
+  <div class="action-bar" id="saveBar" hidden>
+    <div class="action-text" data-i18n="cfg_dirty"></div>
+    <button class="btn" data-act="discardConfig" data-i18n="btn_discard"></button>
+    <button class="btn btn-go" data-act="saveConfig" data-i18n="btn_save"></button>
+  </div>
+</section>
+
+</main>
+</div>
+
+<!-- What runs, on every page except Live -->
+<div class="dock" id="dock" hidden>
+  <a class="dock-link" href="#live">
+    <span class="dock-text"><b id="dockTitle"></b><span id="dockSub"></span></span>
+    <span class="dock-bar"><i id="dockBar"></i></span>
+  </a>
+  <button class="icon-btn" id="dockPause" data-act="pause"></button>
+</div>
+
+<dialog class="sheet" id="stopSheet" aria-labelledby="stopTitle">
+  <h2 id="stopTitle" data-i18n="stop_title"></h2>
+  <button class="sheet-choice" id="btnStopAfter" data-act="stopAfter"><b id="stopAfterText"></b><span data-i18n="stop_after_sub"></span></button>
+  <button class="sheet-choice danger hold" id="btnStopNow" data-hold="stopNow"><b data-i18n="btn_stop_now"></b><span data-i18n="stop_now_sub"></span></button>
+  <button class="btn btn-wide" data-act="closeSheet" data-i18n="modal_keep_going"></button>
+</dialog>
+
+<dialog class="sheet" id="origModal" aria-labelledby="origAskTitle">
+  <h2 id="origAskTitle" data-i18n="orig_ask_title"></h2>
+  <p class="sheet-figure" id="origAskCount"></p>
+  <p class="warn-text" id="origAskUnmeasured"></p>
+  <p class="warn-text" id="origAskRoom"></p>
+  <p class="hint" data-i18n="orig_ask_body"></p>
+  <button class="btn btn-go btn-wide" id="btnOrigMeasured" data-act="replaceMeasured"></button>
+  <button class="btn btn-go btn-wide" id="btnOrigReplace" data-act="replaceOriginals"></button>
+  <button class="btn btn-wide" id="btnOrigBinOnly" data-act="binOriginals" data-i18n="orig_btn_bin"></button>
+  <button class="btn btn-quiet btn-wide" data-act="closeSheet" data-i18n="btn_cancel"></button>
+</dialog>
+
+<dialog class="sheet" id="authModal" aria-labelledby="authTitle">
+  <form id="authForm">
+    <h2 id="authTitle" data-i18n="modal_auth_title"></h2>
+    <p class="hint" data-i18n="modal_auth_body"></p>
+    <input type="password" id="authTokenInput" autocomplete="current-password" data-i18n-aria-label="cfg_pin_lbl">
+    <p class="warn-text" id="authError" role="alert"></p>
+    <button class="btn btn-go btn-wide" data-i18n="btn_unlock"></button>
+    <button type="button" class="btn btn-quiet btn-wide" id="authCancel" data-act="closeLogin" data-i18n="btn_cancel" hidden></button>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite"><span id="toastText"></span><button class="btn btn-quiet" id="toastUndo" data-act="undo" data-i18n="btn_undo" hidden></button></div>
+
+<script>
+/*I18N*/
+/*JS*/
+</script>
+</body>
+</html>

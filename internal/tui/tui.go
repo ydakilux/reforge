@@ -1,19 +1,20 @@
 // Package tui provides a Bubble Tea–based terminal UI for Reforge.
 //
-// Layout (adapts to terminal width):
+// Layout of a run (the same from 40 columns to a full screen):
 //
-//	╭─ Reforge ─────────────────────────────────── ⏱ 00:02:34 ─╮
-//	│                                                           │
-//	│  [3/12] myvideo_long.mkv              1080p              │
-//	│  ████████████████░░░░░░░░   64%  elapsed 0:45  ETA ~25s  │
-//	│                                                           │
-//	│  [4/12] another_film.mp4               720p              │
-//	│  ██████░░░░░░░░░░░░░░░░░░   24%  elapsed 1:12  ETA ~3m   │
-//	│                                                           │
-//	├─ Log ─────────────────────────────────────────────────── ┤
-//	│  ✓ KEPT    film_a.mkv   234.5 MB → 156.2 MB  (-33.3%)   │
-//	│  ✗ DISCARD film_b.mp4   890.1 MB → 912.3 MB  (+2.5%)    │
-//	╰─────────────────────────────────────────────────────────╯
+//	Reforge  http://192.168.1.20:8300                 0:42:18
+//	1:28:40 left   40 of 48 files                         76%
+//	━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━────────────────
+//
+//	alpine_lake_dawn_4k.mp4                               74%
+//	━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━──────────────────
+//	2160p, Encode                        1:48 elapsed, ~0:38 left
+//
+//	─ Log ───────────────────────────────────────────────────
+//	✓ KEPT    film_a.mkv   234.5 MB → 156.2 MB  (-33.3%)
+//	[ Pause p ] [ Eco e ] [ Finish s ] [ Stop q ]
+//
+// The buttons at the bottom can be clicked or tapped, see package theme.
 //
 // External goroutines (FFmpeg workers) drive the UI by calling methods on [UI].
 // Those methods are thread-safe and send messages to the Bubble Tea program via
@@ -24,6 +25,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,73 +37,11 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"golang.org/x/term"
 
+	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/logging"
 	"github.com/ydakilux/reforge/internal/progress"
-)
-
-// ── Styles ────────────────────────────────────────────────────────────────────
-
-var (
-	colorAccent  = lipgloss.Color("#7C3AED") // purple
-	colorOK      = lipgloss.Color("#22C55E") // green
-	colorWarn    = lipgloss.Color("#F59E0B") // amber
-	colorErr     = lipgloss.Color("#EF4444") // red
-	colorMuted   = lipgloss.Color("#6B7280") // gray
-	colorFill    = lipgloss.Color("#7C3AED")
-	colorEmpty   = lipgloss.Color("#374151")
-	colorBorder  = lipgloss.Color("#4B5563")
-	colorTimer   = lipgloss.Color("#A78BFA")
-	colorHeading = lipgloss.Color("#E5E7EB")
-
-	styleBorder = lipgloss.NewStyle().
-			Border(lipgloss.RoundedBorder()).
-			BorderForeground(colorBorder)
-
-	styleTitle = lipgloss.NewStyle().
-			Foreground(colorAccent).
-			Bold(true)
-
-	styleTimer = lipgloss.NewStyle().
-			Foreground(colorTimer).
-			Bold(true)
-
-	styleFileName = lipgloss.NewStyle().
-			Foreground(colorHeading).
-			Bold(true)
-
-	styleMeta = lipgloss.NewStyle().
-			Foreground(colorMuted)
-
-	stylePct = lipgloss.NewStyle().
-			Foreground(colorAccent).
-			Width(5).
-			Align(lipgloss.Right)
-
-	styleElapsed = lipgloss.NewStyle().
-			Foreground(colorMuted)
-
-	styleETA = lipgloss.NewStyle().
-			Foreground(colorMuted)
-
-	styleLogOK = lipgloss.NewStyle().
-			Foreground(colorOK)
-
-	styleLogDiscard = lipgloss.NewStyle().
-			Foreground(colorWarn)
-
-	styleLogErr = lipgloss.NewStyle().
-			Foreground(colorErr)
-
-	styleLogInfo = lipgloss.NewStyle().
-			Foreground(colorMuted)
-
-	styleSectionLabel = lipgloss.NewStyle().
-				Foreground(colorMuted).
-				Bold(false)
-
-	styleMuted = lipgloss.NewStyle().
-			Foreground(colorMuted)
+	"github.com/ydakilux/reforge/internal/theme"
 )
 
 // ── Message types ─────────────────────────────────────────────────────────────
@@ -143,6 +84,9 @@ type msgShowSummary struct {
 	lines []string
 	offer string
 }
+
+// msgFreed tells how large the converted files were and are.
+type msgFreed struct{ before, after int64 }
 
 type msgStartTimer struct{}
 
@@ -194,6 +138,7 @@ const (
 	kindDiscard
 	kindError
 	kindSkipped
+	kindWarn    // a warning or an error of the log
 	kindSummary // used for the final stats block — rendered in bright heading colour
 )
 
@@ -292,6 +237,9 @@ type model struct {
 	// summaryReady is true after ShowSummary has delivered its lines; in this
 	// state Enter/q quits the TUI instead of triggering control actions.
 	summaryReady bool
+	freed        msgFreed
+	fullLog      bool      // show every line of the log, not only the results
+	endedAt      time.Time // when the summary came: the clock stops
 	// offer is a next step that the summary proposes ("" for none); offerTaken
 	// tells whether the user accepted it with Enter.
 	offer      string
@@ -372,6 +320,18 @@ func (m model) Init() tea.Cmd {
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if click, ok := msg.(tea.MouseMsg); ok {
+		key, zone := theme.Press(click, m.frame())
+		switch {
+		case m.phase == phaseSetup && zone != "":
+			msg = msgPressed(zone)
+		case key != "":
+			msg = theme.KeyMsg(key)
+		default:
+			return m, nil
+		}
+	}
+
 	// ── Setup phase ───────────────────────────────────────────────────────────
 	if m.phase == phaseSetup {
 		if wu, ok := msg.(msgSetWebURL); ok {
@@ -432,6 +392,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case tea.KeyMsg:
 		// In summary-ready mode the only action is to quit.
+		if key := msg.String(); key == "l" || key == "L" {
+			m.fullLog = !m.fullLog
+			if m.vpReady {
+				m.vp.SetContent(m.renderLogContent())
+				m.vp.GotoBottom()
+			}
+			m.userScrolled = false
+			return m, nil
+		}
 		if m.summaryReady {
 			switch msg.String() {
 			case "esc", "enter", "q", "Q", "ctrl+c", " ":
@@ -563,6 +532,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Rerender on each tick so elapsed/ETA update live.
 		// Also keep viewport content fresh.
 		if m.vpReady {
+			m.vp.Height = m.logViewportHeight() // the buttons change with the state
 			m.vp.SetContent(m.renderLogContent())
 			if !m.userScrolled {
 				m.vp.GotoBottom()
@@ -637,7 +607,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case msgLog:
-		m.logLines = append(m.logLines, logLine{text: msg.text, kind: kindSkipped})
+		kind := kindSkipped
+		if strings.Contains(msg.text, logging.WarnSign) {
+			kind = kindWarn
+		}
+		m.logLines = append(m.logLines, logLine{text: msg.text, kind: kind})
 		if len(m.logLines) > maxLogLines {
 			m.logLines = m.logLines[len(m.logLines)-maxLogLines:]
 		}
@@ -649,8 +623,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case msgFreed:
+		m.freed = msg
+		return m, nil
+
 	case msgShowSummary:
-		// Append a blank separator then all summary lines.
+		// The app wrote the summary to its log too: show it once.
+		m.logLines = slices.DeleteFunc(m.logLines, func(ll logLine) bool {
+			text := logTime.ReplaceAllString(ll.text, "")
+			return slices.Contains(msg.lines, text) || slices.Contains(msg.lines, " "+text)
+		})
 		m.logLines = append(m.logLines, logLine{text: "", kind: kindSkipped})
 		for _, l := range msg.lines {
 			m.logLines = append(m.logLines, logLine{text: l, kind: kindSummary})
@@ -658,11 +640,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if len(m.logLines) > maxLogLines {
 			m.logLines = m.logLines[len(m.logLines)-maxLogLines:]
 		}
-		if msg.offer != "" {
-			m.logLines = append(m.logLines, logLine{text: "", kind: kindSummary}, logLine{text: "➜ " + msg.offer, kind: kindKept})
-		}
 		m.offer = msg.offer
 		m.summaryReady = true
+		m.endedAt = time.Now()
 		if m.vpReady {
 			m.vp.Height = m.logViewportHeight()
 			m.vp.SetContent(m.renderLogContent())
@@ -691,21 +671,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	// Forward mouse and other events to viewport
-	var cmd tea.Cmd
-	prevOffset := m.vp.YOffset
-	m.vp, cmd = m.vp.Update(msg)
-	if m.vp.YOffset != prevOffset {
-		m.userScrolled = !m.vp.AtBottom()
-	}
-	return m, cmd
+	return m, nil
 }
 
-// globalETA returns the estimated total duration of the run ("~X:XX") or ""
-// when there is not enough data yet.
-func (m model) globalETA() string {
+// remaining returns the estimated time to the end of the run, or 0 when there
+// is not enough data yet.
+func (m model) remaining() time.Duration {
 	if !m.timerActive || m.firstJobStart.IsZero() {
-		return ""
+		return 0
 	}
 	now := time.Now()
 	run := progress.Run{
@@ -718,244 +691,260 @@ func (m model) globalETA() string {
 	for _, js := range m.jobs {
 		run.Active = append(run.Active, progress.Job{Pct: js.pct, Elapsed: m.activeDuration(js.startedAt, now)})
 	}
-	remaining, ok := progress.Remaining(run)
+	left, ok := progress.Remaining(run)
 	if !ok {
-		return ""
+		return 0
 	}
-	total := m.activeDuration(m.timerStart, now) + remaining
-	return "~" + fmtDuration(total.Round(time.Second))
+	return left.Round(time.Second)
 }
 
-func (m model) View() string {
+// runPct tells how much of the run is done, by size when it is known.
+func (m model) runPct() int {
+	switch {
+	case m.summaryReady && m.stopKind == StopKindNone:
+		return 100
+	case m.etaTotalFiles <= 0:
+		return 0
+	}
+	done, total := int64(m.etaDoneFiles), int64(m.etaTotalFiles)
+	part := int64(1) // what one file in progress counts for
+	if m.etaTotalBytes > 0 {
+		part = (m.etaTotalBytes - m.etaDoneBytes) / max(1, total-done)
+		done, total = m.etaDoneBytes, m.etaTotalBytes
+	}
+	done *= 100
+	for _, j := range m.jobs {
+		done += part * int64(j.pct)
+	}
+	return clampPct(int(done / total))
+}
+
+func (m model) View() string { return theme.Strip(m.frame()) }
+
+// frame draws the screen with the marks of its buttons.
+func (m model) frame() string {
 	if m.phase == phaseSetup {
-		return m.setup.view()
+		return m.setup.frame()
 	}
-	inner := m.renderInner()
-	// Wrap in rounded border, respecting terminal width
-	available := m.width - 2 // 2 for border
-	if available < 20 {
-		available = 20
-	}
-	return styleBorder.Width(available).MaxHeight(m.height).Render(inner)
-}
-
-func (m model) renderInner() string {
 	w := m.innerWidth()
 	var b strings.Builder
+	b.WriteString(theme.Spread(theme.Brand.Render("Reforge")+"  "+theme.Muted.Render(m.webURL), m.renderTimer(), w) + "\n")
 
-	// ── Title bar ──
-	title := styleTitle.Render("Reforge")
-	if m.webURL != "" && w >= 60 {
-		title += styleMeta.Render("  ·  " + m.webURL)
+	pct := m.runPct()
+	lead := i18n.T("Starting…")
+	switch left := m.remaining(); {
+	case m.summaryReady && m.stopKind != StopKindNone:
+		lead = i18n.T("Conversion stopped")
+	case m.summaryReady:
+		lead = i18n.T("Conversion complete")
+	case left > 0:
+		lead = i18n.T("%s left", fmtDuration(left))
+	case len(m.jobs) > 0:
+		lead = i18n.T("Estimating…")
 	}
-	var timerStr string
-	if m.timerActive {
-		elapsed := m.activeDuration(m.timerStart, time.Now()).Round(time.Second)
-		timerPart := styleTimer.Render("⏱ " + fmtDuration(elapsed))
-		if eta := m.globalETA(); eta != "" {
-			timerStr = timerPart + styleTimer.Render(" / "+eta)
-		} else {
-			timerStr = timerPart
-		}
+	counts := ""
+	if m.etaTotalFiles > 0 {
+		counts = theme.Muted.Render("   " + i18n.T("%d/%d files", m.etaDoneFiles, m.etaTotalFiles))
 	}
-	titleLine := truncateANSI(padBetween(title, timerStr, w-1), w-1)
-	b.WriteString(titleLine + "\n")
-
-	// ── Control status bar ──
-	b.WriteString(m.renderControlBar(w) + "\n")
-
-	// ── Active jobs ──
+	b.WriteString(theme.Spread(theme.Strong.Render(lead)+counts, theme.Strong.Render(fmt.Sprintf("%d%%", pct)), w) + "\n")
+	if before, after := m.freed.before, m.freed.after; m.summaryReady && before > after {
+		b.WriteString(theme.Shrink(before, after, w) + "\n")
+		b.WriteString(theme.Spread(theme.Muted.Render(fileutil.FormatBytes(before)+" → ")+theme.Strong.Render(fileutil.FormatBytes(after)),
+			theme.OK.Render(i18n.T("%s saved", fileutil.FormatBytes(before-after))), w) + "\n\n")
+	} else {
+		b.WriteString(theme.Temper(pct, w) + "\n\n")
+	}
+	for _, js := range m.jobs {
+		b.WriteString(m.renderJob(js, w))
+	}
 	if len(m.jobs) > 0 {
 		b.WriteString("\n")
-		for _, js := range m.jobs {
-			b.WriteString(m.renderJob(js, w))
-		}
 	}
 
-	// ── Log section ──
-	var logLabel string
+	label := i18n.T("Finished files")
+	if m.fullLog {
+		label = i18n.T("Log")
+	}
 	if m.userScrolled && m.vpReady {
-		pct := m.vp.ScrollPercent()
-		logLabel = i18n.T("Log  %d%%", int(pct*100))
-	} else {
-		logLabel = i18n.T("Log")
+		label += fmt.Sprintf("  %d%%", int(m.vp.ScrollPercent()*100))
 	}
-	sep := m.renderSectionSep(logLabel, w)
-	b.WriteString(sep + "\n")
-	// Viewport for scrolling log
-	if !m.vpReady {
-		// First time: initialize viewport
-		// (can't mutate m here; do it next tick after size is known)
-		// For now render log lines directly
-		lines := m.lastLogLines(m.logHeight())
-		for i, ll := range lines {
-			b.WriteString(m.renderLogLine(ll, w))
-			if i < len(lines)-1 {
-				b.WriteString("\n")
-			}
-		}
-	} else {
+	b.WriteString(m.renderSectionSep(label, w) + "\n")
+	if m.vpReady {
 		b.WriteString(m.vp.View())
-	}
-
-	return b.String()
-}
-
-// renderControlBar renders the one-line hint/status row just below the title.
-func (m model) renderControlBar(w int) string {
-	actHint := m.activityBadge
-	if actHint == "" {
-		actHint = "eco"
-	}
-	mins := m.idleMins
-	if mins <= 0 {
-		mins = 3
-	}
-	var status string
-	switch {
-	case m.summaryReady:
-		if m.offer != "" {
-			status = styleLogOK.Render(i18n.T("✓ Done — [Enter] Replace the originals…  [Esc/q] Exit"))
-		} else if m.webURL != "" {
-			status = styleLogOK.Render(i18n.T("✓ Done — Web UI still active (add batches in browser) · [Esc/q] Exit"))
-		} else {
-			status = styleLogOK.Render(i18n.T("✓ Conversion complete — [Esc/Enter/q] Exit  ↑↓/PgUp/PgDn scroll"))
+	} else {
+		for _, ll := range m.lastLogLines(m.logHeight()) {
+			b.WriteString(m.renderLogLine(ll, w) + "\n")
 		}
-	case m.confirmQuit:
-		status = styleLogErr.Render(i18n.T("⚠  Cancel all conversions now?  [y] yes, cancel   [any other key] keep going"))
-	case m.stopKind == StopKindNow:
-		status = styleLogErr.Render(i18n.T("⛔ Cancelling — waiting for FFmpeg to stop…"))
-	case m.stopKind == StopKindAfterCurrent:
-		status = styleLogDiscard.Render(i18n.T("⏹  Finishing current files, then stopping…  [q] cancel now"))
-	case m.paused:
-		status = styleTimer.Render(i18n.T("⏸  Paused — [p] resume  [e] %s  [s] finish current  [q] cancel", actHint))
-	case m.autoPaused:
-		status = styleLogDiscard.Render(i18n.T("⏸  Auto-paused (PC in use, resumes after %dm idle) — [p] resume  [e] %s  [q] cancel", mins, actHint))
-	case m.userScrolled:
-		status = styleMuted.Render(i18n.T("[p] pause  [e] %s  [s] finish  [q] cancel  ↑↓ scroll  [G] follow", actHint))
-	default:
-		status = styleMuted.Render(i18n.T("[p] pause  [e] %s  [s] finish current  [q] cancel now  ↑↓ scroll", actHint))
 	}
-	// Pad/truncate to width
-	sw := lipgloss.Width(status)
-	if sw < w {
-		status += strings.Repeat(" ", w-sw)
-	}
-	return truncateANSI(status, w)
+	return indent(theme.Page(strings.TrimRight(b.String(), "\n"), "", m.renderControlBar(w), w, m.height))
 }
 
-func (m model) renderJob(js *jobState, w int) string {
-	var b strings.Builder
+// indent leaves one empty column on the left.
+func indent(frame string) string { return " " + strings.ReplaceAll(frame, "\n", "\n ") }
 
-	// Row 1: filename + resolution / stage
-	var rightMetaParts []string
+func (m model) renderTimer() string {
+	if !m.timerActive {
+		return ""
+	}
+	end := m.endedAt
+	if end.IsZero() {
+		end = time.Now()
+	}
+	return theme.Muted.Render(fmtDuration(m.activeDuration(m.timerStart, end).Round(time.Second)))
+}
+
+// renderControlBar draws the state of the run and, below it, the buttons.
+func (m model) renderControlBar(w int) string {
+	status, buttons := m.controls()
+	if len(buttons) > 0 && !m.confirmQuit {
+		label := i18n.T("Log")
+		if m.fullLog {
+			label = i18n.T("Finished files")
+		}
+		buttons = append(buttons, theme.Button{Key: "l", Label: label})
+	}
+	if m.userScrolled && !m.confirmQuit {
+		buttons = append(buttons, theme.Button{Key: "G", Label: i18n.T("Latest lines")})
+	}
+	if len(buttons) == 0 {
+		return status
+	}
+	return lipgloss.NewStyle().Width(w).Render(status) + "\n" + theme.Bar(w, m.height, buttons...)
+}
+
+func (m model) controls() (status string, buttons []theme.Button) {
+	quit := theme.Button{Key: "q", Label: i18n.T("Stop")}
+	pause := theme.Button{Key: "p", Label: i18n.T("Pause")}
+	resume := theme.Button{Key: "p", Label: i18n.T("Resume"), Primary: true}
+	mode := m.activityBadge
+	if mode == "" {
+		mode = i18n.T("go slower")
+	}
+	activity := theme.Button{Key: "e", Label: i18n.T("PC in use: %s", mode)}
+	finish := theme.Button{Key: "s", Label: i18n.T("Finish files")}
+	switch {
+	case m.summaryReady && m.offer != "":
+		return theme.OK.Render(m.offer), []theme.Button{
+			{Key: "enter", Label: i18n.T("Replace the originals"), Primary: true}, {Key: "esc", Label: i18n.T("Exit")}}
+	case m.summaryReady:
+		if m.webURL != "" {
+			status = theme.OK.Render(i18n.T("The web page stays open until you exit."))
+		}
+		return status, []theme.Button{{Key: "esc", Label: i18n.T("Exit"), Primary: true}}
+	case m.confirmQuit:
+		return theme.Problem.Render(i18n.T("Stop now? The work on the current files is lost.")), []theme.Button{
+			{Key: "y", Label: i18n.T("Yes, stop")}, {Key: "esc", Label: i18n.T("Keep converting"), Primary: true}}
+	case m.stopKind == StopKindNow:
+		return theme.Problem.Render(i18n.T("Stopping, waiting for FFmpeg…")), nil
+	case m.stopKind == StopKindAfterCurrent:
+		return theme.Caution.Render(i18n.T("Finishing the current files, then stopping…")), []theme.Button{quit}
+	case m.paused:
+		return theme.Caution.Render(i18n.T("Paused")), []theme.Button{resume, activity, finish, quit}
+	case m.autoPaused:
+		mins := m.idleMins
+		if mins <= 0 {
+			mins = 3
+		}
+		return theme.Caution.Render(i18n.T("Paused while the PC is in use, resumes after %d min without activity", mins)), []theme.Button{resume, activity, quit}
+	}
+	return "", []theme.Button{pause, activity, finish, quit}
+}
+
+// renderJob draws one file in progress, in jobRows lines.
+func (m model) renderJob(js *jobState, w int) string {
+	pct := fmt.Sprintf("  %d%%", js.pct)
+	name := theme.Strong.Render(truncate(js.label, max(10, w-len(pct))))
+	var meta []string
 	if js.heightP > 0 {
-		rightMetaParts = append(rightMetaParts, fmt.Sprintf("%dp", js.heightP))
+		meta = append(meta, fmt.Sprintf("%dp", js.heightP))
 	}
 	if js.stage != "" {
-		rightMetaParts = append(rightMetaParts, js.stage)
+		meta = append(meta, js.stage)
 	}
-	resRaw := strings.Join(rightMetaParts, " · ")
-	res := ""
-	if resRaw != "" {
-		res = styleMeta.Render(resRaw)
+	times := fmtDuration(m.jobElapsed(js))
+	if js.pct > 0 {
+		times = i18n.T("%s elapsed, %s left", times, m.jobETA(js))
 	}
-	counter := styleMeta.Render(fmt.Sprintf("[%d/%d]", js.fileNum, js.totalFiles))
-	labelBudget := w - lipgloss.Width(counter) - lipgloss.Width(res) - 3
-	if labelBudget < 10 {
-		labelBudget = 10
-	}
-	label := truncate(js.label, labelBudget)
-	nameLine := counter + " " + styleFileName.Render(label)
-	row1 := padBetween(nameLine, res, w)
-	b.WriteString(row1 + "\n")
-
-	// Row 2: progress bar + pct + elapsed + eta
-	// Build the right-hand side first so we can measure its true rendered
-	// width and give the bar exactly the remaining columns.
-	pctStr := stylePct.Render(fmt.Sprintf("%d%%", js.pct))
-	elapsedStr := styleElapsed.Render(i18n.T("elapsed %s", fmtDuration(m.jobElapsed(js))))
-	etaStr := styleETA.Render("ETA " + m.jobETA(js))
-	right := pctStr + "  " + elapsedStr + "  " + etaStr
-	const sep = "  " // gap between bar and right side
-	barWidth := w - lipgloss.Width(right) - len(sep)
-	if barWidth < 10 {
-		barWidth = 10
-	}
-	bar := renderBar(js.pct, barWidth)
-	row2 := bar + sep + right
-	// Clamp to width (safety net for very narrow terminals)
-	row2 = truncateANSI(row2, w)
-	b.WriteString(row2 + "\n\n")
-
-	return b.String()
+	return theme.Spread(name, theme.Strong.Render(pct), w) + "\n" +
+		renderBar(js.pct, w) + "\n" +
+		theme.Spread(theme.Muted.Render(strings.Join(meta, ", ")), theme.Muted.Render(times), w) + "\n"
 }
 
+const jobRows = 3
+
 func (m model) renderLogLine(ll logLine, w int) string {
-	text := truncate(ll.text, w)
+	text := ll.text
+	if w < 60 {
+		text = logTime.ReplaceAllString(text, "")
+	}
+	text = truncate(text, w)
 	switch ll.kind {
 	case kindKept:
-		return styleLogOK.Render(text)
-	case kindDiscard:
-		return styleLogDiscard.Render(text)
+		return theme.OK.Render(text)
+	case kindDiscard, kindWarn:
+		return theme.Caution.Render(text)
 	case kindError:
-		return styleLogErr.Render(text)
+		return theme.Problem.Render(text)
 	case kindSummary:
-		return lipgloss.NewStyle().Foreground(colorHeading).Render(text)
+		return theme.Text.Render(text)
 	default:
-		return styleLogInfo.Render(text)
+		return theme.Muted.Render(text)
 	}
+}
+
+// shownLines are the results and the warnings, or the whole log on demand.
+func (m model) shownLines() []logLine {
+	if m.fullLog {
+		return m.logLines
+	}
+	var out []logLine
+	for _, ll := range m.logLines {
+		if ll.kind != kindSkipped {
+			out = append(out, ll)
+		}
+	}
+	if len(out) == 0 && len(m.logLines) > 0 {
+		out = []logLine{{text: i18n.T("The finished files show here."), kind: kindSkipped}}
+	}
+	return out
 }
 
 func (m model) renderLogContent() string {
 	w := m.innerWidth()
 	var lines []string
-	for _, ll := range m.logLines {
+	for _, ll := range m.shownLines() {
 		lines = append(lines, m.renderLogLine(ll, w))
 	}
 	return strings.Join(lines, "\n")
 }
 
 func (m model) renderSectionSep(label string, w int) string {
-	lbl := styleSectionLabel.Render(" " + label + " ")
-	lblWidth := lipgloss.Width(lbl)
-	lineWidth := w - lblWidth - 1
-	if lineWidth < 0 {
-		lineWidth = 0
-	}
-	return styleMuted.Render("─") + lbl + styleMuted.Render(strings.Repeat("─", lineWidth))
+	rest := max(0, w-lipgloss.Width(label)-4)
+	return theme.Faint.Render("─ ") + theme.Muted.Render(label) + theme.Faint.Render(" "+strings.Repeat("─", rest+1))
 }
 
-// innerWidth is the usable width inside the border.
-func (m model) innerWidth() int {
-	w := m.width - 4 // 2 border + 2 padding
-	if w < 20 {
-		w = 20
-	}
-	return w
-}
+// innerWidth is the usable width, with one empty column on each side.
+func (m model) innerWidth() int { return max(20, m.width-2) }
 
+// logHeight is what the other parts of the screen leave to the log.
 func (m model) logHeight() int {
-	// title(1) + controlBar(1) + sep(1) + blank before jobs(1 if any) + jobs*3 + top/bottom border(2) + 1 margin
-	used := 3 + len(m.jobs)*3
+	used := 5 // header, time, bar, blank, log title
+	if m.summaryReady && m.freed.before > m.freed.after {
+		used++ // the sizes under the bar
+	}
+	used += lipgloss.Height(m.renderControlBar(m.innerWidth()))
 	if len(m.jobs) > 0 {
-		used++ // blank line before first job
+		used += len(m.jobs)*jobRows + 1
 	}
-	h := m.height - 4 - used
-	if h < 3 {
-		h = 3
-	}
-	return h
+	return max(3, m.height-used)
 }
 
 func (m model) logViewportWidth() int  { return m.innerWidth() }
 func (m model) logViewportHeight() int { return m.logHeight() }
 
 func (m model) lastLogLines(n int) []logLine {
-	if len(m.logLines) <= n {
-		return m.logLines
-	}
-	return m.logLines[len(m.logLines)-n:]
+	lines := m.shownLines()
+	return lines[max(0, len(lines)-n):]
 }
 
 // clampPct bounds a progress percentage to [0, 100]. FFmpeg can report more
@@ -971,31 +960,8 @@ func clampPct(p int) int {
 	return p
 }
 
-// renderBar renders a Unicode block progress bar of the given width.
-func renderBar(pct, width int) string {
-	if width <= 0 {
-		return ""
-	}
-	filled := width * pct / 100
-	if filled > width {
-		filled = width
-	}
-	fill := lipgloss.NewStyle().Foreground(colorFill).Render(strings.Repeat("█", filled))
-	empty := lipgloss.NewStyle().Foreground(colorEmpty).Render(strings.Repeat("░", width-filled))
-	return fill + empty
-}
-
-// padBetween returns a string of exactly width runes with left on the left and
-// right on the right, filled with spaces in between.
-func padBetween(left, right string, width int) string {
-	lw := lipgloss.Width(left)
-	rw := lipgloss.Width(right)
-	gap := width - lw - rw
-	if gap < 1 {
-		gap = 1
-	}
-	return left + strings.Repeat(" ", gap) + right
-}
+// renderBar renders a progress bar of the given width.
+func renderBar(pct, width int) string { return theme.Temper(pct, width) }
 
 func fmtDuration(d time.Duration) string {
 	d = d.Round(time.Second)
@@ -1018,10 +984,7 @@ func truncate(s string, maxLen int) string {
 	if lipgloss.Width(s) <= maxLen {
 		return s
 	}
-	if maxLen <= 3 {
-		return cutWidth(s, maxLen)
-	}
-	return cutWidth(s, maxLen-3) + "..."
+	return cutWidth(s, maxLen-1) + "…"
 }
 
 // cutWidth returns the longest prefix of s that fits in w terminal cells.
@@ -1037,23 +1000,6 @@ func cutWidth(s string, w int) string {
 		cur += rw
 	}
 	return b.String()
-}
-
-// truncateANSI truncates an ANSI-styled string to at most maxLen visible
-// columns. Iterates from the tail since ANSI escape sequences make byte-length
-// unreliable; lipgloss.Width gives the true visible column count.
-func truncateANSI(s string, maxLen int) string {
-	if maxLen <= 0 {
-		return ""
-	}
-	if lipgloss.Width(s) <= maxLen {
-		return s
-	}
-	runes := []rune(s)
-	for len(runes) > 0 && lipgloss.Width(string(runes)) > maxLen {
-		runes = runes[:len(runes)-1]
-	}
-	return string(runes)
 }
 
 // ── UI (thread-safe façade) ───────────────────────────────────────────────────
@@ -1301,6 +1247,13 @@ func (u *UI) ShowSummary(lines []string, offer string, waitForUser bool) (accept
 	return <-u.offerTaken
 }
 
+// Freed tells how large the converted files were and are, for the summary.
+func (u *UI) Freed(before, after int64) {
+	if !u.plain {
+		u.prog.Send(msgFreed{before, after})
+	}
+}
+
 // StartTimer signals that work has begun — starts the global elapsed timer.
 func (u *UI) StartTimer() {
 	u.timerStart = time.Now()
@@ -1448,6 +1401,12 @@ type tuiWriter struct {
 
 // Write implements io.Writer. Lines marked with logging.FileOnlyPrefix are
 // dropped from the screen.
+// logTime matches the time at the start of a log line.
+var logTime = regexp.MustCompile(`^\[[0-9:.]+\] `)
+
+// emptyLogLine matches a line with nothing after its time.
+var emptyLogLine = regexp.MustCompile(`^(\[[0-9:.]+\])?\s*$`)
+
 func (w *tuiWriter) Write(p []byte) (n int, err error) {
 	w.mu.Lock()
 	var emitted []string
@@ -1461,7 +1420,7 @@ func (w *tuiWriter) Write(p []byte) (n int, err error) {
 		line := strings.TrimRight(s[:idx], "\r")
 		w.buf.Reset()
 		w.buf.WriteString(s[idx+1:])
-		if line != "" && !strings.Contains(line, logging.FileOnlyPrefix) {
+		if !emptyLogLine.MatchString(line) && !strings.Contains(line, logging.FileOnlyPrefix) {
 			emitted = append(emitted, line)
 		}
 	}

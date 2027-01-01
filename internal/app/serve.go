@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -371,7 +372,15 @@ func RunServe(args []string) {
 		Logger: logger,
 	})
 	if err != nil {
-		fmt.Fprint(os.Stderr, i18n.T("Failed to start Web server on %s: %v\n", cfg.Web.ListenAddr, err))
+		if errors.Is(err, syscall.EADDRINUSE) || errors.Is(err, syscall.Errno(10048)) { // 10048 on Windows
+			fmt.Fprint(os.Stderr, i18n.T("\nAnother program already uses %s, most likely Reforge itself.\nOpen that page in a browser, or close the other Reforge, or choose another port with --addr.\n", cfg.Web.ListenAddr))
+		} else {
+			fmt.Fprint(os.Stderr, i18n.T("Failed to start Web server on %s: %v\n", cfg.Web.ListenAddr, err))
+		}
+		if args == nil { // from the menu: the window would close with the message
+			fmt.Fprint(os.Stderr, i18n.T("\nPress Enter to close.\n"))
+			_, _ = fmt.Scanln()
+		}
 		os.Exit(1)
 	}
 	// Before the server starts, so that saved runs come before new requests.

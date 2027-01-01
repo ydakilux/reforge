@@ -134,19 +134,12 @@ func TestLoginLimiterStaysBounded(t *testing.T) {
 }
 
 // HTML-escaped text inside an inline handler is unescaped before it runs, so a
-// file or folder name placed there could inject script. Handlers must read
-// names from data attributes instead.
-func TestInlineHandlersEmbedNoText(t *testing.T) {
+// file or folder name placed there could inject script. The page has no inline
+// handler: buttons carry data attributes that one listener reads.
+func TestPageHasNoInlineHandlers(t *testing.T) {
 	w := send(newSecurityTestServer(t, ""), http.MethodGet, "/", "", nil)
 	page, _ := io.ReadAll(w.Body)
-	handlers := regexp.MustCompile(`on[a-z]+="[^"]*' \+ ([^+]+) \+`).FindAllSubmatch(page, -1)
-	if len(handlers) == 0 {
-		t.Fatal("no inline handler found: update this test")
-	}
-	numeric := regexp.MustCompile(`(?i)(id|num|page|idx|i)$`)
-	for _, h := range handlers {
-		if arg := strings.TrimSpace(string(h[1])); !numeric.MatchString(arg) {
-			t.Errorf("handler embeds %q: %s", arg, h[0])
-		}
+	for _, h := range regexp.MustCompile(`<[^<>]*\son[a-z]+="[^"]*"`).FindAll(page, -1) {
+		t.Errorf("inline handler: %s", h)
 	}
 }

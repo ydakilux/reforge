@@ -32,6 +32,7 @@ import (
 	"github.com/ydakilux/reforge/internal/database"
 	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/quality"
+	"github.com/ydakilux/reforge/internal/theme"
 	"github.com/ydakilux/reforge/internal/webui"
 )
 
@@ -80,7 +81,7 @@ func RunLauncher() LauncherResult {
 	for {
 		m := newLauncherModel(store)
 		m.storeErr = storeErr
-		p := tea.NewProgram(m, tea.WithAltScreen())
+		p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 		final, err := p.Run()
 		if err != nil {
 			fmt.Println(i18n.T("launcher error:"), err)
@@ -130,10 +131,6 @@ const (
 	actionStats
 	actionRecent
 	actionOriginals
-	actionErrors
-	actionNotBeneficial
-	actionFormats
-	actionSpaceSaved
 	actionDashboard
 	actionLanguage
 	actionQuit
@@ -146,17 +143,13 @@ type launcherChoice struct {
 }
 
 var launcherChoices = []launcherChoice{
-	{i18n.N("Start conversion"), i18n.N("Pick folders and convert videos to HEVC or AV1"), actionStartConversion},
-	{i18n.N("Web remote server"), i18n.N("Start HTTP/SSE server for remote control & launching"), actionWebServer},
-	{i18n.N("Test PC & Recommend"), i18n.N("Benchmark encoders and save best profile to reforge.json"), actionAdvisor},
-	{i18n.N("Stats"), i18n.N("Aggregate conversion statistics"), actionStats},
-	{i18n.N("Recent runs"), i18n.N("Browse previous conversion runs"), actionRecent},
-	{i18n.N("Originals"), i18n.N("Replace the originals with the new files"), actionOriginals},
-	{i18n.N("Errors"), i18n.N("List failed conversions"), actionErrors},
-	{i18n.N("Not beneficial"), i18n.N("Conversions where the output was larger"), actionNotBeneficial},
-	{i18n.N("Formats"), i18n.N("Source-format breakdown"), actionFormats},
-	{i18n.N("Space saved"), i18n.N("Total space saved (all time)"), actionSpaceSaved},
-	{i18n.N("Dashboard"), i18n.N("Generate HTML dashboard and open in browser"), actionDashboard},
+	{i18n.N("Start conversion"), i18n.N("Choose folders and convert"), actionStartConversion},
+	{i18n.N("Phone and browser"), i18n.N("Follow and control from a phone or browser"), actionWebServer},
+	{i18n.N("History"), i18n.N("Runs and their files"), actionRecent},
+	{i18n.N("Originals"), i18n.N("Swap them for the new files"), actionOriginals},
+	{i18n.N("Stats"), i18n.N("Totals, formats, rejected files, errors"), actionStats},
+	{i18n.N("Dashboard"), i18n.N("Charts in the browser"), actionDashboard},
+	{i18n.N("Test this PC"), i18n.N("Find the best settings for this PC"), actionAdvisor},
 	{i18n.N("Language"), "English / Français", actionLanguage},
 	{i18n.N("Quit"), i18n.N("Exit reforge"), actionQuit},
 }
@@ -174,6 +167,10 @@ type launcherModel struct {
 	advisorReport *webui.AdvisorReport
 	advisorStatus string
 
+	// What the menu shows by itself, loaded in the background.
+	totals   *database.Stats
+	previews map[launcherAction]string
+
 	width  int
 	height int
 
@@ -188,7 +185,29 @@ func newLauncherModel(store database.Store) launcherModel {
 	}
 }
 
-func (m launcherModel) Init() tea.Cmd { return nil }
+func (m launcherModel) Init() tea.Cmd { return m.loadPreviews }
+
+// previewed are the reports that only read the history.
+var previewed = []launcherAction{actionStats, actionRecent}
+
+type previewsMsg struct {
+	totals   *database.Stats
+	previews map[launcherAction]string
+}
+
+func (m launcherModel) loadPreviews() tea.Msg {
+	msg := previewsMsg{previews: map[launcherAction]string{}}
+	if m.store == nil {
+		return msg
+	}
+	if st, err := m.store.GetStats(context.Background(), ""); err == nil {
+		msg.totals = st
+	}
+	for _, a := range previewed {
+		msg.previews[a] = m.runAction(a)
+	}
+	return msg
+}
 
 type msgAdvisorDone struct {
 	report *webui.AdvisorReport
@@ -212,6 +231,20 @@ func runAdvisorCmd() tea.Cmd {
 
 func (m launcherModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case previewsMsg:
+		m.totals, m.previews = msg.totals, msg.previews
+		return m, nil
+
+	case tea.MouseMsg:
+		key, zone := theme.Press(msg, m.frame())
+		if _, err := fmt.Sscanf(zone, "item:%d", &m.cursor); err == nil {
+			return m.activate()
+		}
+		if key != "" {
+			return m.Update(theme.KeyMsg(key))
+		}
+		return m, nil
+
 	case msgAdvisorDone:
 		if msg.err != nil {
 			m.advisorReport = nil
@@ -230,6 +263,7 @@ func (m launcherModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		vpW, vpH := m.viewportSize()
 		if !m.viewReady {
 			m.vp = viewport.New(vpW, vpH)
+			m.vp.SetHorizontalStep(8) // wide reports on a phone
 			m.viewReady = true
 		} else {
 			m.vp.Width = vpW
@@ -345,7 +379,7 @@ func (m launcherModel) activate() (tea.Model, tea.Cmd) {
 			m.vp.SetContent(i18n.T("Error saving config: %v", err))
 			m.state = launcherStateView
 		}
-		return m, nil
+		return m, m.loadPreviews // in the new language
 	case actionAdvisor:
 		m.viewTitle = i18n.T(choice.label)
 		m.advisorReport = nil
@@ -379,17 +413,19 @@ func (m launcherModel) runAction(a launcherAction) string {
 	var err error
 	switch a {
 	case actionStats:
-		err = RenderStats(ctx, &buf, m.store, "")
+		for _, render := range []func() error{
+			func() error { return RenderStats(ctx, &buf, m.store, "") },
+			func() error { return RenderFormats(ctx, &buf, m.store, "") },
+			func() error { return RenderNotBeneficial(ctx, &buf, m.store, "") },
+			func() error { return RenderErrors(ctx, &buf, m.store, "", "") },
+		} {
+			if err = render(); err != nil {
+				break
+			}
+			buf.WriteString("\n\n")
+		}
 	case actionRecent:
 		err = RenderRecent(ctx, &buf, m.store, 20)
-	case actionErrors:
-		err = RenderErrors(ctx, &buf, m.store, "", "")
-	case actionNotBeneficial:
-		err = RenderNotBeneficial(ctx, &buf, m.store, "")
-	case actionFormats:
-		err = RenderFormats(ctx, &buf, m.store, "")
-	case actionSpaceSaved:
-		err = RenderSpaceSaved(ctx, &buf, m.store, "total")
 	case actionDashboard:
 		outPath, derr := dashboard.Generate(ctx, m.store, "")
 		if derr != nil {
@@ -411,96 +447,130 @@ func (m launcherModel) runAction(a launcherAction) string {
 
 // ── View ─────────────────────────────────────────────────────────────────────
 
-var (
-	launcherStyleBorder = lipgloss.NewStyle().
-				Border(lipgloss.RoundedBorder()).
-				BorderForeground(lipgloss.Color("#4B5563"))
+// launcherGroups are the first entries of the groups of the menu.
+var launcherGroups = map[launcherAction]bool{actionRecent: true, actionAdvisor: true}
 
-	launcherStyleTitle = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#7C3AED")).
-				Bold(true)
+const previewMinWidth = 110 // from here on, a report shows next to the menu
 
-	launcherStyleHint = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#6B7280"))
+func (m launcherModel) View() string { return theme.Strip(m.frame()) }
 
-	launcherStyleItem = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#E5E7EB"))
-
-	launcherStyleItemSel = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#7C3AED")).
-				Bold(true)
-
-	launcherStyleItemHint = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#6B7280"))
-
-	launcherStyleHeader = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#A78BFA")).
-				Bold(true)
-)
-
-func (m launcherModel) View() string {
-	w := m.width - 2
-	if w < 50 {
-		w = 50
+// frame draws the screen with the marks of what can be pressed.
+func (m launcherModel) frame() string {
+	w := m.innerWidth()
+	if m.state == launcherStateView {
+		return m.viewReport(w)
 	}
-
-	var b strings.Builder
-	b.WriteString(launcherStyleTitle.Render("Reforge") +
-		launcherStyleHint.Render(" v"+AppVersion) +
-		launcherStyleTitle.Render(i18n.T("  —  Main Menu")) + "\n\n")
-
-	switch m.state {
-	case launcherStateMenu:
-		b.WriteString(m.viewMenu())
-	case launcherStateView:
-		b.WriteString(m.viewReport())
+	header := theme.Spread(theme.Brand.Render("Reforge"), theme.Muted.Render(AppVersion), w) + "\n" + m.viewTotals(w)
+	footer := "\n" + theme.Bar(w, m.height,
+		theme.Button{Key: "enter", Label: i18n.T("Open"), Primary: true}, theme.Button{Key: "q", Label: i18n.T("Quit")})
+	room := m.height - lipgloss.Height(header) - lipgloss.Height(footer)
+	body := m.viewMenu(w, room)
+	if w >= previewMinWidth {
+		left := 48
+		right := lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(theme.Line).
+			Padding(0, 2).Width(w - left - 4).Height(max(1, room-2)).
+			Render(cutBlock(m.viewPreview(), w-left-8, room-2))
+		body = lipgloss.JoinHorizontal(lipgloss.Top, m.viewMenu(left, room), "  ", right)
 	}
-
-	return launcherStyleBorder.Width(w).MaxHeight(m.height).Render(b.String()) + "\n"
+	return indentFrame(theme.Page(header, body, footer, w, m.height))
 }
 
-func (m launcherModel) viewMenu() string {
-	var b strings.Builder
-	b.WriteString(launcherStyleHint.Render(i18n.T("  [↑/k] [↓/j] navigate   [Enter] select   [1-9] shortcut   [q/Esc] quit")) + "\n\n")
+// viewTotals shows what Reforge freed so far.
+func (m launcherModel) viewTotals(w int) string {
+	if m.totals == nil || m.totals.KeptOriginal == 0 || m.height < 20 {
+		return ""
+	}
+	before, after := m.totals.KeptOriginal, m.totals.KeptConverted
+	return "\n" + theme.Spread(
+		theme.Muted.Render(formatBytes(before)+" → ")+theme.Strong.Render(formatBytes(after)),
+		theme.OK.Render(i18n.T("%s saved", formatBytes(before-after))), w) + "\n" +
+		theme.Shrink(before, after, w) + "\n"
+}
+
+func (m launcherModel) viewMenu(w, h int) string {
+	var lines []string
+	at := 0
+	gaps := h >= len(launcherChoices)+len(launcherGroups)
+	tall := w < 70 && h >= 2*len(launcherChoices)+len(launcherGroups) // comfortable for a finger
 	for i, c := range launcherChoices {
-		cursor := "  "
-		labelStyle := launcherStyleItem
+		if launcherGroups[c.action] && gaps {
+			lines = append(lines, "")
+		}
+		mark, num := "  ", "   "
+		if i < 9 {
+			num = fmt.Sprintf("%d  ", i+1)
+		}
 		if i == m.cursor {
-			cursor = launcherStyleItemSel.Render("❯ ")
-			labelStyle = launcherStyleItemSel
+			mark, at = "▌ ", len(lines)
 		}
-		num := fmt.Sprintf("%d. ", i+1)
-		line := cursor + launcherStyleHint.Render(num) + labelStyle.Render(i18n.T(c.label))
-		if c.hint != "" {
-			line += launcherStyleItemHint.Render("  — " + i18n.T(c.hint))
+		label := i18n.T(c.label)
+		text := mark + theme.Muted.Render(num) + theme.Strong.Render(label)
+		if w >= 70 {
+			text += strings.Repeat(" ", max(2, 24-lipgloss.Width(label))) + theme.Muted.Render(i18n.T(c.hint))
 		}
-		b.WriteString(line + "\n")
+		id := fmt.Sprintf("item:%d", i)
+		lines = append(lines, theme.Row(id, i == m.cursor, text, w))
+		if tall {
+			under := "     "
+			if i == m.cursor {
+				under = "▌    "
+			}
+			lines = append(lines, theme.Row(id, i == m.cursor, under+theme.Muted.Render(i18n.T(c.hint)), w))
+		}
 	}
-	return b.String()
+	return strings.Join(theme.Window(lines, at, h), "\n")
 }
 
-func (m launcherModel) viewReport() string {
-	var b strings.Builder
-	b.WriteString(launcherStyleHeader.Render("  "+m.viewTitle) + "\n")
-	b.WriteString(launcherStyleHint.Render(i18n.T("  [↑/↓ / PgUp/PgDn] scroll   [Esc/q/Enter] back to menu   [Ctrl+C] quit")) + "\n\n")
+// viewPreview shows the report of the current entry without opening it.
+func (m launcherModel) viewPreview() string {
+	c := launcherChoices[m.cursor]
+	text, ok := m.previews[c.action]
+	if !ok {
+		// Nothing to show for this entry itself: the latest runs are always useful.
+		text = theme.Muted.Render(i18n.T(c.hint)) + "\n\n" + m.previews[actionRecent]
+	}
+	return theme.Brand.Render(i18n.T(c.label)) + "\n\n" + text
+}
+
+func (m launcherModel) viewReport(w int) string {
+	buttons := []theme.Button{{Key: "esc", Label: i18n.T("Back")}}
+	if m.advisorReport != nil {
+		for i := range m.advisorReport.Recommendations {
+			if i < 2 {
+				buttons = append(buttons, theme.Button{Key: fmt.Sprint(i + 1), Label: i18n.T("Use profile %d", i+1), Primary: i == 0})
+			}
+		}
+	}
+	header := theme.Brand.Render(m.viewTitle) + "\n"
+	body := ""
 	if m.viewReady {
-		b.WriteString(m.vp.View())
+		body = m.vp.View()
 	}
-	return b.String()
+	return indentFrame(theme.Page(header, body, "\n"+theme.Bar(w, m.height, buttons...), w, m.height))
 }
 
-// viewportSize returns the width/height available to the report viewport,
-// leaving room for the border, title, and hint lines drawn around it.
+func (m launcherModel) innerWidth() int { return max(20, m.width-2) }
+
+// viewportSize returns what the title and the buttons leave to a report.
 func (m launcherModel) viewportSize() (int, int) {
-	w := m.width - 6 // border + padding
-	if w < 40 {
-		w = 40
+	buttons := 1
+	if m.height >= 32 {
+		buttons = 3
 	}
-	h := m.height - 8 // border + title + hint + spacing
-	if h < 6 {
-		h = 6
+	return m.innerWidth(), max(3, m.height-3-buttons)
+}
+
+// indentFrame leaves one empty column on the left.
+func indentFrame(frame string) string { return " " + strings.ReplaceAll(frame, "\n", "\n ") }
+
+// cutBlock cuts a text to w cells and h lines.
+func cutBlock(s string, w, h int) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	lines = lines[:min(len(lines), max(1, h))]
+	for i := range lines {
+		lines[i] = theme.Cut(lines[i], w)
 	}
-	return w, h
+	return strings.Join(lines, "\n")
 }
 
 func renderAdvisorText(rep *webui.AdvisorReport, statusMsg string) string {
@@ -539,13 +609,12 @@ func renderAdvisorText(rep *webui.AdvisorReport, statusMsg string) string {
 		}
 		fmt.Fprintf(&b, "%-14s %-6s %-18s %-26s %-7s %s\n", r.Encoder, r.Kind, speed, size, vmaf, par)
 	}
-	b.WriteString(i18n.T("\nRecommended profiles (press [1] or [2] to save to reforge.json):\n\n"))
+	b.WriteString(i18n.T("\nRecommended profiles:\n\n"))
 	for i, rec := range rep.Recommendations {
 		fmt.Fprintf(&b, "  [%d] %s\n      %s\n      %s\n\n", i+1, rec.Title, rec.Subtitle, rec.Summary)
 	}
 	if statusMsg != "" {
-		b.WriteString(statusMsg + "\n\n")
-		b.WriteString(i18n.T("Press [Enter], [Esc], or [q] to return to the main menu.\n"))
+		b.WriteString(statusMsg + "\n")
 	}
 	return b.String()
 }
