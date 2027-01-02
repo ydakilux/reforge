@@ -348,7 +348,6 @@ var french = map[string]string{
 	"Converted: %s":                      "Converti : %s",
 	"Original: %s":                       "Original : %s",
 	"New file: %s":                       "Nouveau fichier : %s",
-	"Video %d of %d…":                    "Vidéo %d sur %d…",
 	"%d done":                            "%d traité(s)",
 	"%d left in place":                   "%d resté(s) en place",
 	"Selected: %d of %d (%s)":            "Sélection : %d sur %d (%s)",
@@ -654,4 +653,8 @@ var french = map[string]string{
 	"✗ Quality too low [%d/%d] %-32s  VMAF %.1f, minimum %.1f, original kept (worst moment %.1f)":                                           "✗ Qualité trop basse [%d/%d] %-32s  VMAF %.1f, minimum %.1f, original gardé (pire moment %.1f)",
 	"✗ Stopped [%d/%d] %s": "✗ Arrêtée [%d/%d] %s",
 	"%d other videos stay as they are and are not listed: a file changed or is missing, its drive is not connected, or its quality is too low": "%d autres vidéos restent comme elles sont et ne sont pas listées : un fichier a changé ou manque, son disque n'est pas connecté, ou sa qualité est trop basse",
+	"Checking and moving the new file…":       "Vérification et déplacement du nouveau fichier…",
+	"Copying to %s, %s of %s":                 "Copie vers %s, %s sur %s",
+	"Moving the original to the Recycle Bin…": "Déplacement de l'original vers la Corbeille…",
+	"Video %d of %d: %s":                      "Vidéo %d sur %d : %s",
 }

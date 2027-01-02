@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 - **The web interface can be installed on the home screen** of a phone or tablet and opens like an app.
 - **Recent folders** on the **Convert** and **Live** pages, to convert a folder again in two touches.
+- **A progress bar while originals are replaced**, on the web page and in the terminal, with the video in progress. Between two drives it follows the data copied.
 - **Undo** after removing something from the queue, and swipe to the left to remove a file on a phone.
 - **Keep going anyway** when the run is paused because the PC is in use.
 - **The left menu can be reduced to its icons**, and stays so on that device.

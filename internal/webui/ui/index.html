@@ -264,7 +264,10 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
   <p class="hint" id="origBins"></p>
   <div class="orig-hidden" id="origHidden" hidden></div>
   <div class="action-bar">
-    <div class="action-text" id="origSelection" role="status"></div>
+    <div class="action-text">
+      <div id="origSelection" role="status"></div>
+      <div id="origMove" hidden><span class="dock-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-labelledby="origSelection"><i id="origMoveBar"></i></span><small id="origMoveText"></small></div>
+    </div>
     <button class="btn btn-go" id="btnOrigTrash" data-act="askTrash" data-i18n="orig_btn"></button>
   </div>
 </section>

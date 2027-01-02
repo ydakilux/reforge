@@ -39,6 +39,16 @@ func (s *Server) handleOriginals(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleOriginalsProgress tells how far the copy to another drive is. The ID is
+// empty when there is none.
+func (s *Server) handleOriginalsProgress(w http.ResponseWriter, _ *http.Request) {
+	var p originals.Progress
+	if now := s.copying.Load(); now != nil {
+		p = *now
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
 // handleOriginalsTrash takes IDs from the list, never paths, so that a request
 // cannot name any other file.
 func (s *Server) handleOriginalsTrash(w http.ResponseWriter, r *http.Request) {
@@ -61,6 +71,8 @@ func (s *Server) handleOriginalsTrash(w http.ResponseWriter, r *http.Request) {
 	s.withOriginals(w, r, func(f *originals.Finder) {
 		s.trashMu.Lock()
 		defer s.trashMu.Unlock()
+		f.OnProgress = func(p originals.Progress) { s.copying.Store(&p) }
+		defer s.copying.Store(nil)
 		action, done := f.Trash, "Original sent to the Recycle Bin"
 		if body.Replace {
 			action, done = f.Replace, "Original replaced with its converted file"

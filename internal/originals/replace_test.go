@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -216,5 +217,27 @@ func TestFileInUseIsNamedAsTheReason(t *testing.T) {
 	}
 	if got := f.trashReason("h"); got != ReasonInUse {
 		t.Errorf("Trash: %q", got)
+	}
+}
+
+func TestReplaceReportsOnlyRealCopies(t *testing.T) {
+	for _, crossDrive := range []bool{false, true} {
+		f := newFixture(t)
+		f.video(".avi")
+		if crossDrive {
+			f.otherDrive()
+		}
+		var got []Progress
+		f.OnProgress = func(p Progress) { got = append(got, p) }
+		if res := f.replace(); res.Reason != "" {
+			t.Fatalf("%+v", res)
+		}
+		var want []Progress
+		if crossDrive {
+			want = []Progress{{replaceID, 0, 40}, {replaceID, 40, 40}}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("other drive %t: %+v", crossDrive, got)
+		}
 	}
 }

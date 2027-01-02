@@ -243,6 +243,8 @@ details[open] > summary .caret { transform: rotate(90deg); }
 .page:has(> .action-bar)::before { content: ""; order: 1; flex: 1; } /* keeps the bar at the bottom of a short page */
 body:is([data-tab="launch"], [data-tab="originals"], .dirty[data-tab="config"]) .shell:has(.page > .action-bar:not([hidden])) { padding-bottom: var(--bar-b); }
 .action-text { flex: 1; min-width: 0; font-weight: 600; line-height: 1.25; }
+.moving #origSelection { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.moving .dock-bar { height: 10px; margin-block: 8px 6px; border-radius: 5px; }
 .action-text small { display: block; color: var(--ink2); font-weight: 450; }
 
 .dock {

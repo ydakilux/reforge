@@ -1465,6 +1465,46 @@ function askTrashOriginals() {
   openSheet($('origModal'));
 }
 
+// followMove shows one bar for all the videos, by the size of their new files.
+// It moves when a video is done and, between two drives, with the data copied.
+function followMove(ids, batch) {
+  const items = ids.map(id => originals.items.find(x => x.id === id));
+  const sizeOf = list => list.reduce((n, x) => n + x.copySize, 0);
+  const total = sizeOf(items) || 1, bar = $('origMove').querySelector('[role="progressbar"]');
+  let at = 0, timer = 0;
+  const draw = p => {
+    const now = items[at], copying = p && p.id === now.id && p.size;
+    const pct = Math.floor((sizeOf(items.slice(0, at)) + (copying ? p.copied : 0)) * 100 / total);
+    $('origMoveBar').style.clipPath = 'inset(0 ' + (100 - pct) + '% 0 0)';
+    bar.setAttribute('aria-valuenow', pct);
+    setText($('origMoveText'), copying ? t('orig_copying').replace('{d}', now.drive).replace('{done}', fmtBytes(p.copied)).replace('{size}', fmtBytes(p.size)) : t(batch > 1 ? 'orig_binning' : 'orig_checking'));
+  };
+  const poll = async () => {
+    const was = at;
+    try {
+      const r = await fetch('./api/originals/progress');
+      const p = r.ok && await r.json();
+      if (timer && was === at) draw(p);
+    } catch (e) { /* the move itself reports a lost connection */ }
+    if (timer) timer = setTimeout(poll, 500);
+  };
+  const show = on => {
+    $('tab-originals').classList.toggle('moving', on);
+    $('origMove').hidden = !on;
+    $('btnOrigTrash').hidden = on;
+  };
+  return {
+    start(i) {
+      at = i;
+      setText($('origSelection'), t('orig_moving').replace('{n}', num(i + 1)).replace('{total}', num(ids.length)).replace('{name}', leaf(items[i].path)));
+      draw(null);
+      show(true);
+      if (!timer) timer = setTimeout(poll, 300);
+    },
+    end() { clearTimeout(timer); timer = 0; show(false); },
+  };
+}
+
 // trashOriginals sends the ticked originals to the Recycle Bin. With replace,
 // the new files also take their places.
 async function trashOriginals(replace) {
@@ -1476,9 +1516,10 @@ async function trashOriginals(replace) {
   renderOrigSelection();
   const names = new Map(tickedOriginals().map(x => [x.id, leaf(x.path)]));
   let moved = 0, failed = 0, problem = '', needPIN = false;
+  const progress = followMove(ids, batch);
   try {
     for (let i = 0; i < ids.length; i += batch) {
-      put($('origSelection'), esc(t('orig_moving').replace('{n}', num(i + 1)).replace('{total}', num(ids.length))));
+      progress.start(i);
       const r = await fetch('./api/originals/trash', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ids: ids.slice(i, i + batch), replace})});
       if (r.status === 401) { needPIN = true; break; }
       const d = await r.json();
@@ -1491,6 +1532,7 @@ async function trashOriginals(replace) {
   } catch (e) {
     problem = t('orig_lost');
   }
+  progress.end();
   originalsBusy = false;
   if (needPIN) {
     renderOrigSelection();

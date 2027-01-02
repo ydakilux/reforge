@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -28,6 +29,7 @@ import (
 	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/notify"
+	"github.com/ydakilux/reforge/internal/originals"
 	"github.com/ydakilux/reforge/internal/outcome"
 	"github.com/ydakilux/reforge/internal/types"
 )
@@ -176,7 +178,8 @@ type Server struct {
 	httpSrv  *http.Server
 	extMap   map[string]bool
 	limiter  *loginLimiter
-	trashMu  sync.Mutex // one move to the Recycle Bin at a time
+	trashMu  sync.Mutex                         // one move to the Recycle Bin at a time
+	copying  atomic.Pointer[originals.Progress] // nil when no file is being copied
 
 	interfaceAddrs func() ([]net.Addr, error) // replaced in tests
 }
@@ -238,6 +241,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	mux.HandleFunc("/api/runs/", s.requireAuth(s.handleRunFiles))
 	mux.HandleFunc("/api/dashboard", s.requireAuth(s.handleDashboard))
 	mux.HandleFunc("/api/originals", s.requireAuth(s.handleOriginals))
+	mux.HandleFunc("/api/originals/progress", s.requireAuth(s.handleOriginalsProgress))
 	mux.HandleFunc("/api/originals/trash", s.requireAuth(s.requireOwner(s.handleOriginalsTrash)))
 	mux.HandleFunc("/api/fs/drives", s.requireAuth(s.handleDrives))
 	mux.HandleFunc("/api/fs/list", s.requireAuth(s.handleFSList))

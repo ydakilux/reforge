@@ -97,6 +97,13 @@ type Result struct {
 	bin  Bin
 }
 
+// Progress is how far the copy of a new file to another drive is.
+type Progress struct {
+	ID     string `json:"id"`
+	Copied int64  `json:"copied"`
+	Size   int64  `json:"size"`
+}
+
 // Finder looks for originals in the conversion history.
 type Finder struct {
 	Store   database.Store
@@ -107,6 +114,10 @@ type Finder struct {
 
 	// PartialHash is the use_partial_hash setting.
 	PartialHash bool
+
+	// OnProgress, if set, follows a copy to another drive. Moves on one drive
+	// are immediate and never call it.
+	OnProgress func(Progress)
 
 	room   func(string) (free, limit int64, err error) // replaced in tests
 	move   func(string) error

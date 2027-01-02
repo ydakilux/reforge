@@ -19,6 +19,7 @@ const (
 	outputDirName = "REFORGED"      // converter.OutputDirName, which this package cannot import
 	partSuffix    = ".reforge-part" // not a video extension, so that no run picks it up
 	spareSpace    = 64 << 20        // left free on the drive of the original
+	syncEvery     = 64 << 20        // so that the progress is what the drive has, not what is in memory
 )
 
 // Replace sends the originals with these IDs to the Recycle Bin and moves their
@@ -110,7 +111,7 @@ func (f *Finder) replaceOne(ctx context.Context, rec database.RecentRecord) Resu
 		if free, _, ok := fileutil.DiskSpace(filepath.Dir(target)); ok && free < uint64(item.CopySize)+spareSpace {
 			return fail(ReasonNoRoom, "")
 		}
-		if err := copyFile(ctx, from, part); err != nil {
+		if err := f.copyFile(ctx, res.ID, from, part); err != nil {
 			return fail(f.refusal(err))
 		}
 		done.add(func() error { return removeIfThere(part) })
@@ -226,7 +227,7 @@ func sameFile(a, b string) (bool, error) {
 
 // copyFile copies to another drive and makes sure the data is on the disk. A
 // part file left by a crash is overwritten: its source is still complete.
-func copyFile(ctx context.Context, from, to string) (err error) {
+func (f *Finder) copyFile(ctx context.Context, id, from, to string) (err error) {
 	in, err := os.Open(from)
 	if err != nil {
 		return fmt.Errorf("copy: %w", err)
@@ -245,7 +246,13 @@ func copyFile(ctx context.Context, from, to string) (err error) {
 			err = errors.Join(err, removeIfThere(to))
 		}
 	}()
-	n, err := io.Copy(out, contextReader{ctx, in})
+	report := func(n int64) {
+		if f.OnProgress != nil {
+			f.OnProgress(Progress{ID: id, Copied: n, Size: info.Size()})
+		}
+	}
+	report(0)
+	n, err := io.Copy(&countingWriter{out: out, report: report}, contextReader{ctx, in})
 	if err == nil && n != info.Size() {
 		err = io.ErrUnexpectedEOF
 	}
@@ -254,6 +261,24 @@ func copyFile(ctx context.Context, from, to string) (err error) {
 	}
 	_ = os.Chtimes(to, info.ModTime(), info.ModTime()) // only the date shown in folders
 	return nil
+}
+
+// countingWriter reports what it wrote, and sends it to the disk regularly.
+type countingWriter struct {
+	out             *os.File
+	written, synced int64
+	report          func(int64)
+}
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	n, err := c.out.Write(p)
+	c.written += int64(n)
+	if err == nil && c.written-c.synced >= syncEvery {
+		err = c.out.Sync()
+		c.synced = c.written
+	}
+	c.report(c.written)
+	return n, err
 }
 
 type contextReader struct {

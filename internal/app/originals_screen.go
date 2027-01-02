@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -62,6 +64,8 @@ type originalsModel struct {
 	replaced      bool     // at least one new file took its place
 	queue         []string // originals still to move
 	total         int
+	size, done    int64 // of the new files: all those to move, and those already handled
+	copying       *atomic.Pointer[originals.Progress]
 	moved, failed int
 	leaving       bool // leave after the move in progress
 	quit          bool
@@ -78,12 +82,17 @@ type (
 		result originals.Result
 		err    error
 	}
-	copyOpenedMsg struct{ err error }
+	copyOpenedMsg   struct{ err error }
+	originalTickMsg struct{}
 )
 
 func newOriginalsModel(f *originals.Finder, run int64, log *logrus.Logger) originalsModel {
+	copying := new(atomic.Pointer[originals.Progress])
+	if f != nil {
+		f.OnProgress = func(p originals.Progress) { copying.Store(&p) }
+	}
 	return originalsModel{
-		finder: f, log: log, run: run, onlyRun: run != 0,
+		copying: copying, finder: f, log: log, run: run, onlyRun: run != 0,
 		ticked: map[string]bool{}, failures: map[string]originals.Result{},
 	}
 }
@@ -95,6 +104,19 @@ func (m originalsModel) load() tea.Cmd {
 		listing, err := m.finder.List(context.Background())
 		return originalsLoadedMsg{listing: listing, err: err}
 	}
+}
+
+// tick redraws the progress while a file is copied.
+func (m originalsModel) tick() tea.Cmd {
+	return tea.Tick(300*time.Millisecond, func(time.Time) tea.Msg { return originalTickMsg{} })
+}
+
+// item is the original with this ID, or an empty one.
+func (m originalsModel) item(id string) (x originals.Item) {
+	if i := slices.IndexFunc(m.listing.Items, func(x originals.Item) bool { return x.ID == id }); i >= 0 {
+		x = m.listing.Items[i]
+	}
+	return x
 }
 
 // moveNext moves one original at a time, so that the screen can show progress
@@ -136,6 +158,10 @@ func (m originalsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case originalMovedMsg:
 		return m.afterMove(msg)
+	case originalTickMsg:
+		if m.state == originalsMoving {
+			return m, m.tick()
+		}
 	case tea.MouseMsg:
 		if m.state == originalsConfirm && tea.MouseEvent(msg).IsWheel() {
 			return m, nil // another key than y or b means no
@@ -160,6 +186,8 @@ func (m originalsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m originalsModel) afterMove(msg originalMovedMsg) (tea.Model, tea.Cmd) {
+	m.done += m.item(m.queue[0]).CopySize
+	m.copying.Store(nil)
 	m.queue = m.queue[1:]
 	switch {
 	case msg.err != nil:
@@ -247,10 +275,11 @@ func (m originalsModel) updateKey(key string) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		case "y", "Y", "b", "B":
 			m.binOnly = key == "b" || key == "B"
-			m.queue = nil
+			m.queue, m.size, m.done = nil, 0, 0
 			for _, x := range m.selected() {
 				if !x.Gone || !m.binOnly {
 					m.queue = append(m.queue, x.ID)
+					m.size += x.CopySize
 				}
 			}
 			if len(m.queue) == 0 {
@@ -259,7 +288,7 @@ func (m originalsModel) updateKey(key string) (tea.Model, tea.Cmd) {
 			}
 			m.state, m.total, m.moved, m.failed = originalsMoving, len(m.queue), 0, 0
 			m.failures = map[string]originals.Result{}
-			return m, m.moveNext()
+			return m, tea.Batch(m.moveNext(), m.tick())
 		}
 		m.state = originalsList
 		return m, nil
@@ -375,7 +404,11 @@ func (m originalsModel) footer() string {
 		if m.height >= 20 {
 			out += m.detailView(w)
 		}
-		out += theme.Strong.Width(w).Render(m.statusText()) + "\n"
+		if m.state == originalsMoving && len(m.queue) > 0 { // empty when leaving after the last one
+			out += m.progressView(w)
+		} else {
+			out += theme.Strong.Width(w).Render(m.statusText()) + "\n"
+		}
 	}
 	return out + theme.Bar(w, m.height, m.buttons()...)
 }
@@ -508,8 +541,6 @@ func pathLine(text, path string, w int) string {
 
 func (m originalsModel) statusText() string {
 	switch {
-	case m.state == originalsMoving:
-		return i18n.T("Video %d of %d…", m.total-len(m.queue)+1, m.total)
 	case m.message != "":
 		return m.message
 	case len(m.shown) == 0 && m.hiddenCount() == 0:
@@ -524,6 +555,25 @@ func (m originalsModel) statusText() string {
 		text += ", " + i18n.T("%d other videos stay as they are and are not listed: a file changed or is missing, its drive is not connected, or its quality is too low", hidden)
 	}
 	return text
+}
+
+// progressView shows the video in progress and one bar for all of them. The bar
+// moves when a video is done and, between two drives, with the data copied.
+func (m originalsModel) progressView(w int) string {
+	x := m.item(m.queue[0])
+	detail, done := i18n.T("Checking and moving the new file…"), m.done
+	if p := m.copying.Load(); p != nil && p.ID == x.ID {
+		detail = i18n.T("Copying to %s, %s of %s", x.Drive, formatBytes(p.Copied), formatBytes(p.Size))
+		done += p.Copied
+	}
+	if m.binOnly {
+		detail = i18n.T("Moving the original to the Recycle Bin…")
+	}
+	pct := int(done * 100 / max(1, m.size))
+	percent := fmt.Sprintf(" %3d %%", pct)
+	return theme.Strong.Render(theme.Cut(i18n.T("Video %d of %d: %s", m.total-len(m.queue)+1, m.total, filepath.Base(x.Path)), w)) + "\n" +
+		theme.Temper(pct, w-lipgloss.Width(percent)) + percent + "\n" +
+		theme.Muted.Render(theme.Cut(detail, w)) + "\n"
 }
 
 func (m originalsModel) hiddenCount() (n int) {
