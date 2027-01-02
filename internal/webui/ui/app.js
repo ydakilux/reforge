@@ -1854,6 +1854,12 @@ document.querySelectorAll('.sheet').forEach(sheet => {
   sheet.addEventListener('cancel', ev => { if (locked()) ev.preventDefault(); });
 });
 
+// The bar at the bottom must never cover the field being typed in. The
+// scroll-padding of the page leaves room for it.
+['focusin', 'input'].forEach(type => document.querySelector('main').addEventListener(type, ev => {
+  if (ev.target.matches('input:not([type="checkbox"]), textarea')) ev.target.scrollIntoView({block: 'nearest'});
+}));
+
 $('authForm').addEventListener('submit', submitLogin);
 $('manualPathForm').addEventListener('submit', ev => {
   ev.preventDefault();
