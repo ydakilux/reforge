@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -86,6 +87,35 @@ func TestFilesNotConvertedAreCounted(t *testing.T) {
 		}
 		if h := lipgloss.Height(view); h > size[1] {
 			t.Errorf("%v: %d lines", size, h)
+		}
+	}
+}
+
+func TestTheCheckOfTheVideosIsVisible(t *testing.T) {
+	m := initialModel(SetupOptions{}, make(chan SetupAnswers, 1))
+	m.phase = phaseConverting
+	for _, tc := range []struct {
+		check types.Check
+		ago   time.Duration
+		want  []string
+	}{
+		{types.Check{Searching: true, Done: 12}, 0, []string{"Looking for videos", "Videos found: 12"}},
+		{types.Check{Done: 3, Total: 345, Name: "lake.mkv"}, 0, []string{"Checking the videos", "Checked: 3 of 345, lake.mkv"}},
+		{types.Check{Done: 3, Total: 345, Name: "lake.mkv", Read: 1 << 20, Size: 4 << 20}, 0, []string{"reading 1.0 MB of 4.0 MB"}},
+		{types.Check{Done: 3, Total: 345, Name: "lake.mkv"}, time.Minute, []string{"No answer from the drive for 1:0"}},
+	} {
+		for _, size := range [][2]int{{44, 16}, {80, 24}} {
+			m.width, m.height = size[0], size[1]
+			m.check, m.checkAt = tc.check, time.Now().Add(-tc.ago)
+			view := m.View()
+			if h := lipgloss.Height(view); h > size[1] {
+				t.Errorf("%v: %d lines", size, h)
+			}
+			for _, want := range tc.want {
+				if size[0] == 80 && !strings.Contains(view, want) {
+					t.Errorf("%q is missing:\n%s", want, view)
+				}
+			}
 		}
 	}
 }

@@ -692,7 +692,7 @@ func (a *App) runConversionPhase(sr setupResult) error {
 
 	defer power.KeepAwake()()
 	a.log.Info("Discovering files...")
-	files, fileToBaseDir := discovery.DiscoverFiles(sr.paths, a.config.FileExtensions, a.log)
+	files, fileToBaseDir := discovery.DiscoverFiles(sr.paths, a.config.FileExtensions, a.log, a.ui.Searching)
 	if len(files) == 0 {
 		a.log.Info("No files found")
 		return nil
@@ -785,6 +785,7 @@ func (a *App) runConversionPhase(sr setupResult) error {
 			RetryRejected: sr.retryRejected,
 			RunID:         a.runID,
 			OnFileSkipped: a.ui.FileSkipped,
+			OnCheck:       a.ui.Check,
 			OnFileStatus: func(fileNum int, status, detail string, heightP int) {
 				if a.webHub != nil {
 					a.webHub.UpdateFileStatus(fileNum, status, detail, heightP)

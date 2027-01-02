@@ -149,6 +149,18 @@ func (s *Stats) IncrFilesAnalyzed() {
 	s.Mu.Unlock()
 }
 
+// Check is how far Reforge is with what comes before the conversions: it looks
+// for the videos, then reads each one to know whether it needs a conversion.
+// The zero value means that this is over.
+type Check struct {
+	Searching bool   `json:"searching"` // still looking for videos: Done is the number found
+	Done      int    `json:"done"`
+	Total     int    `json:"total"`
+	Name      string `json:"name"` // the video being read
+	Read      int64  `json:"read"` // bytes of it read so far, 0 when only parts are read
+	Size      int64  `json:"size"`
+}
+
 // AddSkipped counts a file that needs no conversion, for this reason.
 func (s *Stats) AddSkipped(reason string) {
 	s.Mu.Lock()

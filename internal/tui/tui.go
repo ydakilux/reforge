@@ -110,6 +110,8 @@ type msgFileFinished struct {
 
 type msgStats struct{ stats *types.Stats }
 
+type msgCheck types.Check
+
 // msgFileSkipped is sent each time a file turns out not to need encoding.
 type msgFileSkipped struct {
 	sizeBytes int64 // original size
@@ -244,6 +246,8 @@ type model struct {
 	// state Enter/q quits the TUI instead of triggering control actions.
 	summaryReady bool
 	freed        msgFreed
+	check        types.Check
+	checkAt      time.Time    // when check last moved
 	stats        *types.Stats // for the files that were not converted
 	fullLog      bool         // show every line of the log, not only the results
 	endedAt      time.Time    // when the summary came: the clock stops
@@ -630,6 +634,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case msgCheck:
+		m.check, m.checkAt = types.Check(msg), time.Now()
+		return m, nil
+
 	case msgStats:
 		m.stats = msg.stats
 		return m, nil
@@ -752,6 +760,10 @@ func (m model) frame() string {
 		lead = i18n.T("%s left", fmtDuration(left))
 	case len(m.jobs) > 0:
 		lead = i18n.T("Estimating…")
+	case m.check.Searching:
+		lead = i18n.T("Looking for videos…")
+	case m.check.Total > 0:
+		lead = i18n.T("Checking the videos…")
 	}
 	counts := ""
 	if m.etaTotalFiles > 0 {
@@ -765,7 +777,7 @@ func (m model) frame() string {
 	} else {
 		b.WriteString(theme.Temper(pct, w) + "\n\n")
 	}
-	b.WriteString(m.notConverted(w))
+	b.WriteString(m.checkView(w) + m.notConverted(w))
 	for _, js := range m.jobs {
 		b.WriteString(m.renderJob(js, w))
 	}
@@ -793,6 +805,33 @@ func (m model) frame() string {
 
 // indent leaves one empty column on the left.
 func indent(frame string) string { return " " + strings.ReplaceAll(frame, "\n", "\n ") }
+
+// checkStalled is how long the check of a video may stand still before the user
+// is told that the drive does not answer.
+const checkStalled = 20 * time.Second
+
+// checkView tells how many videos were found or checked, and a blank line.
+func (m model) checkView(w int) string {
+	c, text := m.check, ""
+	switch {
+	case m.summaryReady:
+		return ""
+	case c.Searching:
+		text = i18n.T("Videos found: %d", c.Done)
+	case c.Total > 0:
+		text = i18n.T("Checked: %d of %d", c.Done, c.Total)
+		if c.Read > 0 {
+			text += ", " + i18n.T("reading %s of %s", fileutil.FormatBytes(c.Read), fileutil.FormatBytes(c.Size))
+		}
+		text += ", " + c.Name
+		if wait := time.Since(m.checkAt); wait >= checkStalled && !m.paused && !m.autoPaused {
+			text = i18n.T("No answer from the drive for %s. Is it connected?", fmtDuration(wait)) + " " + c.Name
+		}
+	default:
+		return ""
+	}
+	return theme.Muted.Render(theme.Cut(text, w)) + "\n\n"
+}
 
 // notConverted counts the files that the progress leaves out or that kept their
 // original, with the reasons, and a blank line. It is "" when there are none.
@@ -979,7 +1018,7 @@ func (m model) logHeight() int {
 		used++ // the sizes under the bar
 	}
 	used += lipgloss.Height(m.renderControlBar(m.innerWidth()))
-	used += strings.Count(m.notConverted(m.innerWidth()), "\n")
+	used += strings.Count(m.checkView(m.innerWidth())+m.notConverted(m.innerWidth()), "\n")
 	if len(m.jobs) > 0 {
 		used += len(m.jobs)*jobRows + 1
 	}
@@ -1058,6 +1097,7 @@ type Observer interface {
 	OnConversionStats(totalFiles int, totalBytes int64)
 	OnFileFinished(sizeBytes int64)
 	OnFileSkipped(sizeBytes int64)
+	OnCheck(c types.Check)
 	OnJobStart(id uint64, label string, fileNum, totalFiles, heightP int, totalSeconds float64)
 	OnJobProgress(id uint64, pct int)
 	OnJobStage(id uint64, stage string, resetStart bool)
@@ -1085,6 +1125,7 @@ func kindToString(k completionKind) string {
 // UI wraps a Bubble Tea program and exposes a thread-safe API for worker
 // goroutines to drive the display.
 type UI struct {
+	searchedAt atomic.Int64 // when Searching last reported, in ms
 	prog       *tea.Program
 	nextID     atomic.Uint64
 	mu         sync.Mutex
@@ -1325,6 +1366,22 @@ func (u *UI) SetConversionStats(totalFiles int, totalBytes int64) {
 func (u *UI) SetStats(stats *types.Stats) {
 	if !u.plain {
 		u.prog.Send(msgStats{stats})
+	}
+}
+
+// Searching tells how many videos were found so far.
+func (u *UI) Searching(found int) {
+	if last := u.searchedAt.Load(); found == 0 || time.Now().UnixMilli()-last >= repaintInterval.Milliseconds() {
+		u.searchedAt.Store(time.Now().UnixMilli())
+		u.Check(types.Check{Searching: true, Done: found})
+	}
+}
+
+// Check shows what happens before the conversions, and next to the first ones.
+func (u *UI) Check(c types.Check) {
+	u.notify(func(o Observer) { o.OnCheck(c) })
+	if !u.plain {
+		u.prog.Send(msgCheck(c))
 	}
 }
 

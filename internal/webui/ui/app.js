@@ -451,14 +451,16 @@ function renderRun(s) {
   const files = t('run_files').replace('{done}', num(s.doneFiles)).replace('{total}', num(s.totalFiles));
   const work = eta ? t('run_work_left').replace('{t}', eta) : '';
   let big, sub = [];
-  if (s.state === 'setup') { big = t(s.measuring ? 'run_measuring' : 'run_setup'); sub = [s.measuring && t('run_measuring_sub')]; }
+  if (s.state === 'setup' && s.preparing) { big = t(s.waitingFor ? 'run_waiting_drive' : 'run_preparing'); sub = [s.waitingFor && t('run_waiting_drive_sub').replace('{d}', s.waitingFor)]; }
+  else if (s.state === 'setup') { big = t(s.measuring ? 'run_measuring' : 'run_setup'); sub = [s.measuring && t('run_measuring_sub')]; }
   else if (s.state === 'stopping_now') big = t('run_stopping_now');
   else if (s.state === 'stopping_after_current') { big = t('run_stopping_after'); sub = [tn('files_in_progress', (s.jobs || []).length)]; }
   else if (s.state === 'paused') { big = t('state_paused'); sub = [files, work]; }
   else if (waits) { big = t('run_waits'); sub = [t('run_waits_sub').replace('{n}', num(s.activity.idleMinutes)), work]; }
   else if (busy) {
-    big = eta ? t('run_left').replace('{t}', eta) : t('run_estimating');
-    sub = [files, s.etaSecs > 60 && t('run_end').replace('{t}', new Date(Date.now() + s.etaSecs * 1000).toLocaleTimeString(currentLang, clock))];
+    const c = s.check || {}, before = !(s.jobs || []).length && !eta;
+    big = eta ? t('run_left').replace('{t}', eta) : before && c.searching ? t('run_searching') : before && c.total ? t('run_checking') : t('run_estimating');
+    sub = [c.searching ? '' : before && c.total ? t('run_checked').replace('{done}', num(c.done)).replace('{total}', num(c.total)) : files, s.etaSecs > 60 && t('run_end').replace('{t}', new Date(Date.now() + s.etaSecs * 1000).toLocaleTimeString(currentLang, clock))];
   } else if (s.state === 'completed') {
     big = saved > 0 ? t('run_saved').replace('{s}', fmtBytes(saved)) : t('run_done');
     sub = [saved > 0 && t('run_done'), files, s.elapsedText && t('run_took').replace('{t}', fmtDuration(s.elapsedSecs))];
@@ -485,7 +487,30 @@ function renderRun(s) {
     $('btnStop').disabled = offline || !s.canControl;
   }
   renderIdle(s, busy);
+  renderCheck(s, busy);
   renderBillet(s);
+}
+
+// renderCheck shows what comes before the conversions: the search for videos,
+// then the check of each one, which goes on beside the first conversions.
+let checkSig = '', checkMovedAt = 0;
+function renderCheck(s, busy) {
+  const c = s.check || {}, on = busy && s.state !== 'setup' && (c.searching || c.total > 0);
+  $('checkBox').hidden = !on;
+  if (!on) return;
+  const reading = c.read > 0 && c.size > 0, sig = JSON.stringify(c);
+  if (sig !== checkSig || s.state === 'paused' || autoPaused(s)) { checkSig = sig; checkMovedAt = Date.now(); }
+  const still = Math.floor((Date.now() - checkMovedAt) / 1000);
+  $('checkStalled').hidden = c.searching || still < 20;
+  setText($('checkStalled'), t('check_stalled').replace('{n}', num(still)));
+  setText($('checkTitle'), c.searching ? t('run_searching') : t('run_checking'));
+  setText($('checkCount'), c.searching ? tn('check_found', c.done) : t('check_count').replace('{done}', num(c.done)).replace('{total}', num(c.total)));
+  $('checkBar').hidden = !!c.searching;
+  const done = c.searching ? 0 : (c.done + (reading ? c.read / c.size : 0)) / c.total * 100;
+  $('checkBar').firstElementChild.style.clipPath = 'inset(0 ' + (100 - done) + '% 0 0)';
+  $('checkBar').setAttribute('aria-valuenow', Math.floor(done));
+  setText($('checkName'), c.searching ? '' : c.name);
+  setText($('checkRead'), reading ? t('check_read').replace('{done}', fmtBytes(c.read)).replace('{size}', fmtBytes(c.size)) : '');
 }
 
 // What can be done when nothing runs: see the last run, take a folder again.
@@ -564,7 +589,7 @@ $('leftOut').addEventListener('toggle', () => { if ($('leftOut').open && latestS
 function renderJobs(jobs) {
   const box = $('activeJobsList');
   setText($('activeJobsCount'), jobs.length ? num(jobs.length) : '');
-  if (!jobs.length) { put(box, '<p class="empty">' + esc(t('no_active_jobs')) + '</p>'); return; }
+  if (!jobs.length) { put(box, '<p class="empty">' + esc(t(latestSnap && latestSnap.check && (latestSnap.check.total || latestSnap.check.searching) ? 'no_jobs_yet' : 'no_active_jobs')) + '</p>'); return; }
   put(box, jobs.map(j =>
     '<article class="job" data-jid="' + j.id + '"><div class="job-top"><div><div class="job-name">' + esc(j.label) + '</div><div class="job-stage"></div></div><div class="job-pct"></div></div>' +
     '<div class="heat" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="' + esc(j.label) + '"><i></i></div>' +

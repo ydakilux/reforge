@@ -103,6 +103,13 @@ func SanitizeFolderName(name string) string {
 // When partial is true, only the first 16 MB, middle 16 MB, last 16 MB, and
 // the file size are hashed — fast and sufficient for large media files.
 func GetFileHash(filePath string, partial bool) (string, error) {
+	return GetFileHashProgress(filePath, partial, nil)
+}
+
+// GetFileHashProgress is GetFileHash for a caller that shows how many bytes of
+// the file were read, and that can stop it with an error. A partial hash is
+// quick and does not report.
+func GetFileHashProgress(filePath string, partial bool, onRead func(int64) error) (string, error) {
 	f, err := os.Open(filePath)
 	if err != nil {
 		return "", fmt.Errorf("open: %w", err)
@@ -151,12 +158,35 @@ func GetFileHash(filePath string, partial bool) (string, error) {
 		hasher.Write(sizeBuf)
 	} else {
 		buf := make([]byte, 128*1024)
-		if _, err := io.CopyBuffer(hasher, f, buf); err != nil {
+		if _, err := io.CopyBuffer(hasher, &readCounter{r: f, onRead: onRead}, buf); err != nil {
 			return "", fmt.Errorf("copy: %w", err)
 		}
 	}
 
 	return fmt.Sprintf("%x", hasher.Sum(nil)), nil
+}
+
+// readCounter reports how much was read from r.
+type readCounter struct {
+	r      io.Reader
+	n      int64
+	onRead func(int64) error // may be nil
+}
+
+func (c *readCounter) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	if c.onRead != nil && err == nil {
+		err = c.onRead(c.n)
+	}
+	return n, err
+}
+
+// PathKey stands for a file whose content is not read: it changes with the
+// path, the size and the date.
+func PathKey(filePath string, info os.FileInfo) string {
+	sum := blake3.Sum256(fmt.Appendf(nil, "%s|%d|%d", filePath, info.Size(), info.ModTime().UnixNano()))
+	return fmt.Sprintf("%x", sum)
 }
 
 // FormatBytes returns a human-readable size string (e.g. "1.5 MB").

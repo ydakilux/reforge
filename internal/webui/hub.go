@@ -132,6 +132,9 @@ type Snapshot struct {
 	Mode          string                       `json:"mode"` // "companion" or "serve"
 	State         RunState                     `json:"state"`
 	Measuring     bool                         `json:"measuring"` // the graphics card is measured before the run
+	Check         types.Check                  `json:"check"`
+	Preparing     bool                         `json:"preparing"`  // a web run is about to start
+	WaitingFor    string                       `json:"waitingFor"` // the folder that it waits for
 	CanControl    bool                         `json:"canControl"`
 	CanStartRun   bool                         `json:"canStartRun"`
 	Activity      activity.Status              `json:"activity"`
@@ -189,6 +192,9 @@ type Hub struct {
 	activity     activity.Status
 	manualPaused bool
 	measuring    bool
+	check        types.Check
+	preparing    bool
+	waitingFor   string
 	stats        *types.Stats
 
 	timerStart    time.Time
@@ -340,6 +346,17 @@ func (h *Hub) SetActivityStatus(st activity.Status) {
 	h.notifySubscribers()
 }
 
+// BeginPreparing shows that a run is about to start, or that it waits for a
+// folder whose drive is not there yet. BeginRun ends it.
+func (h *Hub) BeginPreparing(waitingFor string) {
+	h.mu.Lock()
+	h.resetRunLocked(RunMeta{}, nil, time.Now())
+	h.state = StateSetup
+	h.preparing, h.waitingFor = true, waitingFor
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
 // BeginMeasuring shows that the graphics card is measured before the next run.
 // BeginRun ends it.
 func (h *Hub) BeginMeasuring() {
@@ -369,7 +386,8 @@ func (h *Hub) BeginRun(meta RunMeta, stats *types.Stats) {
 func (h *Hub) resetRunLocked(meta RunMeta, stats *types.Stats, now time.Time) {
 	h.meta = meta
 	h.stats = stats
-	h.measuring = false
+	h.measuring, h.preparing, h.waitingFor = false, false, ""
+	h.check = types.Check{}
 	h.manualPaused = false
 	h.timerStart = now
 	h.timerStopped = time.Time{}
@@ -767,6 +785,14 @@ func (h *Hub) OnFileFinished(sizeBytes int64) {
 	h.notifySubscribers()
 }
 
+// OnCheck shows what happens before the conversions.
+func (h *Hub) OnCheck(c types.Check) {
+	h.mu.Lock()
+	h.check = c
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
 // OnFileSkipped takes a file that needs no encoding out of the progress.
 func (h *Hub) OnFileSkipped(sizeBytes int64) {
 	h.mu.Lock()
@@ -961,6 +987,7 @@ func (h *Hub) Snapshot() Snapshot {
 	h.mu.RLock()
 	state := h.state
 	measuring := h.measuring
+	check, preparing, waitingFor := h.check, h.preparing, h.waitingFor
 	meta := h.meta
 	caps := h.caps
 	act := h.activity
@@ -1095,6 +1122,9 @@ func (h *Hub) Snapshot() Snapshot {
 		Mode:          mode,
 		State:         state,
 		Measuring:     measuring,
+		Check:         check,
+		Preparing:     preparing,
+		WaitingFor:    waitingFor,
 		CanControl:    canControl,
 		CanStartRun:   canStart,
 		Activity:      act,

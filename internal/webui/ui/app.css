@@ -302,6 +302,11 @@ body[data-tab="launch"] .dock, body[data-tab="originals"] .dock, body[data-tab="
 .offline .run-sub { color: var(--warn); font-weight: 600; }
 #tab-live:has(#origOffer:not([hidden])) .run-actions .btn-go { background: var(--raise); color: var(--ink); box-shadow: 0 0 0 1px var(--line) inset; }
 
+.check { margin-top: 20px; }
+.check-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; }
+.check .dock-bar { height: 10px; margin-top: 10px; border-radius: 5px; }
+#checkName { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#checkRead { flex: none; }
 .jobs { display: grid; gap: 4px; }
 .job { padding: 16px 18px; background: var(--panel); border-radius: 8px; }
 .job:first-child { border-top-left-radius: 20px; border-top-right-radius: 20px; }

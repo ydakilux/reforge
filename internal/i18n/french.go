@@ -670,4 +670,10 @@ var french = map[string]string{
 	"Rejected by an earlier run": "Rejeté par une conversion précédente",
 	"This file is itself the result of a conversion. There is nothing to do.":                     "Ce fichier est lui-même le résultat d'une conversion. Il n'y a rien à faire.",
 	"This run only retries the videos that an earlier run rejected, and this is not one of them.": "Cette conversion ne reprend que les vidéos rejetées auparavant, et celle-ci n'en fait pas partie.",
+	"Checked: %d of %d":                                 "Vérifiées : %d sur %d",
+	"Checking the videos…":                              "Vérification des vidéos…",
+	"Looking for videos…":                               "Recherche des vidéos…",
+	"No answer from the drive for %s. Is it connected?": "Le disque ne répond plus depuis %s. Est-il connecté ?",
+	"Videos found: %d":                                  "Vidéos trouvées : %d",
+	"reading %s of %s":                                  "lecture, %s sur %s",
 }

@@ -145,6 +145,10 @@ func (b *batchRunner) waitForPaths(ctx context.Context, paths []string) {
 		}
 		if !announced {
 			b.notify(i18n.T("Waiting up to 5 minutes for %s…", missing))
+			if b.hub != nil {
+				b.hub.BeginPreparing(missing)
+				defer b.hub.BeginPreparing("")
+			}
 		}
 		select {
 		case <-ctx.Done():

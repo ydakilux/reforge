@@ -213,6 +213,9 @@ type Store interface {
 	// KnownHash returns the hash saved for path, or "" when the file is new or
 	// its stamp differs. partial tells partial hashes from full ones.
 	KnownHash(ctx context.Context, path string, partial bool, stamp fileutil.Stamp) (string, error)
+	// SkippedHash returns the hash under which an earlier run recorded that the
+	// file at path, with this size, needs no conversion, or "".
+	SkippedHash(ctx context.Context, path string, size int64) (string, error)
 	SaveHash(ctx context.Context, path string, partial bool, stamp fileutil.Stamp, fileHash string) error
 	// MoveOutput records that the converted copy of a file was moved.
 	MoveOutput(ctx context.Context, driveRoot, fileHash, from, to string) error

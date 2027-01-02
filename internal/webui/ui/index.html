@@ -87,6 +87,12 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
           <div id="leftOutBox"></div>
         </details>
       </div>
+      <section class="panel check" id="checkBox" hidden>
+        <div class="check-top"><b id="checkTitle"></b><span id="checkCount"></span></div>
+        <div class="dock-bar" id="checkBar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-labelledby="checkTitle"><i></i></div>
+        <div class="job-foot"><span id="checkName"></span><span id="checkRead"></span></div>
+        <p class="warn-text" id="checkStalled" hidden></p>
+      </section>
       <div class="offer" id="origOffer" hidden></div>
       <div id="idleBox" hidden></div>
 

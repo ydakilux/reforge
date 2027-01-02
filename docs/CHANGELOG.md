@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **Recent folders** on the **Convert** and **Live** pages, to convert a folder again in two touches.
 - **A progress bar while originals are replaced**, on the web page and in the terminal, with the video in progress. Between two drives it follows the data copied.
 - **Files that are not converted are counted during a run**, under the progress bar: skipped, rejected and failed, with the reasons. On the web page, open the line to see the files. They still do not count in the progress or the time left.
+- **What happens before the first conversion is visible**: the search for videos, then the check of each one with its name, how much of it is read and how many are left. Reforge also says when a drive does not answer, or that it waits for a drive after a restart.
 - **Undo** after removing something from the queue, and swipe to the left to remove a file on a phone.
 - **Keep going anyway** when the run is paused because the PC is in use.
 - **The left menu can be reduced to its icons**, and stays so on that device.
@@ -24,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **The web page measures your graphics card by itself** before the first conversion in a format (about 20 seconds), to find how many files to convert at once. Before, it stayed at one file until **Test this PC** was used. A number of files that you chose is kept.
 - **Error messages are written for everyone**, in the web page, the terminal and the history: what happened, whether the videos are safe, and what to do. The technical detail comes last.
 - **Originals** warns before you press Replace when the Recycle Bin is too small, with the sizes and how to enlarge it, and explains which videos are not in the list.
+- **Videos that are already in a modern format are skipped without being read in full** when `use_partial_hash` is off. From a network drive this took minutes for each of them.
 - The terminal no longer asks to write the encoder it found into `reforge.json`.
 - **New design for the web interface and the terminal**, made for phone, tablet and PC alike: large buttons, menu at the bottom on a phone and on the left on a PC, and one bar that shows what the run has converted, saved and still has to do.
 - **New names in the web interface**: New Run is now **Convert**, Runs History is **History**, Stats & Dashboard is **Stats**. The language choice moved to **Settings**.

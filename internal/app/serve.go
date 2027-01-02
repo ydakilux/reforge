@@ -463,6 +463,7 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 	defer power.KeepAwake()()
 	if hub != nil {
 		hub.SetCurrentBatch(&req)
+		hub.BeginPreparing("")
 	}
 	if req.Restored {
 		b.waitForPaths(b.ctx, req.Paths)
@@ -608,8 +609,9 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 		defer func() { notifyRunEnd(phone, stats, ctrl, b.ctx.Err() != nil, startedAt) }()
 	}
 
+	ui.Searching(0)
 	runLog.Info(i18n.T("Starting remote conversion on %d path(s) with %s (%s)...", len(req.Paths), cfg.VideoEncoder, cfg.QualityPreset))
-	files, fileToBaseDir := discovery.DiscoverFiles(req.Paths, cfg.FileExtensions, runLog)
+	files, fileToBaseDir := discovery.DiscoverFiles(req.Paths, cfg.FileExtensions, runLog, ui.Searching)
 	if len(files) == 0 {
 		runLog.Info(i18n.T("There is no video to convert in the chosen folders."))
 		if hub != nil {
@@ -682,6 +684,7 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 			DoneSince:     req.DoneSince,
 			RunID:         runID,
 			OnFileSkipped: ui.FileSkipped,
+			OnCheck:       ui.Check,
 			OnFileStatus: func(fileNum int, status, detail string, heightP int) {
 				if hub != nil {
 					hub.UpdateFileStatus(fileNum, status, detail, heightP)
