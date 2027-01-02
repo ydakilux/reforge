@@ -535,8 +535,31 @@ function renderBillet(s) {
   });
   const shown = parts.filter(p => p[1] > 0);
   put($('billetKey'), shown.map(([name, size]) => '<li class="key-' + name + '"><b>' + fmtBytes(size) + '</b>' + esc(t('billet_' + name)) + '</li>').join(''));
+  renderLeftOut(s);
   bar.setAttribute('aria-label', shown.map(([name, size]) => t('billet_' + name) + ' ' + fmtBytes(size)).join(', '));
 }
+
+// The files that the progress leaves out (skipped) and those whose original
+// stays. Their names are only loaded while the list is open.
+let leftOutSig = '';
+function renderLeftOut(s) {
+  const n = s.notConverted || {};
+  const text = [['skipped', 'n_skipped'], ['discard', 'n_rejected'], ['error', 'n_failed']].filter(([k]) => n[k] > 0).map(([k, word]) => tn(word, n[k])).join(', ');
+  $('leftOut').hidden = !text;
+  setText($('leftOutText'), t('left_out').replace('{list}', text));
+  const sig = JSON.stringify([currentLang, s.runMeta, n]);
+  if (text && $('leftOut').open && sig !== leftOutSig) { leftOutSig = sig; loadLeftOut(); }
+}
+
+async function loadLeftOut() {
+  let groups;
+  try { groups = await get('./api/queue/notconverted'); } catch (e) { leftOutSig = ''; return; }
+  const open = new Set([...$('leftOutBox').querySelectorAll('details[open]')].map(d => d.dataset.key));
+  put($('leftOutBox'), groups.map(g => '<details class="group" data-key="' + esc(g.status + g.label) + '"' + (open.has(g.status + g.label) ? ' open' : '') + '><summary><div class="group-text"><b>' + esc(g.label) + '</b><span>' + esc(tn('files', g.files.length)) + '</span></div>' + icon('next').replace('"ico"', '"ico caret"') + '</summary>' +
+    (g.help ? '<p>' + esc(g.help) + '</p>' : '') + '<ul>' + g.files.map(f => '<li>' + esc(f.name) + '<span>' + esc([f.folder, fmtBytes(f.sizeBytes)].filter(Boolean).join(', ')) + '</span></li>').join('') + '</ul></details>').join(''));
+}
+
+$('leftOut').addEventListener('toggle', () => { if ($('leftOut').open && latestSnap) { leftOutSig = ''; renderLeftOut(latestSnap); } });
 
 function renderJobs(jobs) {
   const box = $('activeJobsList');
@@ -659,12 +682,12 @@ function renderResults(s) {
   const st = s.stats || {};
   $('resultsCard').hidden = !(s.totalFiles > 0 || st.filesAnalyzed > 0);
   put($('resultsSqueeze'), st.originalBytes > 0 ? squeeze(st.originalBytes, st.finalBytes) : '');
-  const rejected = (st.filesDiscarded || 0) + (st.filesLowQuality || 0);
+  const rejected = st.filesDiscarded || 0; // with those of too low quality
   put($('resultsFacts'), facts([
     st.savedBytes > 0 && [t('freed'), fmtBytes(st.savedBytes) + ' (' + pct(st.savedBytes, st.originalBytes) + ')', 'good'],
     [t('fact_converted'), num(st.filesImproved)],
     rejected > 0 && [t('fact_rejected'), num(rejected), 'warn'],
-    st.filesSkipped > 0 && [t('fact_skipped'), num(st.filesSkipped)],
+    st.filesSkipped > 0 && [t('fact_left_out'), num(st.filesSkipped)],
     st.filesErrored > 0 && [t('fact_errors'), num(st.filesErrored), 'bad'],
     st.vmafCount > 0 && [t('fact_quality'), num(st.avgVmaf, 1) + ' (min ' + num(st.minVmaf, 1) + ')'],
   ]));

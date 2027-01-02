@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/ydakilux/reforge/internal/theme"
+	"github.com/ydakilux/reforge/internal/types"
 )
 
 // TestSetupStepsFitTheTerminal draws every question on small and large screens.
@@ -60,5 +61,31 @@ func TestSetupAsksBeforeConvertingHEVCAgain(t *testing.T) {
 	opts.DefaultCodec = "hevc"
 	if m := newSetupModel(opts); m.step != stepOutputDrive {
 		t.Errorf("with H.265, step = %d, want no question", m.step)
+	}
+}
+
+func TestFilesNotConvertedAreCounted(t *testing.T) {
+	stats := &types.Stats{FilesDiscarded: 1, FilesErrored: 2}
+	m := initialModel(SetupOptions{}, make(chan SetupAnswers, 1))
+	m.phase, m.width, m.height = phaseConverting, 80, 24
+	m.stats = &types.Stats{}
+	if text := m.notConverted(78); text != "" {
+		t.Errorf("nothing to tell: %q", text)
+	}
+	m.stats = stats
+	for range 3 {
+		stats.AddSkipped("cached")
+	}
+	stats.AddSkipped("already_av1")
+	want := "Not converted: 4 skipped (Already converted: 3, Already AV1: 1), 1 rejected, 2 failed"
+	for _, size := range [][2]int{{44, 24}, {80, 16}, {100, 30}} {
+		m.width, m.height = size[0], size[1]
+		view := m.View()
+		if got := strings.Join(strings.Fields(view), " "); size[1] >= 20 && !strings.Contains(got, want) {
+			t.Errorf("%v:\n%s", size, view)
+		}
+		if h := lipgloss.Height(view); h > size[1] {
+			t.Errorf("%v: %d lines", size, h)
+		}
 	}
 }

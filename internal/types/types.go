@@ -1,6 +1,7 @@
 package types
 
 import (
+	"maps"
 	"sync"
 )
 
@@ -131,6 +132,7 @@ type Stats struct {
 	FilesDiscarded  int
 	FilesLowQuality int
 	FilesSkipped    int
+	SkipReasons     map[string]int // FilesSkipped by result code, see package outcome
 	FilesErrored    int
 	OriginalBytes   int64
 	FinalBytes      int64
@@ -147,11 +149,22 @@ func (s *Stats) IncrFilesAnalyzed() {
 	s.Mu.Unlock()
 }
 
-// IncrFilesSkipped safely increments FilesSkipped by 1.
-func (s *Stats) IncrFilesSkipped() {
+// AddSkipped counts a file that needs no conversion, for this reason.
+func (s *Stats) AddSkipped(reason string) {
 	s.Mu.Lock()
 	s.FilesSkipped++
+	if s.SkipReasons == nil {
+		s.SkipReasons = map[string]int{}
+	}
+	s.SkipReasons[reason]++
 	s.Mu.Unlock()
+}
+
+// NotConverted returns how many files were left as they were, and why.
+func (s *Stats) NotConverted() (skipped map[string]int, rejected, failed int) {
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	return maps.Clone(s.SkipReasons), s.FilesDiscarded, s.FilesErrored
 }
 
 // IncrFilesErrored safely increments FilesErrored by 1.

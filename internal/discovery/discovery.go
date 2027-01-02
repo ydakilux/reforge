@@ -222,6 +222,11 @@ func scanFiles(ctx context.Context, files []string, fileToBaseDir map[string]str
 			cfg.OnFileStatus(num, status, detail, heightP)
 		}
 	}
+	skip := func(num int, reason string, heightP int, size int64) {
+		cfg.Stats.AddSkipped(reason)
+		notifyStatus(num, "skipped", reason, heightP)
+		notifySkipped(size)
+	}
 
 	ffprobeExe := ResolveFFprobeExe(cfg.Config, cfg.ExecDir)
 
@@ -285,9 +290,7 @@ scan:
 			dupKey := driveRoot + "|" + fileHash
 			if seenHashes[dupKey] {
 				cfg.Log.Info(i18n.T("%s is left out: another video of this run has exactly the same content.", filePath))
-				cfg.Stats.IncrFilesSkipped()
-				notifyStatus(globalFileNumber, "skipped", "duplicate", 0)
-				notifySkipped(info.Size())
+				skip(globalFileNumber, "duplicate", 0, info.Size())
 				continue
 			}
 			seenHashes[dupKey] = true
@@ -300,9 +303,7 @@ scan:
 				}
 				if own {
 					cfg.Log.Debugf("Skipping %s (made by Reforge)", filePath)
-					cfg.Stats.IncrFilesSkipped()
-					notifyStatus(globalFileNumber, "skipped", "cached", 0)
-					notifySkipped(info.Size())
+					skip(globalFileNumber, "own_output", 0, info.Size())
 					continue
 				}
 			}
@@ -311,17 +312,13 @@ scan:
 			forceHevc, forceAV1 := forceHevc, cfg.ForceAV1
 			if (bypass || cfg.RetryRejected) && doneSince(cfg.DoneSince, driveRoot, fileHash, cfg) {
 				cfg.Log.Debugf("Skipping %s (done before the restart)", filePath)
-				cfg.Stats.IncrFilesSkipped()
-				notifyStatus(globalFileNumber, "skipped", "cached", 0)
-				notifySkipped(info.Size())
+				skip(globalFileNumber, "cached", 0, info.Size())
 				continue
 			}
 			if cfg.RetryRejected {
 				if !rejectedEarlier(driveRoot, fileHash, filePath, cfg) {
 					cfg.Log.Debugf("Skipping %s (not rejected by an earlier run)", filePath)
-					cfg.Stats.IncrFilesSkipped()
-					notifyStatus(globalFileNumber, "skipped", "not_rejected", 0)
-					notifySkipped(info.Size())
+					skip(globalFileNumber, "not_rejected", 0, info.Size())
 					continue
 				}
 				// A source that is already HEVC or AV1 was only tried because it
@@ -339,9 +336,13 @@ scan:
 				dolbyVisionSkip := rec != nil && rec.Note == "dolby_vision"
 				if rec != nil && (alreadyConverted(rec, driveRoot, fileHash, cfg) || alreadyHEVCSkip || alreadyAV1Skip || dolbyVisionSkip) {
 					cfg.Log.Debugf("Skipping %s (already processed)", filePath)
-					cfg.Stats.IncrFilesSkipped()
-					notifyStatus(globalFileNumber, "skipped", "cached", rec.Height)
-					notifySkipped(info.Size())
+					reason := "cached"
+					if database.IsSkipNote(rec.Note) {
+						reason = rec.Note
+					} else if database.IsDiscardNote(rec.Note) {
+						reason = "rejected_before"
+					}
+					skip(globalFileNumber, reason, rec.Height, info.Size())
 					continue
 				}
 			}
@@ -400,9 +401,7 @@ scan:
 				}); err != nil {
 					cfg.Log.Warn(i18n.T("The result of %s could not be saved in the history: %s. The video itself is not affected.", filePath, fileutil.Reason(err)))
 				}
-				cfg.Stats.IncrFilesSkipped()
-				notifyStatus(globalFileNumber, "skipped", "dolby_vision", videoInfo.Height)
-				notifySkipped(info.Size())
+				skip(globalFileNumber, "dolby_vision", videoInfo.Height, info.Size())
 				continue
 			}
 
@@ -424,9 +423,7 @@ scan:
 				}); err != nil {
 					cfg.Log.Warn(i18n.T("The result of %s could not be saved in the history: %s. The video itself is not affected.", filePath, fileutil.Reason(err)))
 				}
-				cfg.Stats.IncrFilesSkipped()
-				notifyStatus(globalFileNumber, "skipped", "already_av1", videoInfo.Height)
-				notifySkipped(info.Size())
+				skip(globalFileNumber, "already_av1", videoInfo.Height, info.Size())
 				continue
 			}
 
@@ -446,9 +443,7 @@ scan:
 				}); err != nil {
 					cfg.Log.Warn(i18n.T("The result of %s could not be saved in the history: %s. The video itself is not affected.", filePath, fileutil.Reason(err)))
 				}
-				cfg.Stats.IncrFilesSkipped()
-				notifyStatus(globalFileNumber, "skipped", "already_hevc", videoInfo.Height)
-				notifySkipped(info.Size())
+				skip(globalFileNumber, "already_hevc", videoInfo.Height, info.Size())
 				continue
 			}
 

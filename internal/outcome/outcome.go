@@ -35,8 +35,11 @@ var texts = map[string]text{
 	"memory":              {i18n.N("Not enough memory"), i18n.N("The PC or its graphics card had no memory left. The original has not changed. Lower “Files at once” in Settings, then convert it again.")},
 	"failed":              {i18n.N("Conversion failed"), i18n.N("FFmpeg could not convert this video. The original has not changed. Convert it again. If it fails again, the video is probably damaged or of an unusual kind.")},
 
-	"cached":    {i18n.N("Already converted"), ""},
-	"duplicate": {i18n.N("Same content as another file"), ""},
+	"cached":          {i18n.N("Already converted"), i18n.N("An earlier run converted this video. There is nothing to do.")},
+	"own_output":      {i18n.N("Made by Reforge"), i18n.N("This file is itself the result of a conversion. There is nothing to do.")},
+	"rejected_before": {i18n.N("Rejected by an earlier run"), i18n.N("An earlier conversion gave no gain or not enough quality. To try again, choose “Retry only the rejected videos”.")},
+	"not_rejected":    {i18n.N("Not rejected before"), i18n.N("This run only retries the videos that an earlier run rejected, and this is not one of them.")},
+	"duplicate":       {i18n.N("Same content as another file"), i18n.N("Another video of this run has exactly the same content, so only that one is converted.")},
 }
 
 // codes that FFmpeg messages stand for.
@@ -67,6 +70,12 @@ func split(result string) (code, detail string) {
 		}
 	}
 	return "failed", result
+}
+
+// Code is the result without its technical detail.
+func Code(result string) string {
+	code, _ := split(result)
+	return code
 }
 
 // Label names a result in a few words.

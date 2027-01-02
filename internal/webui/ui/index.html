@@ -81,6 +81,11 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
         </div>
         <div class="billet" id="billet" role="img"></div>
         <ul class="billet-key" id="billetKey"></ul>
+        <details class="left-out" id="leftOut" hidden>
+          <summary><span id="leftOutText"></span><svg class="ico caret"><use href="#i-next"/></svg></summary>
+          <p class="hint" data-i18n="left_out_hint"></p>
+          <div id="leftOutBox"></div>
+        </details>
       </div>
       <div class="offer" id="origOffer" hidden></div>
       <div id="idleBox" hidden></div>

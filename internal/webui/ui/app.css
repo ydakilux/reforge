@@ -282,7 +282,15 @@ body[data-tab="launch"] .dock, body[data-tab="originals"] .dock, body[data-tab="
 .billet-key li { position: relative; padding-left: 24px; color: var(--ink2); font-size: 0.9375rem; line-height: 1.25; }
 .billet-key li::before { content: ""; position: absolute; left: 0; top: 3px; width: 14px; height: 14px; border-radius: 4px; }
 .billet-key b { display: block; color: var(--ink); font-size: 1.0625rem; }
-.run.idle .billet, .run.idle .billet-key { display: none; }
+.run.idle :is(.billet, .billet-key, .left-out) { display: none; }
+.left-out { margin-top: 12px; }
+.left-out > summary { display: flex; align-items: center; gap: 6px; width: fit-content; min-height: 44px; cursor: pointer; list-style: none; font-weight: 600; }
+.left-out > summary::-webkit-details-marker { display: none; }
+.left-out > .hint { margin-bottom: 10px; }
+.left-out .group > p { padding: 0 16px 12px; max-width: 75ch; color: var(--ink2); }
+.left-out .group ul { max-height: 320px; margin: 0; padding: 0 16px 12px; overflow-y: auto; list-style: none; }
+.left-out .group li { padding: 8px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.left-out .group li span { display: block; color: var(--ink2); font-size: 0.875rem; }
 /* The run is over: what was saved is only an outline, next to what remains. */
 .run.done .billet .b-freed { order: 9; background: none; box-shadow: none; border: 2px dashed var(--good); }
 .run.done .billet i:not(.b-freed) { height: 100%; }

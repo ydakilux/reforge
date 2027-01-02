@@ -769,6 +769,7 @@ func (a *App) runConversionPhase(sr setupResult) error {
 		return pipeline.ConversionResult{Job: job}
 	})
 
+	a.ui.SetStats(&a.stats)
 	a.ui.StartTimer()
 
 	go func() {

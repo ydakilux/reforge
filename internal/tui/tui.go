@@ -22,8 +22,10 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -40,8 +42,10 @@ import (
 	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/logging"
+	"github.com/ydakilux/reforge/internal/outcome"
 	"github.com/ydakilux/reforge/internal/progress"
 	"github.com/ydakilux/reforge/internal/theme"
+	"github.com/ydakilux/reforge/internal/types"
 )
 
 // ── Message types ─────────────────────────────────────────────────────────────
@@ -103,6 +107,8 @@ type msgSetConversionStats struct {
 type msgFileFinished struct {
 	sizeBytes int64 // original size
 }
+
+type msgStats struct{ stats *types.Stats }
 
 // msgFileSkipped is sent each time a file turns out not to need encoding.
 type msgFileSkipped struct {
@@ -238,8 +244,9 @@ type model struct {
 	// state Enter/q quits the TUI instead of triggering control actions.
 	summaryReady bool
 	freed        msgFreed
-	fullLog      bool      // show every line of the log, not only the results
-	endedAt      time.Time // when the summary came: the clock stops
+	stats        *types.Stats // for the files that were not converted
+	fullLog      bool         // show every line of the log, not only the results
+	endedAt      time.Time    // when the summary came: the clock stops
 	// offer is a next step that the summary proposes ("" for none); offerTaken
 	// tells whether the user accepted it with Enter.
 	offer      string
@@ -623,6 +630,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case msgStats:
+		m.stats = msg.stats
+		return m, nil
+
 	case msgFreed:
 		m.freed = msg
 		return m, nil
@@ -754,6 +765,7 @@ func (m model) frame() string {
 	} else {
 		b.WriteString(theme.Temper(pct, w) + "\n\n")
 	}
+	b.WriteString(m.notConverted(w))
 	for _, js := range m.jobs {
 		b.WriteString(m.renderJob(js, w))
 	}
@@ -781,6 +793,40 @@ func (m model) frame() string {
 
 // indent leaves one empty column on the left.
 func indent(frame string) string { return " " + strings.ReplaceAll(frame, "\n", "\n ") }
+
+// notConverted counts the files that the progress leaves out or that kept their
+// original, with the reasons, and a blank line. It is "" when there are none.
+func (m model) notConverted(w int) string {
+	if m.stats == nil {
+		return ""
+	}
+	reasons, rejected, failed := m.stats.NotConverted()
+	var parts, why []string
+	skipped := 0
+	for _, code := range slices.SortedFunc(maps.Keys(reasons), func(a, b string) int {
+		return cmp.Or(reasons[b]-reasons[a], strings.Compare(a, b))
+	}) {
+		skipped += reasons[code]
+		why = append(why, i18n.T("%s: %d", outcome.Label(code), reasons[code]))
+	}
+	if skipped > 0 {
+		parts = append(parts, i18n.T("%d skipped (%s)", skipped, strings.Join(why, ", ")))
+	}
+	if rejected > 0 {
+		parts = append(parts, i18n.T("%d rejected", rejected))
+	}
+	if failed > 0 {
+		parts = append(parts, i18n.T("%d failed", failed))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	text := i18n.T("Not converted: %s", strings.Join(parts, ", "))
+	if m.height < 20 {
+		return theme.Muted.Render(theme.Cut(text, w)) + "\n\n"
+	}
+	return theme.Muted.Width(w).Render(text) + "\n\n"
+}
 
 func (m model) renderTimer() string {
 	if !m.timerActive {
@@ -933,6 +979,7 @@ func (m model) logHeight() int {
 		used++ // the sizes under the bar
 	}
 	used += lipgloss.Height(m.renderControlBar(m.innerWidth()))
+	used += strings.Count(m.notConverted(m.innerWidth()), "\n")
 	if len(m.jobs) > 0 {
 		used += len(m.jobs)*jobRows + 1
 	}
@@ -1014,7 +1061,7 @@ type Observer interface {
 	OnJobStart(id uint64, label string, fileNum, totalFiles, heightP int, totalSeconds float64)
 	OnJobProgress(id uint64, pct int)
 	OnJobStage(id uint64, stage string, resetStart bool)
-	OnJobComplete(id uint64, summary string, kind string)
+	OnJobComplete(id uint64, result, summary, kind string)
 	OnLog(line string)
 	OnControlState(paused bool, stopping StopKind)
 	OnSummary(lines []string)
@@ -1274,6 +1321,13 @@ func (u *UI) SetConversionStats(totalFiles int, totalBytes int64) {
 	u.prog.Send(msgSetConversionStats{totalFiles: totalFiles, totalBytes: totalBytes})
 }
 
+// SetStats gives the counters of the run, to show the files not converted.
+func (u *UI) SetStats(stats *types.Stats) {
+	if !u.plain {
+		u.prog.Send(msgStats{stats})
+	}
+}
+
 // FileSkipped takes one file that needs no encoding out of the progress and of
 // the global ETA. sizeBytes is its size (0 if unknown).
 func (u *UI) FileSkipped(sizeBytes int64) {
@@ -1348,8 +1402,9 @@ func (u *UI) SetJobStage(id uint64, stage string, resetStart bool) {
 }
 
 // CompleteJob removes the active bar and appends a completion summary line.
-func (u *UI) CompleteJob(id uint64, summary string, kind completionKind) {
-	u.notify(func(o Observer) { o.OnJobComplete(id, summary, kindToString(kind)) })
+// result is why the file was not converted, for package outcome, or "".
+func (u *UI) CompleteJob(id uint64, result, summary string, kind completionKind) {
+	u.notify(func(o Observer) { o.OnJobComplete(id, result, summary, kindToString(kind)) })
 	if u.plain {
 		fmt.Fprintln(u.plainW, summary)
 		return
@@ -1359,17 +1414,17 @@ func (u *UI) CompleteJob(id uint64, summary string, kind completionKind) {
 
 // CompleteKept is a helper for kept files.
 func (u *UI) CompleteKept(id uint64, summary string) {
-	u.CompleteJob(id, summary, kindKept)
+	u.CompleteJob(id, "", summary, kindKept)
 }
 
 // CompleteDiscard is a helper for discarded files.
-func (u *UI) CompleteDiscard(id uint64, summary string) {
-	u.CompleteJob(id, summary, kindDiscard)
+func (u *UI) CompleteDiscard(id uint64, result, summary string) {
+	u.CompleteJob(id, result, summary, kindDiscard)
 }
 
 // CompleteError is a helper for errored files.
-func (u *UI) CompleteError(id uint64, summary string) {
-	u.CompleteJob(id, summary, kindError)
+func (u *UI) CompleteError(id uint64, result, summary string) {
+	u.CompleteJob(id, result, summary, kindError)
 }
 
 // Writer returns an io.Writer that routes lines into the TUI log panel.

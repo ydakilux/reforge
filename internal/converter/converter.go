@@ -139,7 +139,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 	}
 	cancelled := func(tempPath string) {
 		c.Log.Info(i18n.T("Conversion cancelled: %s", fileName))
-		c.UI.CompleteError(jobID, i18n.T("■ Stopped [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
+		c.UI.CompleteError(jobID, "", i18n.T("■ Stopped [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
 		c.removeTemp(tempPath)
 	}
 	releaseSpace, ok := c.waitForSpace(ctx, jobID, fileName, writePaths, job.OriginalSize/2)
@@ -214,7 +214,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		gpuIndex, releaseSlot, slotErr = c.GPUSlots.Acquire(ctx, job.GPUIndex)
 		if slotErr != nil {
 			c.Log.Warn(i18n.T("Stopped before its turn: %s", fileName))
-			c.UI.CompleteError(jobID, i18n.T("✗ Stopped [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
+			c.UI.CompleteError(jobID, "", i18n.T("✗ Stopped [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
 			c.removeTemp(tempPath)
 			return
 		}
@@ -282,7 +282,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 			})
 			if ctx.Err() != nil {
 				c.Log.Info(i18n.T("Conversion cancelled during Auto-CRF: %s", fileName))
-				c.UI.CompleteError(jobID, i18n.T("■ Stopped [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
+				c.UI.CompleteError(jobID, "", i18n.T("■ Stopped [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
 				c.removeTemp(tempPath)
 				return
 			}
@@ -294,7 +294,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 				summary := i18n.T("✗ No gain [%d/%d] %-32s  %.2f MB, a conversion would not make it smaller (q=%d)",
 					job.FileNumber, job.TotalFiles, fileutil.TruncateString(fileName, 32), origMB, calRes.OptimalCRF)
 				c.Log.Infof("%s%s", logging.FileOnlyPrefix, summary)
-				c.UI.CompleteDiscard(jobID, summary)
+				c.UI.CompleteDiscard(jobID, "not_beneficial", summary)
 				c.removeTemp(tempPath)
 				if err := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
 					OriginalSize:           job.OriginalSize,
@@ -453,7 +453,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 				c.Log.Error(i18n.T("%sFFmpeg stderr: %s", logging.FileOnlyPrefix, strings.TrimRight(line, "\r")))
 			}
 		}
-		c.UI.CompleteError(jobID, notConverted(job, fileName, errSummary))
+		c.UI.CompleteError(jobID, errSummary, notConverted(job, fileName, errSummary))
 		if err := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
 			OriginalSize:    job.OriginalSize,
 			Error:           errSummary,
@@ -479,7 +479,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 	tempInfo, err := os.Stat(tempPath)
 	if err != nil {
 		c.Log.Error(i18n.T("The new file of %s disappeared: %s.", job.FilePath, fileutil.Reason(err)))
-		c.UI.CompleteError(jobID, notConverted(job, fileName, "stat_temp_failed"))
+		c.UI.CompleteError(jobID, "stat_temp_failed", notConverted(job, fileName, "stat_temp_failed"))
 		if dbErr := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
 			OriginalSize:    job.OriginalSize,
 			Error:           "stat_temp_failed",
@@ -504,7 +504,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 	newSize := tempInfo.Size()
 	if newSize == 0 {
 		c.Log.Error(i18n.T("The conversion of %s gave an empty file.", job.FilePath))
-		c.UI.CompleteError(jobID, notConverted(job, fileName, "empty_output"))
+		c.UI.CompleteError(jobID, "empty_output", notConverted(job, fileName, "empty_output"))
 		if dbErr := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
 			OriginalSize:    job.OriginalSize,
 			Error:           "empty_output",
@@ -587,7 +587,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 				})
 				if ctx.Err() != nil {
 					c.Log.Info(i18n.T("Conversion cancelled during quality verification: %s", fileName))
-					c.UI.CompleteError(jobID, i18n.T("■ Stopped [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
+					c.UI.CompleteError(jobID, "", i18n.T("■ Stopped [%d/%d] %s", job.FileNumber, job.TotalFiles, fileName))
 					c.removeTemp(tempPath)
 					return
 				}
@@ -603,7 +603,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 								job.FileNumber, job.TotalFiles, fileutil.TruncateString(fileName, 32),
 								verRes.Mean, c.Config.MinVMAF, verRes.Min)
 							c.Log.Infof("%s%s", logging.FileOnlyPrefix, summary)
-							c.UI.CompleteDiscard(jobID, summary)
+							c.UI.CompleteDiscard(jobID, "low_quality", summary)
 							c.removeTemp(tempPath)
 							if err := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
 								OriginalSize:           job.OriginalSize,
@@ -686,7 +686,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 
 		if err := moveErr; err != nil {
 			c.Log.Error(i18n.T("The new file of %s could not be put in its folder: %s.", job.FilePath, fileutil.Reason(err)))
-			c.UI.CompleteError(jobID, notConverted(job, fileName, "move_failed"))
+			c.UI.CompleteError(jobID, "move_failed", notConverted(job, fileName, "move_failed"))
 			if dbErr := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
 				OriginalSize:    job.OriginalSize,
 				Error:           "move_failed",
@@ -745,7 +745,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 			job.FileNumber, job.TotalFiles, fileutil.TruncateString(fileName, 32), origMB, newMB, increasedMB, increase)
 		// Log to file only (TUI gets it via CompleteDiscard; logging here would duplicate).
 		c.Log.Infof("%s%s", logging.FileOnlyPrefix, summary)
-		c.UI.CompleteDiscard(jobID, summary)
+		c.UI.CompleteDiscard(jobID, "not_beneficial", summary)
 
 		c.removeTemp(tempPath)
 
@@ -803,7 +803,7 @@ func notConverted(job types.Job, fileName, result string) string {
 // failJob records an error outcome for a job that could not even start or
 // finish for a non-FFmpeg reason (e.g. cannot create a directory).
 func (c *Converter) failJob(ctx context.Context, jobID uint64, job types.Job, fileName, code string) {
-	c.UI.CompleteError(jobID, notConverted(job, fileName, code))
+	c.UI.CompleteError(jobID, code, notConverted(job, fileName, code))
 	if err := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
 		OriginalSize:    job.OriginalSize,
 		Error:           code,

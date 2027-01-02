@@ -234,6 +234,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	mux.HandleFunc("/api/language", s.requireAuth(s.handleLanguage))
 	mux.HandleFunc("/api/advisor/run", s.requireAuth(s.handleAdvisorRun))
 	mux.HandleFunc("/api/queue", s.requireAuth(s.handleQueue))
+	mux.HandleFunc("/api/queue/notconverted", s.requireAuth(s.handleNotConverted))
 	mux.HandleFunc("/api/queue/remove", s.requireAuth(s.handleQueueRemove))
 	mux.HandleFunc("/api/runs/start", s.requireAuth(s.handleStartRun))
 	mux.HandleFunc("/api/runs/check", s.requireAuth(s.handleCheckRun))
@@ -766,6 +767,14 @@ func (s *Server) handleQueue(w http.ResponseWriter, _ *http.Request) {
 		"files":   s.cfg.Hub.AllWaitingFiles(),
 		"batches": snap.QueuedBatches,
 	})
+}
+
+func (s *Server) handleNotConverted(w http.ResponseWriter, _ *http.Request) {
+	groups := []FileGroup{}
+	if s.cfg.Hub != nil {
+		groups = s.cfg.Hub.NotConverted()
+	}
+	writeJSON(w, http.StatusOK, groups)
 }
 
 func (s *Server) handleQueueRemove(w http.ResponseWriter, r *http.Request) {

@@ -4,7 +4,10 @@
 package webui
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,6 +15,7 @@ import (
 	"github.com/ydakilux/reforge/internal/database"
 	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/i18n"
+	"github.com/ydakilux/reforge/internal/outcome"
 	"github.com/ydakilux/reforge/internal/progress"
 	"github.com/ydakilux/reforge/internal/tui"
 	"github.com/ydakilux/reforge/internal/types"
@@ -144,6 +148,7 @@ type Snapshot struct {
 	Jobs          []JobSnapshot                `json:"jobs"`
 	QueueCount    int                          `json:"queueCount"`
 	QueueBytes    int64                        `json:"queueBytes"`
+	NotConverted  map[string]int               `json:"notConverted"` // number of files by status, see QueueFileItem.notConverted
 	QueueFiles    []QueueFileItem              `json:"queueFiles"`
 	QueuedBatches []QueuedBatch                `json:"queuedBatches"`
 	Concurrency   []database.ConcurrencySample `json:"concurrency"`
@@ -429,6 +434,47 @@ func (h *Hub) AllWaitingFiles() []QueueFileItem {
 	}
 	return out
 }
+
+// notConverted tells whether the file is done and its original stays. A file
+// whose conversion was stopped has no result.
+func (it QueueFileItem) notConverted() bool {
+	return it.Status == "skipped" || (it.Status == "discard" || it.Status == "error") && it.Detail != ""
+}
+
+// FileGroup is the files that were not converted for one reason.
+type FileGroup struct {
+	Status string          `json:"status"` // "skipped", "discard" or "error"
+	Label  string          `json:"label"`
+	Help   string          `json:"help"`
+	Files  []QueueFileItem `json:"files"`
+}
+
+// NotConverted returns the files of the run that were not converted, by reason:
+// first the failures, then the rejected and the skipped ones.
+func (h *Hub) NotConverted() []FileGroup {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	groups, at := []FileGroup{}, map[string]int{}
+	for _, it := range h.fileQueue {
+		if !it.notConverted() {
+			continue
+		}
+		code := outcome.Code(it.Detail)
+		i, known := at[it.Status+code]
+		if !known {
+			i = len(groups)
+			at[it.Status+code] = i
+			groups = append(groups, FileGroup{Status: it.Status, Label: outcome.Label(code), Help: outcome.Help(code)})
+		}
+		groups[i].Files = append(groups[i].Files, it)
+	}
+	slices.SortStableFunc(groups, func(a, b FileGroup) int {
+		return cmp.Or(strings.Compare(groupOrder[a.Status], groupOrder[b.Status]), len(b.Files)-len(a.Files))
+	})
+	return groups
+}
+
+var groupOrder = map[string]string{"error": "1", "discard": "2", "skipped": "3"}
 
 func isWaitingFileStatus(st string) bool {
 	return st == "pending" || st == "analyzing" || st == "ready"
@@ -798,11 +844,12 @@ func (h *Hub) OnJobStage(id uint64, stage string, resetStart bool) {
 	h.notifySubscribers()
 }
 
-func (h *Hub) OnJobComplete(id uint64, summary string, kind string) {
+func (h *Hub) OnJobComplete(id uint64, result, summary, kind string) {
 	h.mu.Lock()
 	if lj, ok := h.jobIndex[id]; ok {
 		if lj.fileNum >= 1 && lj.fileNum <= len(h.fileQueue) {
 			h.fileQueue[lj.fileNum-1].Status = kind
+			h.fileQueue[lj.fileNum-1].Detail = result
 		}
 		delete(h.jobIndex, id)
 		for i, item := range h.jobs {
@@ -984,8 +1031,12 @@ func (h *Hub) Snapshot() Snapshot {
 		queueBytes int64
 		queueFiles []QueueFileItem
 	)
+	notConverted := map[string]int{}
 	for _, it := range h.fileQueue {
 		isWaiting := isWaitingFileStatus(it.Status)
+		if it.notConverted() {
+			notConverted[it.Status]++
+		}
 		if isWaiting {
 			queueCount++
 			queueBytes += it.SizeBytes
@@ -1060,6 +1111,7 @@ func (h *Hub) Snapshot() Snapshot {
 		Jobs:          jobsOut,
 		QueueCount:    queueCount,
 		QueueBytes:    queueBytes,
+		NotConverted:  notConverted,
 		QueueFiles:    queueFiles,
 		QueuedBatches: batchesCopy,
 		Concurrency:   concCopy,

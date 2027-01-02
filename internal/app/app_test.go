@@ -58,7 +58,7 @@ func TestCollectSummaryData_MixedStats(t *testing.T) {
 		a.stats.AddConverted(false, 500, 600)
 	}
 	for i := 0; i < 4; i++ {
-		a.stats.IncrFilesSkipped()
+		a.stats.AddSkipped("cached")
 	}
 	a.stats.IncrFilesErrored()
 
@@ -190,7 +190,7 @@ func TestBuildStatsSummary_MatchesFileCounts(t *testing.T) {
 	a.stats.AddConverted(true, 5000, 3000)
 	a.stats.AddConverted(false, 4000, 5000)
 	for i := 0; i < 3; i++ {
-		a.stats.IncrFilesSkipped()
+		a.stats.AddSkipped("cached")
 	}
 	a.stats.IncrFilesErrored()
 	a.stats.IncrFilesErrored()
@@ -239,7 +239,7 @@ func TestBuildStatsSummary_IncludesByteSizes(t *testing.T) {
 func TestBuildStatsSummary_NoByteSectionWhenZero(t *testing.T) {
 	a := newTestApp()
 	a.stats.IncrFilesAnalyzed()
-	a.stats.IncrFilesSkipped()
+	a.stats.AddSkipped("cached")
 
 	lines := a.buildStatsSummary(0)
 	joined := strings.Join(lines, "\n")
@@ -293,7 +293,7 @@ func TestBuildStatsSummaryBox_ContainsFileCountsAndBytes(t *testing.T) {
 	}
 	a.stats.AddConverted(true, 10*1024*1024, 6*1024*1024)
 	a.stats.AddConverted(true, 8*1024*1024, 5*1024*1024)
-	a.stats.IncrFilesSkipped()
+	a.stats.AddSkipped("cached")
 
 	lines := a.buildStatsSummaryBox(30 * time.Second)
 	joined := strings.Join(lines, "\n")
