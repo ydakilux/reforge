@@ -79,6 +79,8 @@ When a run ends, the **Live** page offers to replace the originals of that run a
 
 Edit the defaults of [`reforge.json`](CONFIGURATION.md). **Test this PC** measures your encoders in about 30 seconds and suggests settings. Changes apply when you press **Save**.
 
+Before the first conversion in a format, the page measures how many files your graphics card converts at once (about 20 seconds). To choose the number yourself, set **Files at once**.
+
 ![Settings page](../assets/webui-settings.png)
 
 ## On your phone

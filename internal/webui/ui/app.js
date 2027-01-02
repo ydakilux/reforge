@@ -453,7 +453,7 @@ function renderRun(s) {
   const files = t('run_files').replace('{done}', num(s.doneFiles)).replace('{total}', num(s.totalFiles));
   const work = eta ? t('run_work_left').replace('{t}', eta) : '';
   let big, sub = [];
-  if (s.state === 'setup') big = t('run_setup');
+  if (s.state === 'setup') { big = t(s.measuring ? 'run_measuring' : 'run_setup'); sub = [s.measuring && t('run_measuring_sub')]; }
   else if (s.state === 'stopping_now') big = t('run_stopping_now');
   else if (s.state === 'stopping_after_current') { big = t('run_stopping_after'); sub = [tn('files_in_progress', (s.jobs || []).length)]; }
   else if (s.state === 'paused') { big = t('state_paused'); sub = [files, work]; }
@@ -465,7 +465,7 @@ function renderRun(s) {
     big = saved > 0 ? t('run_saved').replace('{s}', fmtBytes(saved)) : t('run_done');
     sub = [saved > 0 && t('run_done'), files, s.elapsedText && t('run_took').replace('{t}', fmtDuration(s.elapsedSecs))];
   } else { big = t('run_idle'); sub = [t('run_idle_sub')]; }
-  if (busy && meta.encoder && !waits) sub.push(familyName(encoderFamily(meta.encoder)) + ' ' + t('preset_' + (meta.qualityPreset || 'balanced')).toLowerCase());
+  if (busy && meta.encoder && !waits && s.state !== 'setup') sub.push(familyName(encoderFamily(meta.encoder)) + ' ' + t('preset_' + (meta.qualityPreset || 'balanced')).toLowerCase());
   if (document.body.classList.contains('offline')) sub = [t('run_offline').replace('{t}', new Date(snapAt).toLocaleTimeString(currentLang, clock))];
   setText($('runTime'), big);
   setText($('runSub'), sub.filter(Boolean).join(', '));
@@ -701,7 +701,7 @@ function renderDock(s) {
   if (!on) return;
   const p = runProgress(s);
   setText($('dockTitle'), s.state === 'running' && !autoPaused(s) ? t('dock_files').replace('{done}', num(s.doneFiles)).replace('{total}', num(s.totalFiles)) : t(autoPaused(s) ? 'state_paused' : 'state_' + s.state));
-  setText($('dockSub'), s.state === 'running' && s.etaSecs > 0 && !autoPaused(s) ? t('run_left').replace('{t}', etaText(s)) : Math.round(p * 100) + ' %');
+  setText($('dockSub'), s.state === 'running' && s.etaSecs > 0 && !autoPaused(s) ? t('run_left').replace('{t}', etaText(s)) : s.state === 'setup' ? '' : Math.round(p * 100) + ' %');
   $('dockBar').style.clipPath = 'inset(0 ' + (100 - p * 100) + '% 0 0)';
   pauseButton($('dockPause'), s.state === 'paused', false);
   $('dockPause').hidden = autoPaused(s);

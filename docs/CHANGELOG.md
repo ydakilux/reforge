@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 - **The default format follows your graphics card**: AV1 if the card makes it, H.265 otherwise, in the web page, the terminal and with `--non-interactive`. A format that you saved stays. `auto_hevc` is the new name of the old `auto`. Videos that you converted to H.265 earlier are converted again to AV1: the web page shows how many, and the terminal asks first. See [Which format by default](ENCODERS.md#which-format-by-default).
+- **The web page measures your graphics card by itself** before the first conversion in a format (about 20 seconds), to find how many files to convert at once. Before, it stayed at one file until **Test this PC** was used. A number of files that you chose is kept.
 - The terminal no longer asks to write the encoder it found into `reforge.json`.
 - **New design for the web interface and the terminal**, made for phone, tablet and PC alike: large buttons, menu at the bottom on a phone and on the left on a PC, and one bar that shows what the run has converted, saved and still has to do.
 - **New names in the web interface**: New Run is now **Convert**, Runs History is **History**, Stats & Dashboard is **Stats**. The language choice moved to **Settings**.

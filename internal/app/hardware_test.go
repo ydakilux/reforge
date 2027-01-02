@@ -363,9 +363,22 @@ func TestWebRunNoticesChange(t *testing.T) {
 
 	pc.encodes()
 	b.refreshHardware()
-	b.refreshParallel(nvenc)
+	b.refreshParallel(nvenc, 3)
 	if n := pc.encodes(); n != 0 {
-		t.Fatalf("nothing changed and nothing was measured, but %d encodes ran", n)
+		t.Fatalf("the settings say how many files at once, but %d encodes ran", n)
+	}
+	b.hub = webui.NewHub("test", "serve")
+	b.refreshParallel(nvenc, 1)
+	first := pc.info.StampFor("hevc_nvenc")
+	if got := loadBenchmarkCache(pc.cfgPath).ParallelResults[key]; !first.Matches(got.Hardware) {
+		t.Errorf("the card was not measured before the first conversion: %+v", got.Hardware)
+	}
+	if !b.hub.Snapshot().Measuring {
+		t.Error("the page does not say that the card is measured")
+	}
+	b.hub.BeginRun(webui.RunMeta{}, nil)
+	if snap := b.hub.Snapshot(); snap.Measuring || snap.State != webui.StateRunning {
+		t.Errorf("after the measurement: measuring %v, state %s", snap.Measuring, snap.State)
 	}
 
 	stamp := pc.info.StampFor("hevc_nvenc")
@@ -379,14 +392,14 @@ func TestWebRunNoticesChange(t *testing.T) {
 	if b.bestAV1 != "av1_nvenc" {
 		t.Errorf("best AV1 encoder after the driver update: %s, want av1_nvenc", b.bestAV1)
 	}
-	b.refreshParallel(nvenc)
+	b.refreshParallel(nvenc, 1)
 	want := pc.info.StampFor("hevc_nvenc")
 	if got := loadBenchmarkCache(pc.cfgPath).ParallelResults[key]; !want.Matches(got.Hardware) {
 		t.Errorf("parallel jobs were not measured again: %+v", got.Hardware)
 	}
 	pc.encodes()
 	b.refreshHardware()
-	b.refreshParallel(nvenc)
+	b.refreshParallel(nvenc, 1)
 	if n := pc.encodes(); n != 0 {
 		t.Errorf("%d encodes ran again without a change", n)
 	}

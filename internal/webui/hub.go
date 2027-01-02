@@ -127,6 +127,7 @@ type Snapshot struct {
 	Language      string                       `json:"language"`
 	Mode          string                       `json:"mode"` // "companion" or "serve"
 	State         RunState                     `json:"state"`
+	Measuring     bool                         `json:"measuring"` // the graphics card is measured before the run
 	CanControl    bool                         `json:"canControl"`
 	CanStartRun   bool                         `json:"canStartRun"`
 	Activity      activity.Status              `json:"activity"`
@@ -182,6 +183,7 @@ type Hub struct {
 	caps         CapabilitiesInfo
 	activity     activity.Status
 	manualPaused bool
+	measuring    bool
 	stats        *types.Stats
 
 	timerStart    time.Time
@@ -333,22 +335,40 @@ func (h *Hub) SetActivityStatus(st activity.Status) {
 	h.notifySubscribers()
 }
 
+// BeginMeasuring shows that the graphics card is measured before the next run.
+// BeginRun ends it.
+func (h *Hub) BeginMeasuring() {
+	h.mu.Lock()
+	h.resetRunLocked(RunMeta{}, nil, time.Now())
+	h.state = StateSetup
+	h.measuring = true
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
 // BeginRun resets per-run counters and marks a new conversion run as active.
 func (h *Hub) BeginRun(meta RunMeta, stats *types.Stats) {
 	h.mu.Lock()
-	h.meta = meta
-	h.stats = stats
-	h.manualPaused = false
 	now := time.Now()
-	h.timerStart = now
-	h.timerStopped = time.Time{}
+	h.resetRunLocked(meta, stats, now)
 	if h.activity.Effective == "auto_paused" {
 		h.state = StatePaused
 		h.pauses = []pauseInterval{{from: now}}
 	} else {
 		h.state = StateRunning
-		h.pauses = nil
 	}
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
+func (h *Hub) resetRunLocked(meta RunMeta, stats *types.Stats, now time.Time) {
+	h.meta = meta
+	h.stats = stats
+	h.measuring = false
+	h.manualPaused = false
+	h.timerStart = now
+	h.timerStopped = time.Time{}
+	h.pauses = nil
 	h.totalFiles = 0
 	h.doneFiles = 0
 	h.totalBytes = 0
@@ -358,8 +378,6 @@ func (h *Hub) BeginRun(meta RunMeta, stats *types.Stats) {
 	h.jobIndex = make(map[uint64]*liveJob)
 	h.fileQueue = nil
 	h.concurrencyHistory = nil
-	h.mu.Unlock()
-	h.notifySubscribers()
 }
 
 // SetFileQueue initializes the ordered per-file waiting list (FileNum 1..N) for the active run.
@@ -895,6 +913,7 @@ func (h *Hub) activeDurationLocked(from, to time.Time) time.Duration {
 func (h *Hub) Snapshot() Snapshot {
 	h.mu.RLock()
 	state := h.state
+	measuring := h.measuring
 	meta := h.meta
 	caps := h.caps
 	act := h.activity
@@ -1024,6 +1043,7 @@ func (h *Hub) Snapshot() Snapshot {
 		Language:      i18n.Current(),
 		Mode:          mode,
 		State:         state,
+		Measuring:     measuring,
 		CanControl:    canControl,
 		CanStartRun:   canStart,
 		Activity:      act,

@@ -209,8 +209,9 @@ type machineInfo struct {
 // machine holds the latest machineInfo. Every batch started through the Web UI
 // shares it, so that a change is noticed once and not again by each batch.
 type machine struct {
-	mu   sync.Mutex
-	info machineInfo
+	mu       sync.Mutex
+	info     machineInfo
+	measured map[string]bool // encoders measured by refreshParallel
 }
 
 func newMachine(info machineInfo) *machine { return &machine{info: info} }
@@ -225,6 +226,22 @@ func (m *machine) set(info machineInfo) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.info = info
+	m.measured = nil
+}
+
+// firstMeasurement reports whether the encoder was not yet measured since the
+// start or the last hardware change, and records that it is now.
+func (m *machine) firstMeasurement(encName string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.measured[encName] {
+		return false
+	}
+	if m.measured == nil {
+		m.measured = make(map[string]bool)
+	}
+	m.measured[encName] = true
+	return true
 }
 
 // refreshHardware detects the encoders again if the hardware changed since the
@@ -257,15 +274,26 @@ func (b *batchRunner) prepare(cache *benchmark.BenchmarkCache, enc encoder.Encod
 	return works
 }
 
-// refreshParallel measures the number of parallel jobs again if the saved
-// measurement no longer fits. A computer that was never measured is left alone:
-// the PC Advisor does that on request.
-func (b *batchRunner) refreshParallel(enc encoder.Encoder) {
+// refreshParallel measures how many files the graphics card converts at once if
+// there is no saved result for this encoder and hardware. A number of files in
+// the settings (jobs) is used instead of a first measurement.
+func (b *batchRunner) refreshParallel(enc encoder.Encoder, jobs int) {
 	cache := loadBenchmarkCache(b.cfgPath)
-	if encoder.IsCPU(enc) || !measuredElsewhere(cache, enc.Name(), b.hardware.StampFor(enc.Name())) {
+	key := benchmark.ParallelCacheKey(enc.Name())
+	if encoder.IsCPU(enc) || benchmark.IsParallelCacheValid(cache, key, b.hardware.StampFor(enc.Name())) {
 		return
 	}
-	b.notify(i18n.T("Testing GPU parallelism again for %s (about 20 seconds)…", enc.Name()))
+	if _, measured := cache.ParallelResults[key]; !measured && jobs > 1 {
+		return
+	}
+	// A card that cannot be measured must not delay every batch.
+	if !b.machine.firstMeasurement(enc.Name()) {
+		return
+	}
+	if b.hub != nil {
+		b.hub.BeginMeasuring()
+	}
+	b.notify(i18n.T("Measuring how many files %s converts at once (about 20 seconds)…", enc.Name()))
 	log := b.logger()
 
 	tmpDir, err := os.MkdirTemp("", "reforge-sweep-*")

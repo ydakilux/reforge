@@ -536,7 +536,9 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 	if req.ParallelJobs > 0 {
 		cfg.MaxParallelJobs = clampParallelJobs(req.ParallelJobs)
 	} else {
-		b.refreshParallel(selEnc)
+		if !req.DryRun {
+			b.refreshParallel(selEnc, cfg.MaxParallelJobs)
+		}
 		cache, _ := benchmark.LoadCache(b.cfgPath)
 		cfg.MaxParallelJobs = recommendedParallelForEncoder(cache, b.hardware, cfg.VideoEncoder, cfg.MaxParallelJobs)
 	}

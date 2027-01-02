@@ -128,7 +128,7 @@ var french = map[string]string{
 	"%s encodes only 8 bits per color on this GPU — using the CPU for %s, which has more": "%s n'encode que 8 bits par couleur sur ce GPU — utilisation du processeur pour %s, qui en a plus",
 	"Benchmarking GPU speed…":                                                             "Test de la vitesse du GPU…",
 	"Graphics card, driver or FFmpeg changed: testing again…":                             "Carte graphique, pilote ou FFmpeg modifié : nouveau test…",
-	"Testing GPU parallelism again for %s (about 20 seconds)…":                            "Nouveau test des tâches GPU en parallèle pour %s (environ 20 secondes)…",
+	"Measuring how many files %s converts at once (about 20 seconds)…":                    "Mesure du nombre de fichiers que %s convertit en même temps (environ 20 secondes)…",
 	"Benchmarking encoder %s...":                                                          "Test de l'encodeur %s...",
 	"CPU encoder %s is not registered; cannot encode %s on CPU":                           "Encodeur CPU %s indisponible ; impossible d'encoder %s sur le CPU",
 	"CPU encoding (%s) will be used instead. This is significantly slower.\n":             "L'encodage CPU (%s) sera utilisé. Il est nettement plus lent.\n",
