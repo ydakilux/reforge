@@ -285,7 +285,7 @@ func TestMoveFile_SameVolume(t *testing.T) {
 		t.Fatalf("setup: write source: %v", err)
 	}
 
-	if err := MoveFile(src, dst); err != nil {
+	if err := MoveFile(t.Context(), src, dst); err != nil {
 		t.Fatalf("MoveFile: %v", err)
 	}
 
@@ -307,7 +307,7 @@ func TestMoveFile_SourceNotExist(t *testing.T) {
 	src := filepath.Join(dir, "nonexistent.txt")
 	dst := filepath.Join(dir, "dest.txt")
 
-	err := MoveFile(src, dst)
+	err := MoveFile(t.Context(), src, dst)
 	if err == nil {
 		t.Fatal("MoveFile should return error when source does not exist")
 	}
@@ -323,7 +323,7 @@ func TestMoveFile_CreatesNestedDirs(t *testing.T) {
 		t.Fatalf("setup: write source: %v", err)
 	}
 
-	if err := MoveFile(src, dst); err != nil {
+	if err := MoveFile(t.Context(), src, dst); err != nil {
 		t.Fatalf("MoveFile: %v", err)
 	}
 
@@ -346,7 +346,7 @@ func TestMoveFile_SourceRemovedAfterMove(t *testing.T) {
 		t.Fatalf("setup: write source: %v", err)
 	}
 
-	if err := MoveFile(src, dst); err != nil {
+	if err := MoveFile(t.Context(), src, dst); err != nil {
 		t.Fatalf("MoveFile: %v", err)
 	}
 
@@ -368,7 +368,7 @@ func TestMoveFile_LargerContent(t *testing.T) {
 		t.Fatalf("setup: write source: %v", err)
 	}
 
-	if err := MoveFile(src, dst); err != nil {
+	if err := MoveFile(t.Context(), src, dst); err != nil {
 		t.Fatalf("MoveFile: %v", err)
 	}
 

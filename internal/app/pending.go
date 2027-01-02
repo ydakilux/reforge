@@ -11,6 +11,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 
+	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/webui"
 )
@@ -135,12 +136,12 @@ func (b *batchRunner) waitForPaths(ctx context.Context, paths []string) {
 	for announced := false; ; announced = true {
 		missing := ""
 		for _, p := range paths {
-			if _, err := os.Stat(p); err != nil {
+			if _, err := fileutil.Interruptible(ctx, func() (os.FileInfo, error) { return os.Stat(p) }); err != nil {
 				missing = p
 				break
 			}
 		}
-		if missing == "" || time.Now().After(deadline) {
+		if missing == "" || ctx.Err() != nil || time.Now().After(deadline) {
 			return
 		}
 		if !announced {

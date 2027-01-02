@@ -54,7 +54,7 @@ The finished files are listed with their result. `l` shows the full technical lo
 | `e` | Cycle the PC-in-use mode: `eco` → `auto-pause` → `100%` |
 | `s` | Finish the current files, then stop (also works while paused) |
 | `l` | Show the log, or the finished files |
-| `q` / `Ctrl+C` | Stop everything now — asks for confirmation (`y` or a second `Ctrl+C`); any other key keeps going |
+| `q` / `Ctrl+C` | Stop everything now — asks for confirmation (`y` or a second `Ctrl+C`); any other key keeps going. While it is stopping, `Ctrl+C` again closes Reforge at once |
 | `↑` `↓` `PgUp` `PgDn` `G` | Scroll the list |
 
 A cancelled file is not recorded as an error and its temporary file is removed, so it is picked up again on the next run.

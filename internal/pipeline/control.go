@@ -1,6 +1,9 @@
 package pipeline
 
-import "sync"
+import (
+	"context"
+	"sync"
+)
 
 // StopMode describes how the pipeline should stop.
 type StopMode int
@@ -29,6 +32,8 @@ type Controller struct {
 	activeWorkers int
 	stopped       bool
 	mode          StopMode
+	stopping      context.Context // see Stopping
+	beginStop     context.CancelFunc
 
 	// suspendFns holds one suspend/resume function per active job.
 	// The function receives true to suspend and false to resume.
@@ -39,13 +44,23 @@ type Controller struct {
 
 // NewController returns a ready-to-use Controller.
 func NewController() *Controller {
+	return newController(context.Background())
+}
+
+// newController returns a Controller whose Stopping also ends with ctx.
+func newController(ctx context.Context) *Controller {
 	c := &Controller{
 		suspendFns:   make(map[uint64]func(suspend bool)),
 		skippedFiles: make(map[int]bool),
 	}
 	c.cond = sync.NewCond(&c.mu)
+	c.stopping, c.beginStop = context.WithCancel(ctx)
 	return c
 }
+
+// Stopping is done once the run is told to stop, in any mode: work that only
+// prepares later files, such as reading them, must end then.
+func (c *Controller) Stopping() context.Context { return c.stopping }
 
 // ── Worker API ────────────────────────────────────────────────────────────────
 
@@ -190,6 +205,7 @@ func (c *Controller) StopNow() {
 	c.stopped = true
 	c.resumeSuspendedLocked()
 	c.mode = StopModeNow
+	c.beginStop()
 	c.cond.Broadcast()
 }
 
@@ -201,6 +217,7 @@ func (c *Controller) StopAfterCurrent() {
 	c.stopped = true
 	c.resumeSuspendedLocked()
 	c.mode = StopModeAfterCurrent
+	c.beginStop()
 	c.cond.Broadcast()
 }
 

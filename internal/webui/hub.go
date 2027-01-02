@@ -136,6 +136,7 @@ type Snapshot struct {
 	Preparing     bool                         `json:"preparing"`  // a web run is about to start
 	WaitingFor    string                       `json:"waitingFor"` // the folder that it waits for
 	CanControl    bool                         `json:"canControl"`
+	CanStop       bool                         `json:"canStop"`
 	CanStartRun   bool                         `json:"canStartRun"`
 	Activity      activity.Status              `json:"activity"`
 	RunMeta       RunMeta                      `json:"runMeta"`
@@ -1084,6 +1085,7 @@ func (h *Hub) Snapshot() Snapshot {
 	copy(concCopy, h.concurrencyHistory)
 	version := h.version
 	mode := h.mode
+	hasBatch := h.currentBatch != nil
 	h.mu.RUnlock()
 
 	var ls LiveStats
@@ -1126,6 +1128,7 @@ func (h *Hub) Snapshot() Snapshot {
 		Preparing:     preparing,
 		WaitingFor:    waitingFor,
 		CanControl:    canControl,
+		CanStop:       canControl || hasCtrl && state == StateSetup && hasBatch,
 		CanStartRun:   canStart,
 		Activity:      act,
 		RunMeta:       meta,

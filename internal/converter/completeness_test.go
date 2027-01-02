@@ -53,7 +53,7 @@ func TestCheckComplete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	duration := ffmpeg.GetDuration(source, ffprobeExe, nil)
+	duration := ffmpeg.GetDuration(t.Context(), source, ffprobeExe, nil)
 
 	damaged := append([]byte(nil), data...)
 	clear(damaged[len(data)*3/10 : len(data)*7/10])

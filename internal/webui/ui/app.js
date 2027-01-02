@@ -484,7 +484,7 @@ function renderRun(s) {
     setText($('btnStop').querySelector('span'), t('btn_stop'));
     button.classList.toggle('btn-go', resume);
     button.disabled = offline || !s.canControl || s.state === 'stopping_after_current';
-    $('btnStop').disabled = offline || !s.canControl;
+    $('btnStop').disabled = offline || !s.canStop;
   }
   renderIdle(s, busy);
   renderCheck(s, busy);
@@ -1740,7 +1740,7 @@ const actions = {
   pause: () => control('toggle_pause'),
   stopSheet: () => {
     setText($('stopAfterText'), tn('btn_stop_after', (latestSnap.jobs || []).length));
-    $('btnStopAfter').hidden = latestSnap.state === 'stopping_after_current';
+    $('btnStopAfter').hidden = latestSnap.state === 'stopping_after_current' || !(latestSnap.jobs || []).length;
     openSheet($('stopSheet'));
   },
   stopAfter: () => { $('stopSheet').close(); control('stop_after_current'); },

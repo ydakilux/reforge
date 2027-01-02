@@ -270,7 +270,10 @@ var french = map[string]string{
 	"Verifying VMAF %d/%d…": "Vérification VMAF %d/%d…",
 	"Verifying quality…":    "Vérification de la qualité…",
 
-	"Waiting for active Web UI batch to finish before shutting down...": "Attente de la fin du lot lancé depuis l'interface Web avant de quitter...",
+	"A conversion started from the web page is still running. Reforge closes when it ends. Press Ctrl+C to close now.": "Une conversion lancée depuis la page web est encore en cours. Reforge se ferme quand elle se termine. Ctrl+C pour fermer tout de suite.",
+	"Finishing the current step, at most %d seconds. Press Ctrl+C again to close now.":                                 "Fin de l'étape en cours, %d secondes au plus. Ctrl+C encore une fois pour fermer tout de suite.",
+	"Reforge closes without waiting any longer.":                                                                       "Reforge se ferme sans attendre davantage.",
+	"Close now": "Fermer maintenant",
 
 	"Yes":                               "Oui",
 	"[%d/%d] Converting: %s (%dp)\n":    "[%d/%d] Conversion : %s (%dp)\n",
@@ -460,7 +463,7 @@ var french = map[string]string{
 	"Runs and their files":      "Les conversions et leurs fichiers",
 	"Stop":                      "Arrêter",
 	"Stop now? The work on the current files is lost.": "Arrêter maintenant ? Le travail sur les fichiers en cours est perdu.",
-	"Stopping, waiting for FFmpeg…":                    "Arrêt, attente de FFmpeg…",
+	"Stopping the current step…":                       "Arrêt de l'étape en cours…",
 	"Test this PC":                                     "Tester ce PC",
 	"The finished files show here.":                    "Les fichiers terminés s'affichent ici.",
 	"Totals, formats, rejected files, errors":          "Totaux, formats, fichiers rejetés, erreurs",

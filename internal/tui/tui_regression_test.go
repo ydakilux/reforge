@@ -160,3 +160,19 @@ func TestTruncateCountsDisplayWidth(t *testing.T) {
 		t.Error("truncate returned empty string")
 	}
 }
+
+// While a stop takes too long, Ctrl+C closes the program.
+func TestCtrlCWhileStoppingCloses(t *testing.T) {
+	m := testModel()
+	m.stopKind = StopKindNow
+	var got controlAction = -1
+	m.onControl = func(a controlAction) { got = a }
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	if cmd == nil {
+		t.Fatal("Ctrl+C does nothing while stopping")
+	}
+	cmd()
+	if got != actionCloseNow {
+		t.Errorf("action %d, want %d", got, actionCloseNow)
+	}
+}

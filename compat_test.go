@@ -162,7 +162,7 @@ func TestMoveFileSameDrive(t *testing.T) {
 		t.Fatalf("setup: %v", err)
 	}
 
-	if err := converter.MoveFile(src, dst); err != nil {
+	if err := converter.MoveFile(t.Context(), src, dst); err != nil {
 		t.Fatalf("MoveFile same-dir: %v", err)
 	}
 
@@ -189,7 +189,7 @@ func TestMoveFileCrossDirectory(t *testing.T) {
 		t.Fatalf("setup: %v", err)
 	}
 
-	if err := converter.MoveFile(src, dst); err != nil {
+	if err := converter.MoveFile(t.Context(), src, dst); err != nil {
 		t.Fatalf("MoveFile cross-dir: %v", err)
 	}
 
@@ -210,7 +210,7 @@ func TestMoveFileMissingSrc(t *testing.T) {
 	src := filepath.Join(dir, "nonexistent.mp4")
 	dst := filepath.Join(dir, "dst.mp4")
 
-	if err := converter.MoveFile(src, dst); err == nil {
+	if err := converter.MoveFile(t.Context(), src, dst); err == nil {
 		t.Error("MoveFile with missing src should return error")
 	}
 }

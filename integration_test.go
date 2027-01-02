@@ -543,7 +543,7 @@ func TestIntegrationAV1EndToEndWithVMAF(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	vi, err := ffmpeg.GetMediaInfo(srcPath, ffprobeExe)
+	vi, err := ffmpeg.GetMediaInfo(t.Context(), srcPath, ffprobeExe)
 	if err != nil {
 		t.Fatalf("GetMediaInfo(src): %v", err)
 	}
@@ -635,7 +635,7 @@ func TestIntegrationAV1EndToEndWithVMAF(t *testing.T) {
 	}
 
 	// Probe the produced output file to confirm it is genuine AV1 10-bit!
-	outVI, err := ffmpeg.GetMediaInfo(rec.Output, ffprobeExe)
+	outVI, err := ffmpeg.GetMediaInfo(t.Context(), rec.Output, ffprobeExe)
 	if err != nil {
 		t.Fatalf("GetMediaInfo(output): %v", err)
 	}

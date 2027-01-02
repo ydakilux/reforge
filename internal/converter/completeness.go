@@ -45,7 +45,7 @@ func checkComplete(ctx context.Context, job types.Job, encodedPath, ffprobeExe, 
 	}
 	tolerance := missingTolerance(job)
 
-	got := ffmpeg.GetDuration(encodedPath, ffprobeExe, nil)
+	got := ffmpeg.GetDuration(ctx, encodedPath, ffprobeExe, nil)
 	if got <= 0 {
 		return "output cannot be read"
 	}
@@ -72,22 +72,22 @@ func CheckCopy(ctx context.Context, originalPath, copyPath, ffprobeExe string) s
 	if ffprobeExe == "" {
 		return i18n.T("ffprobe was not found")
 	}
-	info, err := ffmpeg.GetMediaInfo(copyPath, ffprobeExe)
+	info, err := ffmpeg.GetMediaInfo(ctx, copyPath, ffprobeExe)
 	if err != nil || info == nil || info.Width <= 0 {
 		return i18n.T("the new file cannot be read")
 	}
 	if originalPath == "" {
 		return ""
 	}
-	job := types.Job{FilePath: originalPath, DurationSeconds: ffmpeg.GetDuration(originalPath, ffprobeExe, nil)}
+	job := types.Job{FilePath: originalPath, DurationSeconds: ffmpeg.GetDuration(ctx, originalPath, ffprobeExe, nil)}
 	if job.DurationSeconds <= 0 {
 		return i18n.T("the length of the original cannot be read")
 	}
-	job.VideoInfo, _ = ffmpeg.GetMediaInfo(originalPath, ffprobeExe)
+	job.VideoInfo, _ = ffmpeg.GetMediaInfo(ctx, originalPath, ffprobeExe)
 	if checkComplete(ctx, job, copyPath, ffprobeExe, "") == "" {
 		return ""
 	}
 	seconds := func(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
-	got := ffmpeg.GetDuration(copyPath, ffprobeExe, nil)
+	got := ffmpeg.GetDuration(ctx, copyPath, ffprobeExe, nil)
 	return i18n.T("it lasts %s and the original %s", fileutil.FmtElapsed(seconds(got)), fileutil.FmtElapsed(seconds(job.DurationSeconds)))
 }

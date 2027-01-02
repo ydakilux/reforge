@@ -277,7 +277,7 @@ func (b *batchRunner) prepare(cache *benchmark.BenchmarkCache, enc encoder.Encod
 // refreshParallel measures how many files the graphics card converts at once if
 // there is no saved result for this encoder and hardware. A number of files in
 // the settings (jobs) is used instead of a first measurement.
-func (b *batchRunner) refreshParallel(enc encoder.Encoder, jobs int) {
+func (b *batchRunner) refreshParallel(ctx context.Context, enc encoder.Encoder, jobs int) {
 	cache := loadBenchmarkCache(b.cfgPath)
 	key := benchmark.ParallelCacheKey(enc.Name())
 	if encoder.IsCPU(enc) || benchmark.IsParallelCacheValid(cache, key, b.hardware.StampFor(enc.Name())) {
@@ -303,11 +303,11 @@ func (b *batchRunner) refreshParallel(enc encoder.Encoder, jobs int) {
 	}
 	defer os.RemoveAll(tmpDir)
 	refPath := filepath.Join(tmpDir, "ref.mp4")
-	if err := generateAdvisorReference(b.ctx, b.ffmpegExe, refPath); err != nil {
+	if err := generateAdvisorReference(ctx, b.ffmpegExe, refPath); err != nil {
 		log.Warnf("Parallel sweep skipped: %v", err)
 		return
 	}
-	res, err := sweepParallel(b.ctx, b.ffmpegExe, refPath, enc, b.hardware, log)
+	res, err := sweepParallel(ctx, b.ffmpegExe, refPath, enc, b.hardware, log)
 	if err != nil {
 		log.Warnf("Parallel sweep failed: %v", err)
 		return

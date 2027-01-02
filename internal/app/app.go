@@ -174,6 +174,13 @@ func (a *App) Run() error {
 	return nil
 }
 
+// closeNow ends the program without waiting for the current step, see limitExit.
+func (a *App) closeNow() {
+	a.ui.Kill()
+	fmt.Println(i18n.T("Reforge closes without waiting any longer."))
+	os.Exit(1)
+}
+
 func (a *App) startCompanionWebServer() {
 	if !a.config.Web.Enabled || a.opts.NoWeb {
 		return
@@ -220,11 +227,8 @@ func (a *App) startCompanionWebServer() {
 			return RunPCAdvisor(ctx, ffmpegExe, a.configFilePath, pc.bestHEVC, pc.bestAV1, pc.qCaps, a.log, nil)
 		},
 		OnControl: func(action string) error {
-			remoteActive.mu.Lock()
-			rCtrl, rPipe, rUI := remoteActive.ctrl, remoteActive.pipe, remoteActive.ui
-			remoteActive.mu.Unlock()
-			if rCtrl != nil {
-				return executeWebControl(action, rCtrl, rPipe, rUI)
+			if ok, err := remoteActive.control(action, a.webHub); ok {
+				return err
 			}
 			a.pipelineMu.RLock()
 			ctrl, pipe := a.pipelineCtrl, a.pipeline
@@ -319,7 +323,7 @@ func (a *App) stopWebServer() {
 		busy := a.remoteActive.busy
 		a.remoteActive.mu.Unlock()
 		if busy {
-			fmt.Println(i18n.T("Waiting for active Web UI batch to finish before shutting down..."))
+			fmt.Println(i18n.T("A conversion started from the web page is still running. Reforge closes when it ends. Press Ctrl+C to close now."))
 			a.remoteActive.wg.Wait()
 		}
 	}
@@ -402,7 +406,7 @@ func (a *App) runSetupPhase() (setupResult, error) {
 	if len(a.opts.Paths) > 0 {
 		discStart := time.Now()
 		a.log.Infof("Running pre-discovery scan on %d path(s)...", len(a.opts.Paths))
-		preFiles, _ := discovery.DiscoverFiles(a.opts.Paths, a.config.FileExtensions, a.log)
+		preFiles, _ := discovery.DiscoverFiles(context.Background(), a.opts.Paths, a.config.FileExtensions, a.log)
 		a.speedTestVideos = preFiles
 		for _, f := range preFiles {
 			if info, err := os.Stat(f); err == nil {
@@ -474,11 +478,25 @@ func (a *App) runSetupPhase() (setupResult, error) {
 			a.activity.cycle()
 			return
 		}
+		if action == tui.ActionCloseNow {
+			a.closeNow()
+		}
 		a.pipelineMu.RLock()
 		ctrl, pipe := a.pipelineCtrl, a.pipeline
 		a.pipelineMu.RUnlock()
 		if ctrl == nil {
+			if action == tui.ActionStopNow { // the speed test, before the run
+				a.closeNow()
+			}
 			return
+		}
+		// A batch of the web page that follows the run of the terminal.
+		if a.remoteActive != nil {
+			a.remoteActive.mu.Lock()
+			if a.remoteActive.ctrl != nil {
+				ctrl, pipe = a.remoteActive.ctrl, a.remoteActive.pipe
+			}
+			a.remoteActive.mu.Unlock()
 		}
 		switch action {
 		case tui.ActionPause:
@@ -691,21 +709,7 @@ func (a *App) runConversionPhase(sr setupResult) error {
 	}
 
 	defer power.KeepAwake()()
-	a.log.Info("Discovering files...")
-	files, fileToBaseDir := discovery.DiscoverFiles(sr.paths, a.config.FileExtensions, a.log, a.ui.Searching)
-	if len(files) == 0 {
-		a.log.Info("No files found")
-		return nil
-	}
-	a.log.Infof("Found %d files to process", len(files))
-
-	// Sum file sizes for the global ETA and populate the live Web UI file queue.
-	queueItems, totalDiscoveredBytes := buildQueueItemsAndTotalBytes(files)
-	if a.webHub != nil {
-		a.webHub.SetFileQueue(queueItems)
-	}
-	a.ui.SetConversionStats(len(files), totalDiscoveredBytes)
-
+	// Before the search for videos, so that Pause and Stop already work then.
 	numWorkers := a.config.MaxParallelJobs
 	if numWorkers < 1 {
 		numWorkers = 1
@@ -729,6 +733,7 @@ func (a *App) runConversionPhase(sr setupResult) error {
 
 	ctx := context.Background()
 	pipe := pipeline.NewPipeline(ctx, numWorkers, bufSize)
+	defer pipe.Stop()
 	ctrl := pipe.Controller()
 	a.pipelineMu.Lock()
 	a.pipeline = pipe
@@ -740,6 +745,21 @@ func (a *App) runConversionPhase(sr setupResult) error {
 	if numWorkers > 1 {
 		a.log.Infof("Parallel mode: %d concurrent jobs", numWorkers)
 	}
+
+	a.log.Info("Discovering files...")
+	files, fileToBaseDir := discovery.DiscoverFiles(ctrl.Stopping(), sr.paths, a.config.FileExtensions, a.log, a.ui.Searching)
+	if ctrl.Stopping().Err() == nil && len(files) == 0 {
+		a.log.Info("No files found")
+		return nil
+	}
+	a.log.Infof("Found %d files to process", len(files))
+
+	// Sum file sizes for the global ETA and populate the live Web UI file queue.
+	queueItems, totalDiscoveredBytes := buildQueueItemsAndTotalBytes(ctrl.Stopping(), files)
+	if a.webHub != nil {
+		a.webHub.SetFileQueue(queueItems)
+	}
+	a.ui.SetConversionStats(len(files), totalDiscoveredBytes)
 
 	conv := &converter.Converter{
 		Config:              &a.config,

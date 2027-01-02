@@ -181,6 +181,7 @@ type Server struct {
 	trashMu  sync.Mutex                         // one move to the Recycle Bin at a time
 	copying  atomic.Pointer[originals.Progress] // nil when no file is being copied
 
+	closing        chan struct{}              // closed when the server shuts down
 	interfaceAddrs func() ([]net.Addr, error) // replaced in tests
 }
 
@@ -209,6 +210,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	}
 
 	s := &Server{
+		closing:  make(chan struct{}),
 		cfg:      cfg,
 		listener: ln,
 		extMap:   extMap,
@@ -251,6 +253,7 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 		Handler:           s.securityHeaders(s.checkHost(http.NewCrossOriginProtection().Handler(s.timingMiddleware(gzipMiddleware(mux))))),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	s.httpSrv.RegisterOnShutdown(sync.OnceFunc(func() { close(s.closing) }))
 
 	if cfg.Hub != nil {
 		cfg.Hub.SetHooks(cfg.OnControl != nil, cfg.OnStartRun != nil)
@@ -485,6 +488,8 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case <-r.Context().Done():
+			return
+		case <-s.closing: // an open page must not hold up the exit
 			return
 		case <-subCh:
 			dirty = true

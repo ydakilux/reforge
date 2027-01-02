@@ -64,7 +64,7 @@ func userClip(ctx context.Context, ffmpegExe, ffprobeExe, dir string, videos []s
 	}
 	path := filepath.Join(dir, "clip.mkv")
 	for _, video := range videos[:min(len(videos), speedClipSearch)] {
-		info, err := ffmpeg.GetMediaInfo(video, ffprobeExe)
+		info, err := ffmpeg.GetMediaInfo(ctx, video, ffprobeExe)
 		if err != nil || !suitsSpeedTest(info, enc) {
 			continue
 		}

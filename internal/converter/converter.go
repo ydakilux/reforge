@@ -296,7 +296,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 				c.Log.Infof("%s%s", logging.FileOnlyPrefix, summary)
 				c.UI.CompleteDiscard(jobID, "not_beneficial", summary)
 				c.removeTemp(tempPath)
-				if err := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
+				if err := c.DB.UpdateRecord(context.WithoutCancel(ctx), job.DriveRoot, job.FileHash, types.Record{
 					OriginalSize:           job.OriginalSize,
 					ConvertedSize:          job.OriginalSize,
 					Note:                   "not_beneficial",
@@ -377,7 +377,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 	if keepOnGPU {
 		rc, stderrOut = runFFmpeg(encoderName, qualityArgs, deviceArgs, DecodeKeepOnGPU)
 		if ctx.Err() == nil && !stopped {
-			if problem := gpuFramesProblem(rc, stderrOut, tempPath, ffprobeExe, job.VideoInfo); problem != "" {
+			if problem := gpuFramesProblem(ctx, rc, stderrOut, tempPath, ffprobeExe, job.VideoInfo); problem != "" && ctx.Err() == nil {
 				c.Log.Info(i18n.T("Encoding %s again without keeping the frames on the GPU: %s", fileName, problem))
 				keepOnGPU = false
 			}
@@ -454,7 +454,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 			}
 		}
 		c.UI.CompleteError(jobID, errSummary, notConverted(job, fileName, errSummary))
-		if err := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
+		if err := c.DB.UpdateRecord(context.WithoutCancel(ctx), job.DriveRoot, job.FileHash, types.Record{
 			OriginalSize:    job.OriginalSize,
 			Error:           errSummary,
 			SourceCodec:     ffmpeg.ReadableCodec(job.Format, job.CodecID),
@@ -480,7 +480,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 	if err != nil {
 		c.Log.Error(i18n.T("The new file of %s disappeared: %s.", job.FilePath, fileutil.Reason(err)))
 		c.UI.CompleteError(jobID, "stat_temp_failed", notConverted(job, fileName, "stat_temp_failed"))
-		if dbErr := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
+		if dbErr := c.DB.UpdateRecord(context.WithoutCancel(ctx), job.DriveRoot, job.FileHash, types.Record{
 			OriginalSize:    job.OriginalSize,
 			Error:           "stat_temp_failed",
 			SourceCodec:     ffmpeg.ReadableCodec(job.Format, job.CodecID),
@@ -505,7 +505,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 	if newSize == 0 {
 		c.Log.Error(i18n.T("The conversion of %s gave an empty file.", job.FilePath))
 		c.UI.CompleteError(jobID, "empty_output", notConverted(job, fileName, "empty_output"))
-		if dbErr := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
+		if dbErr := c.DB.UpdateRecord(context.WithoutCancel(ctx), job.DriveRoot, job.FileHash, types.Record{
 			OriginalSize:    job.OriginalSize,
 			Error:           "empty_output",
 			SourceCodec:     ffmpeg.ReadableCodec(job.Format, job.CodecID),
@@ -536,7 +536,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		padded := useCodecCrop && encoder.PadsPicture(activeEnc)
 		if job.Width > 0 && job.Height > 0 && !padded {
 			if ffprobeExe != "" {
-				if outVI, probeErr := ffmpeg.GetMediaInfo(tempPath, ffprobeExe); probeErr == nil && outVI != nil && outVI.Width > 0 && outVI.Height > 0 {
+				if outVI, probeErr := ffmpeg.GetMediaInfo(ctx, tempPath, ffprobeExe); probeErr == nil && outVI != nil && outVI.Width > 0 && outVI.Height > 0 {
 					if outVI.Width != job.Width || outVI.Height != job.Height {
 						c.Log.Warn(i18n.T("The picture of %s changed size: %dx%d before, %dx%d now. Watch the new file before you replace the original.",
 							fileName, job.Width, job.Height, outVI.Width, outVI.Height))
@@ -549,6 +549,10 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 			c.Log.Error(i18n.T("%sRejected output for %s: %s", logging.FileOnlyPrefix, job.FilePath, problem))
 			c.removeTemp(tempPath)
 			c.failJob(ctx, jobID, job, fileName, problem)
+			return
+		}
+		if ctx.Err() != nil { // the check did not finish
+			cancelled(tempPath)
 			return
 		}
 
@@ -605,7 +609,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 							c.Log.Infof("%s%s", logging.FileOnlyPrefix, summary)
 							c.UI.CompleteDiscard(jobID, "low_quality", summary)
 							c.removeTemp(tempPath)
-							if err := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
+							if err := c.DB.UpdateRecord(context.WithoutCancel(ctx), job.DriveRoot, job.FileHash, types.Record{
 								OriginalSize:           job.OriginalSize,
 								ConvertedSize:          newSize,
 								Note:                   "low_quality",
@@ -664,7 +668,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		for retries := 0; ; retries++ {
 			finalMu.Lock()
 			finalPath = uniqueFinalPath(finalDir, baseName, hash8, outputExt)
-			moveErr = MoveFile(tempPath, finalPath)
+			moveErr = MoveFile(ctx, tempPath, finalPath)
 			finalMu.Unlock()
 			if !fileutil.IsDiskFull(moveErr) || retries == maxDiskFullRetries {
 				break
@@ -678,6 +682,11 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 			}
 		}
 
+		if ctx.Err() != nil && errors.Is(moveErr, ctx.Err()) {
+			cancelled(tempPath)
+			return
+		}
+
 		if errors.Is(moveErr, ErrSourceNotRemoved) {
 			// Output is in place; just report the leftover temp file.
 			c.Log.Warn(i18n.T("The new file is in %s, but the working copy %s could not be deleted: %s. You can delete it.", finalPath, tempPath, fileutil.Reason(moveErr)))
@@ -687,7 +696,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		if err := moveErr; err != nil {
 			c.Log.Error(i18n.T("The new file of %s could not be put in its folder: %s.", job.FilePath, fileutil.Reason(err)))
 			c.UI.CompleteError(jobID, "move_failed", notConverted(job, fileName, "move_failed"))
-			if dbErr := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
+			if dbErr := c.DB.UpdateRecord(context.WithoutCancel(ctx), job.DriveRoot, job.FileHash, types.Record{
 				OriginalSize:    job.OriginalSize,
 				Error:           "move_failed",
 				SourceCodec:     ffmpeg.ReadableCodec(job.Format, job.CodecID),
@@ -714,7 +723,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 		c.Log.Infof("%s%s", logging.FileOnlyPrefix, summary)
 		c.UI.CompleteKept(jobID, summary)
 
-		if err := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
+		if err := c.DB.UpdateRecord(context.WithoutCancel(ctx), job.DriveRoot, job.FileHash, types.Record{
 			OriginalSize:           job.OriginalSize,
 			ConvertedSize:          newSize,
 			Output:                 finalPath,
@@ -749,7 +758,7 @@ func (c *Converter) Process(ctx context.Context, job types.Job, dryRun bool) {
 
 		c.removeTemp(tempPath)
 
-		if err := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
+		if err := c.DB.UpdateRecord(context.WithoutCancel(ctx), job.DriveRoot, job.FileHash, types.Record{
 			OriginalSize:           job.OriginalSize,
 			ConvertedSize:          newSize,
 			Note:                   "not_beneficial",
@@ -804,7 +813,7 @@ func notConverted(job types.Job, fileName, result string) string {
 // finish for a non-FFmpeg reason (e.g. cannot create a directory).
 func (c *Converter) failJob(ctx context.Context, jobID uint64, job types.Job, fileName, code string) {
 	c.UI.CompleteError(jobID, code, notConverted(job, fileName, code))
-	if err := c.DB.UpdateRecord(ctx, job.DriveRoot, job.FileHash, types.Record{
+	if err := c.DB.UpdateRecord(context.WithoutCancel(ctx), job.DriveRoot, job.FileHash, types.Record{
 		OriginalSize:    job.OriginalSize,
 		Error:           code,
 		SourceCodec:     ffmpeg.ReadableCodec(job.Format, job.CodecID),
@@ -1060,8 +1069,9 @@ func buildMP4Args(videoInfo *types.VideoInfo, inputPath string) []string {
 
 // MoveFile moves src to dst. Tries os.Rename first (atomic, same-drive),
 // then falls back to copy+delete for cross-volume moves. If only the final
-// delete of src fails, the returned error wraps ErrSourceNotRemoved.
-func MoveFile(src, dst string) error {
+// delete of src fails, the returned error wraps ErrSourceNotRemoved. A copy stops
+// when ctx ends, and leaves only src.
+func MoveFile(ctx context.Context, src, dst string) error {
 	err := os.Rename(src, dst)
 	if err == nil {
 		return nil
@@ -1084,7 +1094,12 @@ func MoveFile(src, dst string) error {
 		return fmt.Errorf("moveFile create dst tmp: %w", err)
 	}
 
-	if _, err := io.Copy(out, in); err != nil {
+	if _, err := io.Copy(out, readerFunc(func(p []byte) (int, error) {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		return in.Read(p)
+	})); err != nil {
 		out.Close()
 		in.Close()
 		os.Remove(dstTmp) //nolint:errcheck
@@ -1111,6 +1126,10 @@ func MoveFile(src, dst string) error {
 	}
 	return nil
 }
+
+type readerFunc func(p []byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 // ErrSourceNotRemoved is returned (wrapped) by MoveFile when the file was
 // copied to its destination successfully but the source could not be deleted

@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sirupsen/logrus"
@@ -45,7 +46,23 @@ func isOutputArtifact(name string) bool {
 // base directories. The base directory is the user-provided input path.
 // The REFORGED output folder is never descended into, and a file reachable
 // from several overlapping input paths is returned only once (first base wins).
-func DiscoverFiles(paths []string, extensions []string, log *logrus.Logger, onFound ...func(n int)) ([]string, map[string]string) {
+// It returns nothing when ctx ends first.
+func DiscoverFiles(ctx context.Context, paths []string, extensions []string, log *logrus.Logger, onFound ...func(n int)) ([]string, map[string]string) {
+	type found struct {
+		files []string
+		bases map[string]string
+	}
+	result, err := fileutil.Interruptible(ctx, func() (found, error) {
+		files, bases := walkInputs(ctx, paths, extensions, log, onFound)
+		return found{files, bases}, ctx.Err()
+	})
+	if err != nil {
+		return nil, nil
+	}
+	return result.files, result.bases
+}
+
+func walkInputs(ctx context.Context, paths []string, extensions []string, log *logrus.Logger, onFound []func(n int)) ([]string, map[string]string) {
 	var files []string
 	fileToBaseDir := make(map[string]string)
 	extMap := make(map[string]bool)
@@ -68,6 +85,9 @@ func DiscoverFiles(paths []string, extensions []string, log *logrus.Logger, onFo
 	}
 
 	for _, p := range paths {
+		if ctx.Err() != nil {
+			break
+		}
 		absPath, err := filepath.Abs(p)
 		if err != nil {
 			log.Warn(i18n.T("Reforge cannot open %s: %s. It is left out.", p, fileutil.Reason(err)))
@@ -82,6 +102,9 @@ func DiscoverFiles(paths []string, extensions []string, log *logrus.Logger, onFo
 
 		if info.IsDir() {
 			walkErr := filepath.Walk(absPath, func(path string, info os.FileInfo, err error) error {
+				if ctx.Err() != nil {
+					return filepath.SkipAll
+				}
 				if err != nil {
 					// Unreadable entry (permissions, vanished file...): keep walking
 					// but make the gap visible instead of silently skipping it.
@@ -196,7 +219,7 @@ func OrderFilesByFolder(files []string) []OrderedFolder {
 func Produce(files []string, fileToBaseDir map[string]string, pipe *pipeline.Pipeline, bypass, forceHevc bool, cfg ProducerConfig) {
 	defer pipe.Wait()
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(pipe.Controller().Stopping())
 	jobs := make(chan types.Job, len(files)) // never full: scanFiles cannot block on it
 	go func() {
 		defer close(jobs)
@@ -237,14 +260,30 @@ func scanFiles(ctx context.Context, files []string, fileToBaseDir map[string]str
 		notifySkipped(size)
 	}
 
-	var lastCheck time.Time
+	var (
+		checkMu   sync.Mutex // a read that was given up can still report
+		lastCheck time.Time
+		ended     bool
+	)
 	notifyCheck := func(c types.Check) {
-		if cfg.OnCheck != nil && (c == types.Check{} || time.Since(lastCheck) >= checkInterval) {
+		checkMu.Lock()
+		defer checkMu.Unlock()
+		if !ended && cfg.OnCheck != nil && (c == types.Check{} || time.Since(lastCheck) >= checkInterval) {
 			lastCheck = time.Now()
 			cfg.OnCheck(c)
 		}
 	}
-	defer notifyCheck(types.Check{})
+	defer func() {
+		notifyCheck(types.Check{})
+		checkMu.Lock()
+		ended = true
+		checkMu.Unlock()
+	}()
+	mediaInfo := func(filePath, ffprobeExe string) (*types.VideoInfo, error) {
+		return fileutil.Interruptible(ctx, func() (*types.VideoInfo, error) {
+			return ffmpeg.GetMediaInfo(ctx, filePath, ffprobeExe)
+		})
+	}
 
 	ffprobeExe := ResolveFFprobeExe(cfg.Config, cfg.ExecDir)
 
@@ -282,7 +321,10 @@ scan:
 
 			cfg.Stats.IncrFilesAnalyzed()
 
-			info, err := os.Stat(filePath)
+			info, err := fileutil.Interruptible(ctx, func() (os.FileInfo, error) { return os.Stat(filePath) })
+			if ctx.Err() != nil {
+				break scan
+			}
 			if err != nil {
 				cfg.Log.Warn(i18n.T("Reforge cannot open %s: %s. It is left out.", filePath, fileutil.Reason(err)))
 				cfg.Stats.IncrFilesErrored()
@@ -301,8 +343,11 @@ scan:
 			// slow network drive. ffprobe reads much less, so ask it first whether
 			// the format alone makes a conversion pointless.
 			var videoInfo *types.VideoInfo
-			if cfg.DB != nil && !cfg.RetryRejected && knownHash(filePath, cfg) == "" {
-				videoInfo, _ = ffmpeg.GetMediaInfo(filePath, ffprobeExe) // an error comes back below
+			if cfg.DB != nil && !cfg.RetryRejected && knownHash(ctx, filePath, cfg) == "" {
+				videoInfo, _ = mediaInfo(filePath, ffprobeExe) // an error comes back below
+				if ctx.Err() != nil {
+					break scan
+				}
 				if reason := leaveAsIs(videoInfo, cfg.TargetCodec == encoder.CodecAV1, forceHevc, cfg.ForceAV1); reason != "" {
 					key, err := cfg.DB.RecordedHash(context.Background(), filePath, info.Size())
 					if err != nil || key == "" {
@@ -314,15 +359,12 @@ scan:
 				}
 			}
 
-			fileHash, err := fileHashOf(filePath, cfg, func(read, total int64) error {
+			fileHash, err := fileHashOf(ctx, filePath, cfg, func(read, total int64) error {
 				check.Read, check.Size = read, total
 				notifyCheck(check)
-				if ctrl.Mode() != pipeline.StopModeNone {
-					return pipeline.ErrStopped
-				}
 				return ctx.Err()
 			})
-			if errors.Is(err, pipeline.ErrStopped) || ctx.Err() != nil {
+			if ctx.Err() != nil {
 				break scan
 			}
 			if err != nil {
@@ -396,7 +438,10 @@ scan:
 			}
 
 			if videoInfo == nil {
-				videoInfo, err = ffmpeg.GetMediaInfo(filePath, ffprobeExe)
+				videoInfo, err = mediaInfo(filePath, ffprobeExe)
+			}
+			if ctx.Err() != nil {
+				break scan
 			}
 			if err != nil {
 				cfg.Log.Error(filepath.Base(filePath) + ": " + outcome.Help("probe_failed"))
@@ -441,7 +486,12 @@ scan:
 				continue
 			}
 
-			duration := ffmpeg.GetDuration(filePath, ffprobeExe, cfg.Log)
+			duration, _ := fileutil.Interruptible(ctx, func() (float64, error) {
+				return ffmpeg.GetDuration(ctx, filePath, ffprobeExe, cfg.Log), nil
+			})
+			if ctx.Err() != nil {
+				break scan
+			}
 			notifyStatus(globalFileNumber, "ready", strings.ToUpper(videoInfo.Format), videoInfo.Height)
 
 			retried++
@@ -563,8 +613,8 @@ func recordSkip(filePath, driveRoot, fileHash, reason string, v *types.VideoInfo
 }
 
 // knownHash is the hash saved for a file that has not changed since, or "".
-func knownHash(filePath string, cfg ProducerConfig) string {
-	stamp, reliable := fileutil.GetStamp(filePath)
+func knownHash(ctx context.Context, filePath string, cfg ProducerConfig) string {
+	stamp, reliable := stampOf(ctx, filePath)
 	if !reliable {
 		return ""
 	}
@@ -575,15 +625,27 @@ func knownHash(filePath string, cfg ProducerConfig) string {
 	return known
 }
 
+// stampOf is fileutil.GetStamp, given up when ctx ends.
+func stampOf(ctx context.Context, filePath string) (fileutil.Stamp, bool) {
+	stamp, err := fileutil.Interruptible(ctx, func() (fileutil.Stamp, error) {
+		stamp, ok := fileutil.GetStamp(filePath)
+		if !ok {
+			return stamp, errors.New("no reliable stamp")
+		}
+		return stamp, nil
+	})
+	return stamp, err == nil
+}
+
 // fileHashOf returns the hash of a file, without reading the file when it has
 // not changed since its hash was saved.
-func fileHashOf(filePath string, cfg ProducerConfig, onRead func(read, total int64) error) (string, error) {
+func fileHashOf(ctx context.Context, filePath string, cfg ProducerConfig, onRead func(read, total int64) error) (string, error) {
 	partial := cfg.Config.UsePartialHash
+	read := func() (string, error) { return fileutil.GetFileHashProgress(filePath, partial, onRead) }
 	if cfg.DB == nil {
-		return fileutil.GetFileHashProgress(filePath, partial, onRead)
+		return fileutil.Interruptible(ctx, read)
 	}
-	ctx := context.Background()
-	stamp, reliable := fileutil.GetStamp(filePath)
+	stamp, reliable := stampOf(ctx, filePath)
 	if reliable {
 		known, err := cfg.DB.KnownHash(ctx, filePath, partial, stamp)
 		if err != nil {
@@ -593,12 +655,12 @@ func fileHashOf(filePath string, cfg ProducerConfig, onRead func(read, total int
 			return known, nil
 		}
 	}
-	hash, err := fileutil.GetFileHashProgress(filePath, partial, onRead)
+	hash, err := fileutil.Interruptible(ctx, read)
 	if err != nil || !reliable {
 		return hash, err
 	}
 	// Save the hash only if the file did not change while it was read.
-	if after, ok := fileutil.GetStamp(filePath); ok && after == stamp {
+	if after, ok := stampOf(ctx, filePath); ok && after == stamp {
 		if err := cfg.DB.SaveHash(ctx, filePath, partial, stamp, hash); err != nil {
 			cfg.Log.Debugf("Hash of %s not saved: %v", filePath, err)
 		}

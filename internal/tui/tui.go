@@ -287,6 +287,7 @@ const (
 	actionStopAfterCurrent
 	actionStopNow
 	actionCycleActivity
+	actionCloseNow
 )
 
 func (m *model) syncPauseSpan(effPaused bool) {
@@ -482,6 +483,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "q", "Q", "ctrl+c":
 				if m.stopKind != StopKindNow {
 					m.confirmQuit = true
+				} else if msg.String() == "ctrl+c" {
+					fn := m.onControl
+					return m, func() tea.Msg { fn(actionCloseNow); return nil }
 				}
 				return m, nil
 			}
@@ -920,7 +924,7 @@ func (m model) controls() (status string, buttons []theme.Button) {
 		return theme.Problem.Render(i18n.T("Stop now? The work on the current files is lost.")), []theme.Button{
 			{Key: "y", Label: i18n.T("Yes, stop")}, {Key: "esc", Label: i18n.T("Keep converting"), Primary: true}}
 	case m.stopKind == StopKindNow:
-		return theme.Problem.Render(i18n.T("Stopping, waiting for FFmpeg…")), nil
+		return theme.Problem.Render(i18n.T("Stopping the current step…")), []theme.Button{{Key: "ctrl+c", Label: i18n.T("Close now")}}
 	case m.stopKind == StopKindAfterCurrent:
 		return theme.Caution.Render(i18n.T("Finishing the current files, then stopping…")), []theme.Button{quit}
 	case m.paused:
@@ -1269,6 +1273,8 @@ const (
 	ActionStopNow ControlAction = ControlAction(actionStopNow)
 	// ActionCycleActivity cycles the PC user-activity mode (Eco -> Pause -> Off -> Eco).
 	ActionCycleActivity ControlAction = ControlAction(actionCycleActivity)
+	// ActionCloseNow requests to end the program while a stop takes too long.
+	ActionCloseNow ControlAction = ControlAction(actionCloseNow)
 )
 
 // SendControlState pushes updated pause/stop state into the TUI so the
@@ -1298,6 +1304,15 @@ func (u *UI) Wait() {
 	u.prog.Quit()
 	// small grace period so the final frame is flushed
 	time.Sleep(100 * time.Millisecond)
+}
+
+// Kill gives the terminal back at once.
+func (u *UI) Kill() {
+	if u.plain {
+		return
+	}
+	u.prog.Kill()
+	u.prog.Wait()
 }
 
 // ShowSummary appends the summary lines to the TUI log viewport, switches the
