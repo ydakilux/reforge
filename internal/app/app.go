@@ -31,6 +31,7 @@ import (
 	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/logging"
 	"github.com/ydakilux/reforge/internal/notify"
+	"github.com/ydakilux/reforge/internal/originals"
 	"github.com/ydakilux/reforge/internal/pipeline"
 	"github.com/ydakilux/reforge/internal/power"
 	"github.com/ydakilux/reforge/internal/quality"
@@ -806,6 +807,11 @@ func (a *App) runConversionPhase(sr setupResult) error {
 			RunID:         a.runID,
 			OnFileSkipped: a.ui.FileSkipped,
 			OnCheck:       a.ui.Check,
+			OnDuplicate: func(fileNum int, sameAs string) {
+				if a.webHub != nil {
+					a.webHub.SetSameAs(fileNum, sameAs)
+				}
+			},
 			OnFileStatus: func(fileNum int, status, detail string, heightP int) {
 				if a.webHub != nil {
 					a.webHub.UpdateFileStatus(fileNum, status, detail, heightP)
@@ -859,7 +865,18 @@ func (a *App) runSummaryPhase() {
 
 	sizes := a.collectSummaryData(elapsed)
 	a.ui.Freed(sizes.originalBytes, sizes.finalBytes)
-	replaced := a.ui.ShowSummary(tuiSummary, a.originalsOffer(), !a.config.NonInteractive) && a.chooseOriginals()
+	offers, replaced := a.offers(), false
+	switch a.ui.ShowSummary(tuiSummary, offers, !a.config.NonInteractive) {
+	case tui.OfferedDuplicates:
+		a.withRunOriginals(func(f *originals.Finder) {
+			quit := runDuplicatesScreen(f, a.runID, a.log)
+			if !quit && offers.Originals != "" {
+				_, replaced = runOriginalsScreen(f, a.runID, a.log)
+			}
+		})
+	case tui.OfferedOriginals:
+		a.withRunOriginals(func(f *originals.Finder) { _, replaced = runOriginalsScreen(f, a.runID, a.log) })
+	}
 
 	boxSummary := a.buildStatsSummaryBox(elapsed)
 	a.ui.PrintSummary(boxSummary)

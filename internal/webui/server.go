@@ -246,6 +246,8 @@ func NewServer(cfg ServerConfig) (*Server, error) {
 	mux.HandleFunc("/api/originals", s.requireAuth(s.handleOriginals))
 	mux.HandleFunc("/api/originals/progress", s.requireAuth(s.handleOriginalsProgress))
 	mux.HandleFunc("/api/originals/trash", s.requireAuth(s.requireOwner(s.handleOriginalsTrash)))
+	mux.HandleFunc("/api/duplicates", s.requireAuth(s.handleDuplicates))
+	mux.HandleFunc("/api/duplicates/trash", s.requireAuth(s.requireOwner(s.handleDuplicatesTrash)))
 	mux.HandleFunc("/api/fs/drives", s.requireAuth(s.handleDrives))
 	mux.HandleFunc("/api/fs/list", s.requireAuth(s.handleFSList))
 

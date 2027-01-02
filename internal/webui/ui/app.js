@@ -159,6 +159,7 @@ function showLang(lang) {
   if (activeTab === 'runs') showRuns();
   if (cachedDashboard) renderDashboard();
   if (originals) { renderOriginals(); renderOriginalsOffer(); }
+  if (duplicates) renderDuplicates();
   if (lastAdvisorReport) renderAdvisorReport();
 }
 
@@ -193,7 +194,7 @@ function foldMenu() {
 
 // ── Pages: #live, #launch, #runs, #runs/42, #dashboard, #originals, #config ─
 
-const pages = {live: 'tab_live', launch: 'tab_launch', runs: 'tab_runs', dashboard: 'tab_dashboard', originals: 'tab_originals', config: 'tab_config'};
+const pages = {live: 'tab_live', launch: 'tab_launch', runs: 'tab_runs', dashboard: 'tab_dashboard', originals: 'tab_originals', duplicates: 'tab_duplicates', config: 'tab_config'};
 let activeTab = '';
 let openRun = 0;
 
@@ -214,7 +215,7 @@ function showPage() {
     document.body.dataset.tab = tab;
     document.body.classList.toggle('run-open', openRun > 0);
     document.querySelectorAll('[data-nav]').forEach(a => {
-      if (a.dataset.nav === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+      if (a.dataset.nav === (tab === 'duplicates' ? 'originals' : tab)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
     renderTitle();
     return moved;
@@ -236,7 +237,8 @@ function loadPage(tab) {
   if (tab === 'launch') initLaunch();
   if (tab === 'runs') showRuns();
   if (tab === 'dashboard') loadDashboard();
-  if (tab === 'originals') loadOriginals();
+  if (tab === 'originals') { loadOriginals(); loadDuplicates(); }
+  if (tab === 'duplicates') loadDuplicates();
   if (tab === 'config' && !configDirty) loadConfig();
   if (tab === 'live' && latestSnap) { renderSnapshot(latestSnap); refreshOriginalsOffer(); }
 }
@@ -584,7 +586,7 @@ async function loadLeftOut() {
   try { groups = await get('./api/queue/notconverted'); } catch (e) { leftOutSig = ''; return; }
   const open = new Set([...$('leftOutBox').querySelectorAll('details[open]')].map(d => d.dataset.key));
   put($('leftOutBox'), groups.map(g => '<details class="group" data-key="' + esc(g.status + g.label) + '"' + (open.has(g.status + g.label) ? ' open' : '') + '><summary><div class="group-text"><b>' + esc(g.label) + '</b><span>' + esc(tn('files', g.files.length)) + '</span></div>' + icon('next').replace('"ico"', '"ico caret"') + '</summary>' +
-    (g.help ? '<p>' + esc(g.help) + '</p>' : '') + '<ul>' + g.files.map(f => '<li>' + esc(f.name) + '<span>' + esc([f.folder, fmtBytes(f.sizeBytes)].filter(Boolean).join(', ')) + '</span></li>').join('') + '</ul></details>').join(''));
+    (g.help ? '<p>' + esc(g.help) + '</p>' : '') + '<ul>' + g.files.map(f => '<li>' + esc(f.name) + '<span>' + esc([f.folder, fmtBytes(f.sizeBytes)].filter(Boolean).join(', ')) + '</span>' + (f.sameAs ? '<span>' + esc(t('dup_same_as').replace('{name}', () => f.sameAs)) + '</span>' : '') + '</li>').join('') + '</ul></details>').join(''));
 }
 
 $('leftOut').addEventListener('toggle', () => { if ($('leftOut').open && latestSnap) { leftOutSig = ''; renderLeftOut(latestSnap); } });
@@ -1391,6 +1393,7 @@ function refreshOriginalsOffer() {
   if (key === origLoadedFor || originalsBusy) return;
   origLoadedFor = key;
   loadOriginals();
+  loadDuplicates();
 }
 
 const sumSizes = list => list.reduce((n, x) => n + x.size, 0);
@@ -1486,18 +1489,18 @@ const tooBig = x => { const b = binOf(x.drive); return !x.gone && !!b && b.avail
 
 // binProblems says which bins have no room for the chosen originals, and how to
 // make room. Windows would delete for good what does not fit.
-function binProblems(list) {
-  return originals.bins.map(b => {
+function binProblems(list, bins = originals.bins, words = 'orig') {
+  return bins.map(b => {
     const need = sumSizes(list.filter(x => x.drive === b.drive && !x.gone));
     if (!need || (b.available && (b.room < 0 || need <= b.room))) return null;
     const fill = text => text.replaceAll('{d}', b.drive).replace('{need}', fmtBytes(need)).replace('{room}', fmtBytes(b.room)).replace('{limit}', fmtBytes(b.limit));
-    if (!b.available) return {drive: b.drive, text: fill(t('orig_bin_missing'))};
+    if (!b.available) return {drive: b.drive, text: fill(t(words + '_bin_missing'))};
     const mb = Math.ceil((b.limit - b.room + need) / 1048576 / 1000) * 1000;
-    return {drive: b.drive, text: fill(t('orig_bin_tight')), how: fill(t(need <= b.limit ? 'orig_bin_empty' : 'orig_bin_enlarge')).replace('{mb}', mb)};
+    return {drive: b.drive, text: fill(t(words + '_bin_tight')), how: fill(t(need <= b.limit ? words + '_bin_empty' : 'orig_bin_enlarge')).replace('{mb}', mb)};
   }).filter(Boolean);
 }
 
-const binHelp = list => binProblems(list).map(b => '<p>' + esc(b.text) + '</p>' + (b.how ? '<p>' + esc(b.how) + '</p>' : '')).join('');
+const binHelp = (list, bins, words) => binProblems(list, bins, words).map(b => '<p>' + esc(b.text) + '</p>' + (b.how ? '<p>' + esc(b.how) + '</p>' : '')).join('');
 
 function renderOriginals() {
   if (!originals) return;
@@ -1645,6 +1648,144 @@ async function trashOriginals(replace) {
 
 // The Recycle Bin may have been emptied or enlarged meanwhile.
 window.addEventListener('focus', () => { if (activeTab === 'originals' && originals && originals.items.some(tooBig)) loadOriginals(); });
+
+// ── Duplicates: videos with the same content as another one, which stays ────
+
+let duplicates = null;
+let dupStop = null; // ends the removal in progress
+const dupTicked = new Set();
+const dupFailures = new Map(); // id -> text of the last attempt
+
+async function loadDuplicates() {
+  if (dupStop) return;
+  const page = $('tab-duplicates');
+  if (!duplicates) { page.classList.add('blank'); put($('dupBody'), '<p class="empty">' + esc(t('orig_loading')) + '</p>'); }
+  try {
+    duplicates = await get('./api/duplicates');
+  } catch (e) {
+    if (!duplicates) failed($('dupBody'), e.message, 'retryPage'); else if (activeTab === 'duplicates') showToast(e.message);
+    return;
+  }
+  const ids = new Set(duplicates.items.map(x => x.id));
+  [...dupTicked].forEach(id => { if (!ids.has(id)) dupTicked.delete(id); });
+  renderDuplicates();
+}
+
+const tickedDuplicates = () => duplicates ? duplicates.items.filter(x => dupTicked.has(x.id)) : [];
+
+function dupOfferHTML(list, run) {
+  return '<div><h2>' + esc(t('dup_offer_title')) + '</h2><p>' + esc(countAndSize(list) + '. ' + t('dup_offer_text')) + '</p></div>' +
+    '<div class="btn-row"><button class="btn btn-go" data-act="dupSee">' + esc(t('orig_offer_btn')) + '</button>' +
+    (run ? '<button class="btn btn-quiet" data-act="dupLater" data-run="' + run + '">' + esc(t('orig_offer_later')) + '</button>' : '') + '</div>';
+}
+
+function renderDuplicates() {
+  const all = duplicates.items, run = all.reduce((n, x) => Math.max(n, x.run), 0);
+  $('origDup').hidden = !all.length;
+  if (all.length) put($('origDup'), dupOfferHTML(all, 0));
+  $('dupOffer').hidden = !all.length || isBusy() || run <= Number(localStorage.getItem('dupOfferDismissed') || 0);
+  if (!$('dupOffer').hidden) put($('dupOffer'), dupOfferHTML(all.filter(x => x.run === run), run));
+
+  $('tab-duplicates').classList.toggle('blank', !all.length);
+  setText($('dupCount'), all.length ? countAndSize(all) : '');
+  setText($('dupHidden'), ['offline', 'replaced'].filter(k => duplicates.hidden[k]).map(k => tn('dup_hidden_' + k, duplicates.hidden[k])).join(' '));
+  const groups = [];
+  all.forEach(x => {
+    const last = groups[groups.length - 1];
+    if (last && last[0].kept === x.kept) last.push(x); else groups.push([x]);
+  });
+  const file = path => '<b>' + esc(leaf(path)) + '</b><span class="orig-dir">' + esc(parentOf(path)) + '</span>';
+  lastPut.delete($('dupBody'));
+  put($('dupBody'), groups.map(g => '<div class="dup"><div class="dup-kept"><span>' + esc(t('dup_stays')) + '</span>' + file(g[0].kept) + '</div>' +
+    g.map(x => '<label class="tick-row orig"><input type="checkbox" data-id="' + esc(x.id) + '"><div class="orig-text">' + file(x.path) + '<div class="orig-end"><span>' + fmtBytes(x.size) + '</span></div>' +
+      (dupFailures.has(x.id) ? '<span class="warn-text">' + esc(dupFailures.get(x.id)) + '</span>' : '') + '</div></label>').join('') + '</div>').join('') || '<p class="empty">' + esc(t('dup_none')) + '</p>');
+  $('dupBody').querySelectorAll('input').forEach(b => { b.checked = dupTicked.has(b.dataset.id); });
+  renderDupSelection();
+}
+
+function renderDupSelection() {
+  const list = tickedDuplicates();
+  $('btnDupTrash').disabled = !list.length;
+  $('dupAll').checked = list.length > 0 && list.length === duplicates.items.length;
+  $('dupAll').indeterminate = list.length > 0 && list.length < duplicates.items.length;
+  if (dupStop) return;
+  const tight = binProblems(list, duplicates.bins, 'dup').map(b => b.drive).join(', ');
+  put($('dupSelection'), list.length ? esc(countAndSize(list)) + (tight ? '<small>' + esc(t('orig_bin_short').replace('{d}', tight)) + '</small>' : '') : esc(t('orig_pick')));
+}
+
+function askDuplicates() {
+  const list = tickedDuplicates();
+  if (!list.length || dupStop) return;
+  setText($('dupAskCount'), countAndSize(list));
+  put($('dupAskRoom'), binHelp(list, duplicates.bins, 'dup'));
+  openSheet($('dupModal'));
+}
+
+// trashDuplicates sends one video per request, so that the bar follows the
+// comparison of each and "Stop" ends it there.
+async function trashDuplicates() {
+  const list = tickedDuplicates();
+  if (!list.length || dupStop) return;
+  const stop = dupStop = new AbortController();
+  const total = sumSizes(list) || 1, bar = $('dupMove').querySelector('[role="progressbar"]');
+  let at = 0, moved = 0, timer = 0, problem = '', needPIN = false;
+  const names = new Map(list.map(x => [x.id, leaf(x.path)]));
+  const show = on => {
+    $('tab-duplicates').classList.toggle('moving', on);
+    $('dupMove').hidden = $('btnDupStop').hidden = !on;
+    $('btnDupTrash').hidden = on;
+  };
+  const draw = read => {
+    const pct = Math.floor((sumSizes(list.slice(0, at)) + read) * 100 / total);
+    $('dupMoveBar').style.clipPath = 'inset(0 ' + (100 - pct) + '% 0 0)';
+    bar.setAttribute('aria-valuenow', pct);
+    setText($('dupMoveText'), t('dup_comparing').replace('{done}', fmtBytes(read)).replace('{size}', fmtBytes(list[at].size)));
+  };
+  const poll = async () => {
+    const was = at;
+    try {
+      const r = await fetch('./api/originals/progress');
+      const p = r.ok && await r.json();
+      if (dupStop === stop && was === at && p && p.id === list[at].id) draw(p.copied);
+    } catch (e) { /* the removal itself reports a lost connection */ }
+    if (dupStop === stop) timer = setTimeout(poll, 500);
+  };
+  dupFailures.clear();
+  show(true);
+  timer = setTimeout(poll, 300);
+  try {
+    for (; at < list.length && !stop.signal.aborted; at++) {
+      setText($('dupSelection'), t('orig_moving').replace('{n}', num(at + 1)).replace('{total}', num(list.length)).replace('{name}', () => leaf(list[at].path)));
+      draw(0);
+      const r = await fetch('./api/duplicates/trash', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ids: [list[at].id]}), signal: stop.signal});
+      if (r.status === 401) { needPIN = true; break; }
+      const d = await r.json();
+      if (!r.ok) { problem = d.error; break; }
+      d.results.forEach(res => {
+        dupTicked.delete(res.id);
+        if (res.reason) dupFailures.set(res.id, res.text); else moved++;
+      });
+    }
+  } catch (e) {
+    problem = stop.signal.aborted ? t('dup_stopped') : t('dup_lost');
+  }
+  clearTimeout(timer);
+  dupStop = null;
+  show(false);
+  if (needPIN) {
+    renderDupSelection();
+    askPIN(trashDuplicates, true);
+    return;
+  }
+  await loadDuplicates();
+  put($('dupReport'), '');
+  if (!problem && !dupFailures.size) { showToast(tn('dup_moved', moved)); return; }
+  const listed = new Set(duplicates.items.map(x => x.id));
+  const gone = [...dupFailures].filter(([id]) => !listed.has(id));
+  put($('dupReport'), '<h2>' + esc((moved ? tn('dup_moved', moved) + ', ' : '') + tn('orig_not_moved', list.length - moved)) + '</h2>' + (problem ? '<p>' + esc(problem) + '</p>' : '') +
+    (dupFailures.size > gone.length ? '<p>' + esc(t('orig_why_below')) + '</p>' : '') + gone.map(([id, text]) => '<p><b>' + esc(names.get(id)) + '</b><br>' + esc(text) + '</p>').join(''));
+  $('dupReport').scrollIntoView({block: 'nearest'});
+}
 
 // ── Settings ───────────────────────────────────────────────────────────────
 
@@ -1812,6 +1953,11 @@ const actions = {
   offerSee: el => openOriginalsOf(el.dataset.run, false),
   offerLater: el => { localStorage.setItem('origOfferDismissed', el.dataset.run); $('origOffer').hidden = true; },
   askTrash: askTrashOriginals,
+  dupSee: () => { location.hash = '#duplicates'; },
+  dupLater: el => { localStorage.setItem('dupOfferDismissed', el.dataset.run); $('dupOffer').hidden = true; },
+  askDuplicates,
+  trashDuplicates: () => { $('dupModal').close(); trashDuplicates(); },
+  stopDuplicates: () => { if (dupStop) dupStop.abort(); },
   replaceMeasured: () => {
     tickedOriginals().filter(x => !x.metric).forEach(x => origTicked.delete(x.id));
     renderOriginals();
@@ -2018,6 +2164,16 @@ $('origAll').addEventListener('change', () => {
   const on = $('origAll').checked;
   if (on) originalsShown().forEach(x => origTicked.add(x.id)); else origTicked.clear();
   renderOriginals();
+});
+$('dupAll').addEventListener('change', () => {
+  if (!duplicates || dupStop) return;
+  dupTicked.clear();
+  if ($('dupAll').checked) duplicates.items.forEach(x => dupTicked.add(x.id));
+  renderDuplicates();
+});
+$('dupBody').addEventListener('change', ev => {
+  if (ev.target.checked) dupTicked.add(ev.target.dataset.id); else dupTicked.delete(ev.target.dataset.id);
+  renderDupSelection();
 });
 $('origBody').addEventListener('change', ev => {
   if (ev.target.checked) origTicked.add(ev.target.dataset.id); else origTicked.delete(ev.target.dataset.id);

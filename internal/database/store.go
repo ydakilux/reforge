@@ -225,6 +225,11 @@ type Store interface {
 	AddOwnOutput(ctx context.Context, fileHash string) error
 	IsOwnOutput(ctx context.Context, fileHash string) (bool, error)
 
+	// SaveDuplicate remembers that two files have the same content. FoundAt is
+	// set to now.
+	SaveDuplicate(ctx context.Context, d Duplicate) error
+	GetDuplicates(ctx context.Context) ([]Duplicate, error)
+
 	// GetKeptHEVC lists the originals whose kept copy is HEVC and that were
 	// never tried with AV1: a run to AV1 converts them again.
 	GetKeptHEVC(ctx context.Context) ([]SourceFile, error)

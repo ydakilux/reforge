@@ -93,6 +93,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
         <div class="job-foot"><span id="checkName"></span><span id="checkRead"></span></div>
         <p class="warn-text" id="checkStalled" hidden></p>
       </section>
+      <div class="offer" id="dupOffer" hidden></div>
       <div class="offer" id="origOffer" hidden></div>
       <div id="idleBox" hidden></div>
 
@@ -261,6 +262,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
 
 <!-- ORIGINALS -->
 <section class="page" id="tab-originals">
+  <div class="offer" id="origDup" hidden></div>
   <p class="lead" data-i18n="orig_intro"></p>
   <div class="filters">
     <input type="search" id="origSearch" data-i18n-placeholder="orig_search" data-i18n-aria-label="orig_search">
@@ -283,6 +285,23 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
       <div id="origMove" hidden><span class="dock-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-labelledby="origSelection"><i id="origMoveBar"></i></span><small id="origMoveText"></small></div>
     </div>
     <button class="btn btn-go" id="btnOrigTrash" data-act="askTrash" data-i18n="orig_btn"></button>
+  </div>
+</section>
+
+<!-- DUPLICATES, opened from Live and from Originals -->
+<section class="page" id="tab-duplicates">
+  <p class="lead" data-i18n="dup_intro"></p>
+  <label class="tick-row tick-all"><input type="checkbox" id="dupAll"><span data-i18n="orig_tick"></span><span class="hint" id="dupCount"></span></label>
+  <div class="note" id="dupReport" role="alert"></div>
+  <div class="orig-list" id="dupBody"></div>
+  <p class="hint" id="dupHidden"></p>
+  <div class="action-bar">
+    <div class="action-text">
+      <div id="dupSelection" role="status"></div>
+      <div id="dupMove" hidden><span class="dock-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-labelledby="dupSelection"><i id="dupMoveBar"></i></span><small id="dupMoveText"></small></div>
+    </div>
+    <button class="btn" id="btnDupStop" data-act="stopDuplicates" data-i18n="btn_stop" hidden></button>
+    <button class="btn btn-go" id="btnDupTrash" data-act="askDuplicates" data-i18n="dup_btn"></button>
   </div>
 </section>
 
@@ -416,6 +435,15 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
   <button class="btn btn-go btn-wide" id="btnOrigMeasured" data-act="replaceMeasured"></button>
   <button class="btn btn-go btn-wide" id="btnOrigReplace" data-act="replaceOriginals"></button>
   <button class="btn btn-wide" id="btnOrigBinOnly" data-act="binOriginals" data-i18n="orig_btn_bin"></button>
+  <button class="btn btn-quiet btn-wide" data-act="closeSheet" data-i18n="btn_cancel"></button>
+</dialog>
+
+<dialog class="sheet" id="dupModal" aria-labelledby="dupAskTitle">
+  <h2 id="dupAskTitle" data-i18n="dup_ask_title"></h2>
+  <p class="sheet-figure" id="dupAskCount"></p>
+  <div class="note" id="dupAskRoom"></div>
+  <p class="hint" data-i18n="dup_ask_body"></p>
+  <button class="btn btn-go btn-wide" data-act="trashDuplicates" data-i18n="dup_ask_btn"></button>
   <button class="btn btn-quiet btn-wide" data-act="closeSheet" data-i18n="btn_cancel"></button>
 </dialog>
 

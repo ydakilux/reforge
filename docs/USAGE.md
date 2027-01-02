@@ -42,6 +42,10 @@ When a run ends, its last screen offers to replace the originals of that run wit
 
 The list shows the size and the quality of each new file. **a** selects all, **Space** one, and **v** plays the new file. **Enter** asks for a confirmation: **y** sends the originals to the Recycle Bin and puts the new files in their places, **b** only does the first part. The [same rules](WEB_UI.md#originals) as in the web interface apply. With `--non-interactive`, Reforge never asks and never moves an original.
 
+### Remove duplicates
+
+If the run found videos with the same content, its last screen also offers to remove the extra ones: press **d**. Under **Originals** in the menu, **d** opens the same list for all runs. The video that stays is shown under the list. The keys are the same as for the originals, and the rules are in [Web interface](WEB_UI.md#duplicates).
+
 ## During a conversion
 
 ![Conversion in the terminal](../assets/terminal-run.png)

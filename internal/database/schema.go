@@ -113,3 +113,17 @@ CREATE TABLE IF NOT EXISTS file_hashes (
     PRIMARY KEY (path, partial)
 );
 `
+
+// createDuplicatesSQL remembers the files that a run left out because another
+// file has the same content, so that the copies can be removed later.
+const createDuplicatesSQL = `
+CREATE TABLE IF NOT EXISTS duplicates (
+    path       TEXT PRIMARY KEY,
+    same_as    TEXT    NOT NULL,
+    file_hash  TEXT    NOT NULL,
+    drive_root TEXT    NOT NULL,
+    size       INTEGER NOT NULL,
+    run_id     INTEGER NOT NULL,
+    found_at   TEXT    NOT NULL
+);
+`

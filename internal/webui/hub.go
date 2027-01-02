@@ -37,6 +37,7 @@ type QueueFileItem struct {
 	Detail    string `json:"detail,omitempty"`
 	Pct       int    `json:"pct,omitempty"`
 	Stage     string `json:"stage,omitempty"`
+	SameAs    string `json:"sameAs,omitempty"` // path of the video with the same content
 }
 
 // QueuedBatch represents a follow-up conversion batch queued while a run is active.
@@ -438,6 +439,15 @@ func (h *Hub) UpdateFileStatus(fileNum int, status, detail string, heightP int) 
 	}
 	h.mu.Unlock()
 	h.notifySubscribers()
+}
+
+// SetSameAs tells which video has the same content as FileNum (1-based).
+func (h *Hub) SetSameAs(fileNum int, path string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if fileNum >= 1 && fileNum <= len(h.fileQueue) {
+		h.fileQueue[fileNum-1].SameAs = path
+	}
 }
 
 // AllWaitingFiles returns every file in the current run that is currently

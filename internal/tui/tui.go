@@ -85,8 +85,8 @@ type msgLog struct{ text string }
 // msgShowSummary is sent when all conversions are done.  The lines are appended
 // to the log and the TUI enters "summary ready" mode where Enter/q quits.
 type msgShowSummary struct {
-	lines []string
-	offer string
+	lines  []string
+	offers Offers
 }
 
 // msgFreed tells how large the converted files were and are.
@@ -251,10 +251,10 @@ type model struct {
 	stats        *types.Stats // for the files that were not converted
 	fullLog      bool         // show every line of the log, not only the results
 	endedAt      time.Time    // when the summary came: the clock stops
-	// offer is a next step that the summary proposes ("" for none); offerTaken
+	// offers are the next steps that the summary proposes; offerTaken
 	// tells whether the user accepted it with Enter.
-	offer      string
-	offerTaken bool
+	offers     Offers
+	offerTaken Offered
 	// control state
 	paused        bool
 	autoPaused    bool
@@ -416,8 +416,15 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.summaryReady {
 			switch msg.String() {
 			case "esc", "enter", "q", "Q", "ctrl+c", " ":
-				m.offerTaken = m.offer != "" && msg.String() == "enter"
+				if m.offers.Originals != "" && msg.String() == "enter" {
+					m.offerTaken = OfferedOriginals
+				}
 				return m, tea.Quit
+			case "d", "D":
+				if m.offers.Duplicates != "" {
+					m.offerTaken = OfferedDuplicates
+					return m, tea.Quit
+				}
 			}
 			// still allow scroll keys
 		}
@@ -663,7 +670,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if len(m.logLines) > maxLogLines {
 			m.logLines = m.logLines[len(m.logLines)-maxLogLines:]
 		}
-		m.offer = msg.offer
+		m.offers = msg.offers
 		m.summaryReady = true
 		m.endedAt = time.Now()
 		if m.vpReady {
@@ -912,9 +919,18 @@ func (m model) controls() (status string, buttons []theme.Button) {
 	activity := theme.Button{Key: "e", Label: i18n.T("PC in use: %s", mode)}
 	finish := theme.Button{Key: "s", Label: i18n.T("Finish files")}
 	switch {
-	case m.summaryReady && m.offer != "":
-		return theme.OK.Render(m.offer), []theme.Button{
-			{Key: "enter", Label: i18n.T("Replace the originals"), Primary: true}, {Key: "esc", Label: i18n.T("Exit")}}
+	case m.summaryReady && m.offers != Offers{}:
+		var texts []string
+		var buttons []theme.Button
+		if m.offers.Duplicates != "" {
+			texts = append(texts, m.offers.Duplicates)
+			buttons = append(buttons, theme.Button{Key: "d", Label: i18n.T("Duplicates"), Primary: m.offers.Originals == ""})
+		}
+		if m.offers.Originals != "" {
+			texts = append(texts, m.offers.Originals)
+			buttons = append(buttons, theme.Button{Key: "enter", Label: i18n.T("Replace the originals"), Primary: true})
+		}
+		return theme.OK.Width(m.innerWidth()).Render(strings.Join(texts, "\n")), append(buttons, theme.Button{Key: "esc", Label: i18n.T("Exit")})
 	case m.summaryReady:
 		if m.webURL != "" {
 			status = theme.OK.Render(i18n.T("The web page stays open until you exit."))
@@ -1136,7 +1152,7 @@ type UI struct {
 	observer   Observer
 	logW       *tuiWriter
 	timerStart time.Time
-	offerTaken chan bool // one value when the program ends, see ShowSummary
+	offerTaken chan Offered // one value when the program ends, see ShowSummary
 	// plain mode: used when stdout is not a TTY
 	plain  bool
 	plainW io.Writer
@@ -1222,14 +1238,17 @@ func New(opts SetupOptions, onControl func(action ControlAction)) (*UI, <-chan S
 		tea.WithMouseCellMotion(),
 	)
 	w := &tuiWriter{prog: prog}
-	u := &UI{prog: prog, logW: w, offerTaken: make(chan bool, 1)}
+	u := &UI{prog: prog, logW: w, offerTaken: make(chan Offered, 1)}
 	w.onLine = func(line string) {
 		u.notify(func(o Observer) { o.OnLog(line) })
 	}
 	go func() {
 		final, _ := prog.Run()
 		fm, ok := final.(model)
-		u.offerTaken <- ok && fm.offerTaken
+		if !ok {
+			fm.offerTaken = OfferedNothing
+		}
+		u.offerTaken <- fm.offerTaken
 	}()
 
 	// Wait for the alt-screen to be ready (first WindowSizeMsg).
@@ -1315,31 +1334,45 @@ func (u *UI) Kill() {
 	u.prog.Wait()
 }
 
+// Offers are the questions for the next steps after a run, "" for none.
+type Offers struct {
+	Originals  string
+	Duplicates string
+}
+
+// Offered is the offer that the user accepted.
+type Offered int
+
+const (
+	OfferedNothing Offered = iota
+	OfferedOriginals
+	OfferedDuplicates
+)
+
 // ShowSummary appends the summary lines to the TUI log viewport, switches the
 // control bar to "press Enter to exit" mode, and blocks until the user quits
 // (Enter / q / ctrl+c) or the program exits for any other reason. Without
 // waitForUser it closes the screen at once, for runs started by a script.
 //
-// offer is a next step to propose, such as the cleanup of the originals, or "".
-// The result tells whether the user accepted it. Without a user it is never
-// shown, so it cannot hold up a script.
+// The result tells which of the offers the user accepted. Without a user none is
+// shown, so they cannot hold up a script.
 //
 // Call this instead of Wait() when you want the user to read the summary before
 // the alt-screen is torn down.  After ShowSummary returns the alt-screen has
 // been restored and it is safe to print to stdout normally.
-func (u *UI) ShowSummary(lines []string, offer string, waitForUser bool) (accepted bool) {
+func (u *UI) ShowSummary(lines []string, offers Offers, waitForUser bool) Offered {
 	u.notify(func(o Observer) { o.OnSummary(lines) })
 	if u.plain {
 		// Plain mode: just print the lines directly.
 		for _, l := range lines {
 			fmt.Fprintln(u.plainW, l)
 		}
-		return false
+		return OfferedNothing
 	}
 	if !waitForUser {
-		offer = ""
+		offers = Offers{}
 	}
-	u.prog.Send(msgShowSummary{lines: lines, offer: offer})
+	u.prog.Send(msgShowSummary{lines: lines, offers: offers})
 	if !waitForUser {
 		u.prog.Quit()
 	}

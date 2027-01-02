@@ -75,6 +75,16 @@ When a run ends, the **Live** page offers to replace the originals of that run a
 
 ![Originals page](../assets/webui-originals.png)
 
+### Duplicates
+
+Reforge converts identical videos only once. When a run finds some, the **Live** page offers to remove the extra ones at the end, and **Originals** links to the same list, also after a restart. Each group shows the video that stays, then the ones that can go. Select those you do not need and choose **Remove**.
+
+- **Do it before you replace the originals.** Once a video has been replaced by its converted file, its duplicates can no longer be compared with it, so they stay.
+- **Full comparison**: every byte of both videos is read before one leaves. **Stop** ends it, and the videos not yet removed stay.
+- **One always stays**: the first one that Reforge met, which is the one it converted. Two names of the same file (links) are not duplicates.
+- **Recycle Bin only**, as for the originals. Network drives and most USB sticks have none, so their duplicates stay in place.
+- **Not found**: duplicates on two different drives, and videos skipped for their format (already AV1 or H.265, Dolby Vision), because Reforge does not read their content.
+
 ## Settings
 
 Edit the defaults of [`reforge.json`](CONFIGURATION.md). **Test this PC** measures your encoders in about 30 seconds and suggests settings. Changes apply when you press **Save**.

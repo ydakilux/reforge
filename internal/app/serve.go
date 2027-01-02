@@ -733,6 +733,11 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 			RunID:         runID,
 			OnFileSkipped: ui.FileSkipped,
 			OnCheck:       ui.Check,
+			OnDuplicate: func(fileNum int, sameAs string) {
+				if hub != nil {
+					hub.SetSameAs(fileNum, sameAs)
+				}
+			},
 			OnFileStatus: func(fileNum int, status, detail string, heightP int) {
 				if hub != nil {
 					hub.UpdateFileStatus(fileNum, status, detail, heightP)
@@ -772,7 +777,7 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 	}
 
 	summaryLines := tmpApp.buildStatsSummary(ui.Elapsed())
-	ui.ShowSummary(summaryLines, "", false)
+	ui.ShowSummary(summaryLines, tui.Offers{}, false)
 	if hub != nil {
 		hub.FinishRun(false)
 	}

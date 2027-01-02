@@ -28,13 +28,18 @@ import (
 // runOriginalsScreen shows the list until the user leaves. It reports whether
 // they pressed Ctrl+C to leave Reforge altogether, and whether files were replaced.
 func runOriginalsScreen(f *originals.Finder, run int64, log *logrus.Logger) (quit, replaced bool) {
+	m := showOriginals(f, run, log)
+	return m.quit, m.replaced
+}
+
+func showOriginals(f *originals.Finder, run int64, log *logrus.Logger) originalsModel {
 	final, err := tea.NewProgram(newOriginalsModel(f, run, log), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
 	if err != nil {
 		fmt.Println(couldNot(err))
-		return false, false
+		return originalsModel{}
 	}
 	fm, _ := final.(originalsModel)
-	return fm.quit, fm.replaced
+	return fm
 }
 
 type originalsState int
@@ -69,14 +74,17 @@ type originalsModel struct {
 	moved, failed int
 	leaving       bool // leave after the move in progress
 	quit          bool
+	duplicates    int  // copies that can go, shown from the menu only
+	toDuplicates  bool // leave for the list of duplicates
 
 	width, height int
 }
 
 type (
 	originalsLoadedMsg struct {
-		listing originals.Listing
-		err     error
+		listing    originals.Listing
+		duplicates int
+		err        error
 	}
 	originalMovedMsg struct {
 		result originals.Result
@@ -102,7 +110,13 @@ func (m originalsModel) Init() tea.Cmd { return m.load() }
 func (m originalsModel) load() tea.Cmd {
 	return func() tea.Msg {
 		listing, err := m.finder.List(context.Background())
-		return originalsLoadedMsg{listing: listing, err: err}
+		duplicates := 0
+		if m.run == 0 && err == nil {
+			if copies, err := m.finder.Duplicates(context.Background()); err == nil {
+				duplicates = len(copies.Items)
+			}
+		}
+		return originalsLoadedMsg{listing: listing, duplicates: duplicates, err: err}
 	}
 }
 
@@ -147,7 +161,7 @@ func (m originalsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.message = couldNot(msg.err)
 			return m, nil
 		}
-		m.listing = msg.listing
+		m.listing, m.duplicates = msg.listing, msg.duplicates
 		m.refresh()
 		if m.failed > 0 {
 			m.showFailures()
@@ -343,6 +357,11 @@ func (m originalsModel) updateKey(key string) (tea.Model, tea.Cmd) {
 			m.onlyRun = !m.onlyRun
 			m.refresh()
 		}
+	case "d":
+		if m.duplicates > 0 {
+			m.toDuplicates = true
+			return m, tea.Quit
+		}
 	case "enter":
 		if len(m.selected()) == 0 {
 			m.message = i18n.T("Select videos first.")
@@ -436,6 +455,9 @@ func (m originalsModel) buttons() []theme.Button {
 			label = i18n.T("This run")
 		}
 		out = append(out, theme.Button{Key: "tab", Label: label})
+	}
+	if m.duplicates > 0 {
+		out = append(out, theme.Button{Key: "d", Label: i18n.T("Duplicates (%d)", m.duplicates)})
 	}
 	if n > 0 {
 		out = append(out, theme.Button{Key: "enter", Label: i18n.T("Replace (%d)", n), Primary: true})

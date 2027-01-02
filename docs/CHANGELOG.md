@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Remove duplicates at the end of a run**, on the web page and in the terminal. Each video with the same content as another one is listed with the one that stays. Nothing is ticked at first, every byte is compared before a video leaves, it goes to the Recycle Bin, and one always stays. The list is still there after a restart.
 - **The web interface can be installed on the home screen** of a phone or tablet and opens like an app.
 - **Recent folders** on the **Convert** and **Live** pages, to convert a folder again in two touches.
 - **A progress bar while originals are replaced**, on the web page and in the terminal, with the video in progress. Between two drives it follows the data copied.

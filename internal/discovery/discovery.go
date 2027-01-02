@@ -169,6 +169,8 @@ type ProducerConfig struct {
 	// OnFileStatus is an optional observer notified as each numbered file moves
 	// through prescan ("analyzing", "ready", "skipped", "error").
 	OnFileStatus func(fileNum int, status, detail string, heightP int)
+	// OnDuplicate tells which file has the same content as a skipped one. May be nil.
+	OnDuplicate func(fileNum int, sameAs string)
 	// OnCheck follows the analysis of the files, a few times per second. May be nil.
 	OnCheck func(types.Check)
 }
@@ -289,7 +291,7 @@ func scanFiles(ctx context.Context, files []string, fileToBaseDir map[string]str
 
 	ordered := OrderFilesByFolder(files)
 
-	seenHashes := make(map[string]bool)
+	seenHashes := make(map[string]string) // path of the first file with that content
 	totalFolders := len(ordered)
 	totalFiles := len(files)
 	globalFileNumber := 0
@@ -378,12 +380,16 @@ scan:
 			// Identical content already handled in this run: converting it again
 			// is redundant and would share a temp file name.
 			dupKey := driveRoot + "|" + fileHash
-			if seenHashes[dupKey] {
-				cfg.Log.Info(i18n.T("%s is left out: another video of this run has exactly the same content.", filePath))
+			if first, seen := seenHashes[dupKey]; seen {
+				cfg.Log.Info(i18n.T("%s is left out: it has the same content as %s.", filePath, first))
+				saveDuplicate(filePath, first, driveRoot, fileHash, info.Size(), cfg)
+				if cfg.OnDuplicate != nil {
+					cfg.OnDuplicate(globalFileNumber, first)
+				}
 				skip(globalFileNumber, "duplicate", 0, info.Size())
 				continue
 			}
-			seenHashes[dupKey] = true
+			seenHashes[dupKey] = filePath
 
 			// A converted file that took the place of its original.
 			if cfg.DB != nil && !bypass {
@@ -426,6 +432,10 @@ scan:
 				dolbyVisionSkip := rec != nil && rec.Note == "dolby_vision"
 				if rec != nil && (alreadyConverted(rec, driveRoot, fileHash, cfg) || alreadyHEVCSkip || alreadyAV1Skip || dolbyVisionSkip) {
 					cfg.Log.Debugf("Skipping %s (already processed)", filePath)
+					// A copy of a video that an earlier run converted.
+					if rec.SourcePath != "" && pathKey(rec.SourcePath) != pathKey(filePath) {
+						saveDuplicate(filePath, rec.SourcePath, driveRoot, fileHash, info.Size(), cfg)
+					}
 					reason := "cached"
 					if database.IsSkipNote(rec.Note) {
 						reason = rec.Note
@@ -517,6 +527,18 @@ scan:
 	}
 	if cfg.RetryRejected {
 		cfg.Log.Info(i18n.T("Files rejected by an earlier run to try again: %d", retried))
+	}
+}
+
+// saveDuplicate remembers a copy, so that the user can remove it later.
+func saveDuplicate(path, sameAs, driveRoot, fileHash string, size int64, cfg ProducerConfig) {
+	if cfg.DB == nil {
+		return
+	}
+	if err := cfg.DB.SaveDuplicate(context.Background(), database.Duplicate{
+		Path: path, SameAs: sameAs, FileHash: fileHash, DriveRoot: driveRoot, Size: size, RunID: cfg.RunID,
+	}); err != nil {
+		cfg.Log.Warnf("Duplicate %s not saved: %v", path, err)
 	}
 }
 
