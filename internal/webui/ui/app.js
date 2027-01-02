@@ -79,13 +79,11 @@ function encoderFamily(enc) {
 }
 const familyName = fam => fam === 'av1' ? 'AV1' : 'H.265';
 
-// noteLabel names a result code of the database, such as low_quality. A code
-// may be followed by ": " and a detail, which stays as it is.
+// noteLabel names a result code of the database, such as low_quality. Anything
+// else is a message of FFmpeg.
 function noteLabel(text) {
   const code = String(text).split(':')[0];
-  const label = I18N[currentLang]['note_' + code];
-  if (!label) return String(text);
-  return code === 'incomplete' ? label : label + String(text).slice(code.length);
+  return I18N[currentLang]['note_' + code] || t('note_failed');
 }
 
 // ── Messages ───────────────────────────────────────────────────────────────
@@ -969,8 +967,8 @@ function runItem(r, shown) {
 }
 
 function fileBadge(f) {
-  if (f.Error) return tag('er', noteLabel(f.Error));
-  if (f.Note === 'not_beneficial' || f.Note === 'low_quality') return tag('wa', noteLabel(f.Note));
+  if (f.Error) return tag('er', f.Label || noteLabel(f.Error));
+  if (f.Note === 'not_beneficial' || f.Note === 'low_quality') return tag('wa', f.Label || noteLabel(f.Note));
   return f.Note ? tag('', noteLabel(f.Note)) : tag('ok', t('kept_badge'));
 }
 
@@ -982,7 +980,8 @@ function fileRow(f, when) {
   const codecs = fmtCodec(f.SourceCodec) + (f.TargetCodec && !/^already/.test(f.Note || '') ? ' \u2192 ' + fmtCodec(f.TargetCodec) : '');
   return '<div class="file"><div class="file-name">' + esc(leaf(f.SourcePath) || f.FileHash) + (kept ? '' : ' ' + fileBadge(f)) + '</div>' +
     '<div class="file-meta">' + esc([when && fmtDate(f.ConvertedAt, dayTime), codecs, score, f.EffectiveCRF > 0 ? 'CRF\u00a0' + f.EffectiveCRF : ''].filter(Boolean).join(', ')) + '</div>' +
-    '<div class="file-end">' + (kept ? '<b>\u2212' + pct(f.OriginalSize - f.ConvertedSize, f.OriginalSize) + '</b><small>' + fmtBytes(f.OriginalSize) + ' \u2192 ' + fmtBytes(f.ConvertedSize) + '</small>' : fmtBytes(f.OriginalSize)) + '</div></div>';
+    '<div class="file-end">' + (kept ? '<b>\u2212' + pct(f.OriginalSize - f.ConvertedSize, f.OriginalSize) + '</b><small>' + fmtBytes(f.OriginalSize) + ' \u2192 ' + fmtBytes(f.ConvertedSize) + '</small>' : fmtBytes(f.OriginalSize)) + '</div>' +
+    (f.Help ? '<p class="file-help">' + esc(f.Help) + '</p>' : '') + '</div>';
 }
 
 let runGroups = [];
@@ -1389,13 +1388,34 @@ function fillChoices(list, first, options) {
   list.value = options.some(o => String(o[0]) === chosen) ? chosen : '';
 }
 
+const binOf = drive => originals.bins.find(b => b.drive === drive);
+// tooBig tells whether the Recycle Bin has no room for this original alone.
+const tooBig = x => { const b = binOf(x.drive); return !x.gone && !!b && b.available && b.room >= 0 && x.size > b.room; };
+
+// binProblems says which bins have no room for the chosen originals, and how to
+// make room. Windows would delete for good what does not fit.
+function binProblems(list) {
+  return originals.bins.map(b => {
+    const need = sumSizes(list.filter(x => x.drive === b.drive && !x.gone));
+    if (!need || (b.available && (b.room < 0 || need <= b.room))) return null;
+    const fill = text => text.replaceAll('{d}', b.drive).replace('{need}', fmtBytes(need)).replace('{room}', fmtBytes(b.room)).replace('{limit}', fmtBytes(b.limit));
+    if (!b.available) return {drive: b.drive, text: fill(t('orig_bin_missing'))};
+    const mb = Math.ceil((b.limit - b.room + need) / 1048576 / 1000) * 1000;
+    return {drive: b.drive, text: fill(t('orig_bin_tight')), how: fill(t(need <= b.limit ? 'orig_bin_empty' : 'orig_bin_enlarge')).replace('{mb}', mb)};
+  }).filter(Boolean);
+}
+
+const binHelp = list => binProblems(list).map(b => '<p>' + esc(b.text) + '</p>' + (b.how ? '<p>' + esc(b.how) + '</p>' : '')).join('');
+
 function renderOriginals() {
   if (!originals) return;
   fillChoices($('origDrive'), t('all_drives'), originals.bins.map(b => [b.drive, b.drive]));
   fillChoices($('origRun'), t('orig_run_all'), [...new Set(originals.items.map(x => x.run))].filter(Boolean).sort((a, b) => b - a).map(id => [id, t('run_word') + ' ' + id]));
   setText($('origBins'), originals.bins.map(b => b.drive + ' ' + (!b.available ? t('orig_bin_none') : b.room < 0 ? t('orig_bin_ok') : t('orig_bin_room').replace('{s}', fmtBytes(b.room)))).join('. '));
-  const hidden = Object.keys(originals.hidden).sort().map(k => num(originals.hidden[k]) + ' ' + t('orig_hidden_' + k));
-  setText($('origHidden'), hidden.length ? t('orig_hidden') + ' ' + hidden.join(', ') + '.' : '');
+  const reasons = Object.keys(originals.hidden).sort((a, b) => originals.hidden[b] - originals.hidden[a]);
+  const hidden = reasons.reduce((n, k) => n + originals.hidden[k], 0);
+  $('origHidden').hidden = !hidden;
+  put($('origHidden'), !hidden ? '' : '<h2>' + esc(tn('orig_hidden', hidden)) + '</h2><ul>' + reasons.map(k => '<li><b>' + num(originals.hidden[k]) + '</b><span>' + esc(t('orig_hidden_' + k)) + '</span></li>').join('') + '</ul>');
 
   const shown = originalsShown();
   $('tab-originals').classList.toggle('blank', !originals.items.length);
@@ -1405,7 +1425,7 @@ function renderOriginals() {
     const fail = origFailures.get(x.id);
     return '<label class="tick-row orig"><input type="checkbox" data-id="' + esc(x.id) + '"><div class="orig-text"><b>' + esc(leaf(x.path)) + '</b><span class="orig-dir">' + esc(parentOf(x.path)) + '</span>' +
       '<div class="orig-end"><span>' + (x.gone ? esc(t('orig_gone')) : fmtBytes(x.size)) + ' \u2192 ' + fmtBytes(x.copySize) + '</span>' + origQuality(x) + '</div>' +
-      (fail ? '<span class="warn-text">' + esc(t('orig_err_' + fail.reason) + (fail.detail ? ' (' + fail.detail + ')' : '')) + '</span>' : '') + '</div></label>';
+      (fail && fail.reason !== 'bin_full' ? '<span class="warn-text">' + esc(fail.text) + '</span>' : tooBig(x) ? '<span class="warn-text">' + esc(t('orig_too_big').replace('{s}', fmtBytes(binOf(x.drive).room))) + '</span>' : '') + '</div></label>';
   }).join('') || '<p class="empty">' + esc(t(originals.items.length ? 'orig_no_match' : 'orig_none')) + '</p>');
   $('origBody').querySelectorAll('input').forEach(b => { b.checked = origTicked.has(b.dataset.id); });
   renderOrigSelection();
@@ -1424,17 +1444,14 @@ function renderOrigSelection() {
   all.disabled = !shown.size;
   setText($('origAllText'), t('orig_tick'));
   const outside = list.length - ticked, unmeasured = list.filter(x => !x.metric).length;
-  const notes = [unmeasured && tn('orig_without_score', unmeasured), outside && tn('orig_outside', outside)].filter(Boolean).join(', ');
+  const tight = binProblems(list).map(b => b.drive).join(', ');
+  const notes = [tight && t('orig_bin_short').replace('{d}', tight), unmeasured && tn('orig_without_score', unmeasured), outside && tn('orig_outside', outside)].filter(Boolean).join(', ');
   put($('origSelection'), list.length ? esc(countAndSize(list)) + (notes ? '<small>' + esc(notes) + '</small>' : '') : esc(t('orig_pick')));
 }
 
 function askTrashOriginals() {
   const list = tickedOriginals();
   if (!list.length || originalsBusy) return;
-  const tight = originals.bins.filter(b => {
-    const size = sumSizes(list.filter(x => x.drive === b.drive));
-    return size > 0 && (!b.available || (b.room >= 0 && size > b.room));
-  }).map(b => b.drive);
   const gone = list.filter(x => x.gone).length, unmeasured = list.filter(x => !x.metric).length;
   setText($('origAskCount'), countAndSize(list) + (gone ? '. ' + tn('orig_ask_gone', gone) : ''));
   $('btnOrigBinOnly').hidden = gone === list.length;
@@ -1444,7 +1461,7 @@ function askTrashOriginals() {
   setText($('btnOrigReplace'), t(unmeasured && measured ? 'orig_btn_every' : 'orig_btn').replace('{n}', num(list.length)));
   $('btnOrigReplace').classList.toggle('btn-go', !unmeasured || !measured);
   setText($('origAskUnmeasured'), unmeasured ? tn('orig_ask_unmeasured', unmeasured) : '');
-  setText($('origAskRoom'), tight.length ? t('orig_ask_room').replace('{d}', tight.join(', ')) : '');
+  put($('origAskRoom'), binHelp(list));
   openSheet($('origModal'));
 }
 
@@ -1457,6 +1474,7 @@ async function trashOriginals(replace) {
   originalsBusy = true;
   origFailures.clear();
   renderOrigSelection();
+  const names = new Map(tickedOriginals().map(x => [x.id, leaf(x.path)]));
   let moved = 0, failed = 0, problem = '', needPIN = false;
   try {
     for (let i = 0; i < ids.length; i += batch) {
@@ -1471,7 +1489,7 @@ async function trashOriginals(replace) {
       });
     }
   } catch (e) {
-    problem = e.message;
+    problem = t('orig_lost');
   }
   originalsBusy = false;
   if (needPIN) {
@@ -1479,9 +1497,20 @@ async function trashOriginals(replace) {
     askPIN(() => trashOriginals(replace), true);
     return;
   }
-  showToast(problem || tn('orig_moved', moved) + (failed ? ', ' + tn('orig_not_moved', failed) : ''));
   await loadOriginals();
+  if (!problem && !failed) { put($('origReport'), ''); showToast(tn('orig_moved', moved)); return; }
+  // The reason is under each video. Those that left the list have it here.
+  const listed = new Set(originalsShown().map(x => x.id));
+  const full = [...origFailures.values()].filter(f => f.reason === 'bin_full').map(f => originals.items.find(x => x.id === f.id)).filter(Boolean);
+  const others = [...origFailures.values()].filter(f => !listed.has(f.id));
+  put($('origReport'), '<h2>' + esc((moved ? tn('orig_moved', moved) + ', ' : '') + tn('orig_not_moved', ids.length - moved)) + '</h2>' +
+    (problem ? '<p>' + esc(problem) + '</p>' : '') + binHelp(full) + (failed > others.length + full.length ? '<p>' + esc(t('orig_why_below')) + '</p>' : '') +
+    others.map(f => '<p><b>' + esc(names.get(f.id) || '') + '</b><br>' + esc(f.text) + '</p>').join(''));
+  $('origReport').scrollIntoView({block: 'nearest'});
 }
+
+// The Recycle Bin may have been emptied or enlarged meanwhile.
+window.addEventListener('focus', () => { if (activeTab === 'originals' && originals && originals.items.some(tooBig)) loadOriginals(); });
 
 // ── Settings ───────────────────────────────────────────────────────────────
 
@@ -1582,11 +1611,11 @@ async function runAdvisor() {
   try {
     const r = await apiFetch('./api/advisor/run', {method: 'POST'});
     const d = await r.json();
-    if (!r.ok) throw new Error(d.error || t('adv_failed'));
+    if (!r.ok) throw new Error(d.error || '');
     lastAdvisorReport = d;
     renderAdvisorReport();
   } catch (e) {
-    put(box, '<p class="bad">' + esc(t('error_prefix') + ' ' + e.message) + '</p>');
+    put(box, '<p class="bad">' + esc(t('adv_failed') + ' ' + e.message) + '</p>');
   }
   btn.disabled = false;
 }

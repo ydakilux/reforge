@@ -25,8 +25,10 @@ import (
 	"github.com/ydakilux/reforge/internal/converter"
 	"github.com/ydakilux/reforge/internal/dashboard"
 	"github.com/ydakilux/reforge/internal/database"
+	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/notify"
+	"github.com/ydakilux/reforge/internal/outcome"
 	"github.com/ydakilux/reforge/internal/types"
 )
 
@@ -332,7 +334,7 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.isAuthenticated(r) {
-			s.refuseUnauthenticated(w, r, i18n.T("authentication required"))
+			s.refuseUnauthenticated(w, r, i18n.T("Enter the PIN of Reforge to continue."))
 			return
 		}
 		next(w, r)
@@ -348,18 +350,18 @@ func (s *Server) handleAuthCheck(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeJSONError(w, http.StatusMethodNotAllowed, i18n.T("POST required"))
+		writeJSONError(w, http.StatusMethodNotAllowed, mismatch("POST required"))
 		return
 	}
 	var body struct {
 		Token string `json:"token"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("invalid JSON"))
+		writeJSONError(w, http.StatusBadRequest, mismatch("invalid JSON"))
 		return
 	}
 	if s.cfg.AuthToken != "" && (s.limiter.locked(clientIP(r)) || !s.tokenMatches(r, body.Token)) {
-		s.refuseUnauthenticated(w, r, i18n.T("invalid token or PIN"))
+		s.refuseUnauthenticated(w, r, i18n.T("This PIN is not the right one."))
 		return
 	}
 	isHTTPS := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
@@ -409,7 +411,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		writeJSONError(w, http.StatusInternalServerError, i18n.T("streaming unsupported"))
+		writeJSONError(w, http.StatusInternalServerError, mismatch("streaming unsupported"))
 		return
 	}
 
@@ -508,24 +510,24 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleControl(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeJSONError(w, http.StatusMethodNotAllowed, i18n.T("POST required"))
+		writeJSONError(w, http.StatusMethodNotAllowed, mismatch("POST required"))
 		return
 	}
 	if s.cfg.OnControl == nil {
-		writeJSONError(w, http.StatusConflict, i18n.T("no active controllable run"))
+		writeJSONError(w, http.StatusConflict, i18n.T("No conversion is running any more."))
 		return
 	}
 	var req struct {
 		Action string `json:"action"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("invalid JSON"))
+		writeJSONError(w, http.StatusBadRequest, mismatch("invalid JSON"))
 		return
 	}
 	switch req.Action {
 	case "pause", "resume", "toggle_pause", "stop_after_current", "stop_now":
 	default:
-		writeJSONError(w, http.StatusBadRequest, i18n.T("unknown control action: %s", req.Action))
+		writeJSONError(w, http.StatusBadRequest, mismatch("unknown action "+req.Action))
 		return
 	}
 	if err := s.cfg.OnControl(req.Action); err != nil {
@@ -545,11 +547,11 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodPost {
-		writeJSONError(w, http.StatusMethodNotAllowed, i18n.T("GET or POST required"))
+		writeJSONError(w, http.StatusMethodNotAllowed, mismatch("GET or POST required"))
 		return
 	}
 	if s.cfg.OnActivityConfig == nil {
-		writeJSONError(w, http.StatusConflict, i18n.T("activity mode configuration unavailable"))
+		writeJSONError(w, http.StatusConflict, i18n.T("This page cannot do that while Reforge runs in the terminal. Use the Reforge window on the PC."))
 		return
 	}
 	var body struct {
@@ -557,20 +559,20 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 		IdleMinutes int    `json:"idleMinutes"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("invalid JSON"))
+		writeJSONError(w, http.StatusBadRequest, mismatch("invalid JSON"))
 		return
 	}
 	if !activity.ValidMode(body.Mode) {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("invalid activity mode (expected eco, pause, or off)"))
+		writeJSONError(w, http.StatusBadRequest, mismatch("invalid activity mode (expected eco, pause, or off)"))
 		return
 	}
 	if body.IdleMinutes < 0 || body.IdleMinutes > 120 {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("idleMinutes must be between 1 and 120"))
+		writeJSONError(w, http.StatusBadRequest, i18n.T("The number of minutes must be between 1 and 120. Nothing was saved."))
 		return
 	}
 	st, err := s.cfg.OnActivityConfig(body.Mode, body.IdleMinutes)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeJSONError(w, http.StatusInternalServerError, problem(err))
 		return
 	}
 	writeJSON(w, http.StatusOK, st)
@@ -580,27 +582,27 @@ func (s *Server) handleActivity(w http.ResponseWriter, r *http.Request) {
 // messages of the server and the terminal.
 func (s *Server) handleLanguage(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeJSONError(w, http.StatusMethodNotAllowed, i18n.T("POST required"))
+		writeJSONError(w, http.StatusMethodNotAllowed, mismatch("POST required"))
 		return
 	}
 	var req struct {
 		Language string `json:"language"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("invalid JSON"))
+		writeJSONError(w, http.StatusBadRequest, mismatch("invalid JSON"))
 		return
 	}
 	lang := i18n.Normalize(req.Language)
 	if lang == "" {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("unknown language %q: use en or fr", req.Language))
+		writeJSONError(w, http.StatusBadRequest, mismatch("unknown language "+req.Language))
 		return
 	}
 	if s.cfg.OnSetLanguage == nil {
-		writeJSONError(w, http.StatusConflict, i18n.T("saving configuration is unavailable"))
+		writeJSONError(w, http.StatusConflict, i18n.T("This page cannot do that while Reforge runs in the terminal. Use the Reforge window on the PC."))
 		return
 	}
 	if err := s.cfg.OnSetLanguage(lang); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeJSONError(w, http.StatusInternalServerError, problem(err))
 		return
 	}
 	s.cfg.Hub.notifySubscribers()
@@ -610,33 +612,33 @@ func (s *Server) handleLanguage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		if s.cfg.OnGetConfig == nil {
-			writeJSONError(w, http.StatusConflict, i18n.T("configuration endpoint unavailable"))
+			writeJSONError(w, http.StatusConflict, i18n.T("This page cannot do that while Reforge runs in the terminal. Use the Reforge window on the PC."))
 			return
 		}
 		cfg, err := s.cfg.OnGetConfig()
 		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			writeJSONError(w, http.StatusInternalServerError, problem(err))
 			return
 		}
 		writeJSON(w, http.StatusOK, ConfigToDTO(cfg))
 		return
 	}
 	if r.Method != http.MethodPost {
-		writeJSONError(w, http.StatusMethodNotAllowed, i18n.T("GET or POST required"))
+		writeJSONError(w, http.StatusMethodNotAllowed, mismatch("GET or POST required"))
 		return
 	}
 	if s.cfg.OnSaveConfig == nil {
-		writeJSONError(w, http.StatusConflict, i18n.T("saving configuration is unavailable"))
+		writeJSONError(w, http.StatusConflict, i18n.T("This page cannot do that while Reforge runs in the terminal. Use the Reforge window on the PC."))
 		return
 	}
 	var dto ConfigDTO
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384)).Decode(&dto); err != nil {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("invalid JSON: %v", err))
+		writeJSONError(w, http.StatusBadRequest, mismatch(err.Error()))
 		return
 	}
 	// Otherwise a visitor who was let in without the PIN could replace it.
 	if (dto.NewAuthToken != "" || dto.ClearAuthToken) && !s.isOwner(r) {
-		s.refuseUnauthenticated(w, r, i18n.T("the PIN is required for this action"))
+		s.refuseUnauthenticated(w, r, i18n.T("Enter the PIN of Reforge to do this."))
 		return
 	}
 	if err := cfgpkg.ValidateEncoder(dto.VideoEncoder); err != nil {
@@ -653,32 +655,32 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !valid {
-			writeJSONError(w, http.StatusBadRequest, i18n.T("invalid quality preset: %s", dto.QualityPreset))
+			writeJSONError(w, http.StatusBadRequest, mismatch("unknown preset "+dto.QualityPreset))
 			return
 		}
 	}
 	if !activity.ValidMode(dto.ActivityMode) {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("invalid activity mode (expected eco, pause, or off)"))
+		writeJSONError(w, http.StatusBadRequest, mismatch("invalid activity mode (expected eco, pause, or off)"))
 		return
 	}
 	if dto.IdleMinutes < 1 || dto.IdleMinutes > 120 {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("idleMinutes must be between 1 and 120"))
+		writeJSONError(w, http.StatusBadRequest, i18n.T("The number of minutes must be between 1 and 120. Nothing was saved."))
 		return
 	}
 	if dto.TargetVMAF < 70 || dto.TargetVMAF > 99.5 {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("targetVmaf must be between 70 and 99.5"))
+		writeJSONError(w, http.StatusBadRequest, i18n.T("The quality to reach must be between 70 and 99.5. Nothing was saved."))
 		return
 	}
 	if dto.MinVMAF < 60 || dto.MinVMAF > 99 {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("minVmaf must be between 60 and 99"))
+		writeJSONError(w, http.StatusBadRequest, i18n.T("The minimum quality must be between 60 and 99. Nothing was saved."))
 		return
 	}
 	if dto.AV1FilmGrain < 0 || dto.AV1FilmGrain > 50 {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("av1FilmGrain must be between 0 and 50"))
+		writeJSONError(w, http.StatusBadRequest, i18n.T("The film grain must be between 0 and 50. Nothing was saved."))
 		return
 	}
 	if dto.MaxParallelJobs < 0 || dto.MaxParallelJobs > 8 {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("maxParallelJobs must be between 0 and 8"))
+		writeJSONError(w, http.StatusBadRequest, i18n.T("The number of files at once must be between 0 and 8. Nothing was saved."))
 		return
 	}
 	dto.NotifyTopic = strings.TrimSpace(dto.NotifyTopic)
@@ -689,7 +691,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 	updated, restartReq, err := s.cfg.OnSaveConfig(dto)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeJSONError(w, http.StatusInternalServerError, problem(err))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
@@ -703,28 +705,28 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 // may not be saved yet.
 func (s *Server) handleNotifyTest(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeJSONError(w, http.StatusMethodNotAllowed, i18n.T("POST required"))
+		writeJSONError(w, http.StatusMethodNotAllowed, mismatch("POST required"))
 		return
 	}
 	if s.cfg.OnGetConfig == nil {
-		writeJSONError(w, http.StatusConflict, i18n.T("configuration endpoint unavailable"))
+		writeJSONError(w, http.StatusConflict, i18n.T("This page cannot do that while Reforge runs in the terminal. Use the Reforge window on the PC."))
 		return
 	}
 	var req struct {
 		Topic string `json:"topic"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("invalid JSON: %v", err))
+		writeJSONError(w, http.StatusBadRequest, mismatch(err.Error()))
 		return
 	}
 	cfg, err := s.cfg.OnGetConfig()
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeJSONError(w, http.StatusInternalServerError, problem(err))
 		return
 	}
 	cfg.Notify.Topic = strings.TrimSpace(req.Topic)
 	if err := notify.SendTest(r.Context(), cfg.Notify); err != nil {
-		writeJSONError(w, http.StatusBadGateway, i18n.T("the test message was not sent: %v", err))
+		writeJSONError(w, http.StatusBadGateway, i18n.T("The test message was not sent: %s. Check that this PC is connected to the internet.", fileutil.Reason(err)))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
@@ -732,16 +734,16 @@ func (s *Server) handleNotifyTest(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleAdvisorRun(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeJSONError(w, http.StatusMethodNotAllowed, i18n.T("POST required"))
+		writeJSONError(w, http.StatusMethodNotAllowed, mismatch("POST required"))
 		return
 	}
 	if s.cfg.OnRunAdvisor == nil {
-		writeJSONError(w, http.StatusConflict, i18n.T("PC hardware advisor unavailable"))
+		writeJSONError(w, http.StatusConflict, i18n.T("This page cannot do that while Reforge runs in the terminal. Use the Reforge window on the PC."))
 		return
 	}
 	report, err := s.cfg.OnRunAdvisor(r.Context())
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeJSONError(w, http.StatusInternalServerError, problem(err))
 		return
 	}
 	writeJSON(w, http.StatusOK, report)
@@ -764,7 +766,7 @@ func (s *Server) handleQueue(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) handleQueueRemove(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeJSONError(w, http.StatusMethodNotAllowed, i18n.T("POST required"))
+		writeJSONError(w, http.StatusMethodNotAllowed, mismatch("POST required"))
 		return
 	}
 	var body struct {
@@ -773,17 +775,17 @@ func (s *Server) handleQueueRemove(w http.ResponseWriter, r *http.Request) {
 		Folder  *string `json:"folder"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("invalid JSON payload"))
+		writeJSONError(w, http.StatusBadRequest, mismatch("invalid JSON payload"))
 		return
 	}
 	if s.cfg.Hub == nil {
-		writeJSONError(w, http.StatusNotFound, i18n.T("queue unavailable"))
+		writeJSONError(w, http.StatusNotFound, i18n.T("This page cannot do that while Reforge runs in the terminal. Use the Reforge window on the PC."))
 		return
 	}
 
 	if body.ID > 0 {
 		if !s.cfg.Hub.RemoveQueuedBatch(body.ID) {
-			writeJSONError(w, http.StatusNotFound, i18n.T("queued batch not found"))
+			writeJSONError(w, http.StatusNotFound, i18n.T("It is no longer waiting: its conversion has started, or it was already removed."))
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"ok": true, "removed": 1})
@@ -793,7 +795,7 @@ func (s *Server) handleQueueRemove(w http.ResponseWriter, r *http.Request) {
 	if body.FileNum > 0 {
 		removed := s.cfg.Hub.RemoveQueueFile(body.FileNum)
 		if len(removed) == 0 {
-			writeJSONError(w, http.StatusNotFound, i18n.T("file is not waiting in queue"))
+			writeJSONError(w, http.StatusNotFound, i18n.T("It is no longer waiting: its conversion has started, or it was already removed."))
 			return
 		}
 		if s.cfg.OnRemoveQueueItems != nil {
@@ -806,7 +808,7 @@ func (s *Server) handleQueueRemove(w http.ResponseWriter, r *http.Request) {
 	if body.Folder != nil {
 		removed := s.cfg.Hub.RemoveQueueFolder(*body.Folder)
 		if len(removed) == 0 {
-			writeJSONError(w, http.StatusNotFound, i18n.T("no waiting files in folder"))
+			writeJSONError(w, http.StatusNotFound, i18n.T("It is no longer waiting: its conversion has started, or it was already removed."))
 			return
 		}
 		if s.cfg.OnRemoveQueueItems != nil {
@@ -816,30 +818,30 @@ func (s *Server) handleQueueRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSONError(w, http.StatusBadRequest, i18n.T("valid batch id, fileNum, or folder required"))
+	writeJSONError(w, http.StatusBadRequest, mismatch("valid batch id, fileNum, or folder required"))
 }
 
 func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeJSONError(w, http.StatusMethodNotAllowed, i18n.T("POST required"))
+		writeJSONError(w, http.StatusMethodNotAllowed, mismatch("POST required"))
 		return
 	}
 	if s.cfg.OnStartRun == nil {
-		writeJSONError(w, http.StatusConflict, i18n.T("starting new runs remotely is unavailable"))
+		writeJSONError(w, http.StatusConflict, i18n.T("This page cannot do that while Reforge runs in the terminal. Use the Reforge window on the PC."))
 		return
 	}
 	var req StartRunRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("invalid JSON: %v", err))
+		writeJSONError(w, http.StatusBadRequest, mismatch(err.Error()))
 		return
 	}
 	if len(req.Paths) == 0 {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("at least one input folder or file path is required"))
+		writeJSONError(w, http.StatusBadRequest, i18n.T("Choose at least one folder or video first."))
 		return
 	}
 	for _, p := range req.Paths {
 		if _, err := os.Stat(p); err != nil {
-			writeJSONError(w, http.StatusBadRequest, i18n.T("path not accessible (%s): %v", p, err))
+			writeJSONError(w, http.StatusBadRequest, i18n.T("Reforge cannot open %s: %s. Nothing was started. Choose the folder or the video again.", p, fileutil.Reason(err)))
 			return
 		}
 	}
@@ -857,16 +859,16 @@ func (s *Server) handleStartRun(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) withStore(w http.ResponseWriter, r *http.Request, fn func(store database.Store)) {
 	if s.cfg.StoreProvider == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, i18n.T("database unavailable"))
+		writeJSONError(w, http.StatusServiceUnavailable, i18n.T("Reforge cannot open its history. Your videos are not affected. Close any other Reforge, then start it again."))
 		return
 	}
 	tOpen := time.Now()
 	store, cleanup, err := s.cfg.StoreProvider()
 	openDur := time.Since(tOpen)
 	if err != nil || store == nil {
-		msg := i18n.T("database unavailable")
+		msg := i18n.T("Reforge cannot open its history. Your videos are not affected. Close any other Reforge, then start it again.")
 		if err != nil {
-			msg = err.Error()
+			msg = historyProblem(err)
 		}
 		writeJSONError(w, http.StatusServiceUnavailable, msg)
 		return
@@ -892,7 +894,7 @@ func (s *Server) handleRuns(w http.ResponseWriter, r *http.Request) {
 	s.withStore(w, r, func(store database.Store) {
 		runs, err := store.GetRuns(r.Context(), limit)
 		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			writeJSONError(w, http.StatusInternalServerError, problem(err))
 			return
 		}
 		if runs == nil {
@@ -912,14 +914,14 @@ func (s *Server) handleRunFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	runID, err := strconv.ParseInt(parts[0], 10, 64)
 	if err != nil || runID <= 0 {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("invalid run ID"))
+		writeJSONError(w, http.StatusBadRequest, mismatch("invalid run ID"))
 		return
 	}
 	if len(parts) >= 2 && parts[1] == "concurrency" {
 		s.withStore(w, r, func(store database.Store) {
 			samples, err := store.GetRunConcurrency(r.Context(), runID)
 			if err != nil {
-				writeJSONError(w, http.StatusInternalServerError, err.Error())
+				writeJSONError(w, http.StatusInternalServerError, problem(err))
 				return
 			}
 			if samples == nil {
@@ -932,21 +934,35 @@ func (s *Server) handleRunFiles(w http.ResponseWriter, r *http.Request) {
 	s.withStore(w, r, func(store database.Store) {
 		files, err := store.GetRunFiles(r.Context(), runID)
 		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			writeJSONError(w, http.StatusInternalServerError, problem(err))
 			return
 		}
-		if files == nil {
-			files = []database.RunFileRecord{}
+		out := make([]explainedFile, len(files))
+		for i, file := range files {
+			out[i] = explainedFile{file, outcome.Label(file.Error), outcome.Help(file.Error)}
+			if file.Error == "" {
+				out[i].Label = outcome.Label(file.Note)
+				if file.Note == "low_quality" || file.Note == "dolby_vision" { // the label says it all for the others
+					out[i].Help = outcome.Help(file.Note)
+				}
+			}
 		}
-		writeJSON(w, http.StatusOK, files)
+		writeJSON(w, http.StatusOK, out)
 	})
+}
+
+// explainedFile adds to a file why it was not converted, in the language of the page.
+type explainedFile struct {
+	database.RunFileRecord
+	Label string
+	Help  string
 }
 
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	s.withStore(w, r, func(store database.Store) {
 		data, err := dashboard.CollectData(r.Context(), store, r.URL.Query().Get("drive"))
 		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			writeJSONError(w, http.StatusInternalServerError, problem(err))
 			return
 		}
 		writeJSON(w, http.StatusOK, data)
@@ -957,19 +973,19 @@ func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 // HEVC earlier. A run to AV1 converts them again, which the page tells.
 func (s *Server) handleCheckRun(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeJSONError(w, http.StatusMethodNotAllowed, i18n.T("POST required"))
+		writeJSONError(w, http.StatusMethodNotAllowed, mismatch("POST required"))
 		return
 	}
 	var req struct {
 		Paths []string `json:"paths"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&req); err != nil {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("invalid JSON"))
+		writeJSONError(w, http.StatusBadRequest, mismatch("invalid JSON"))
 		return
 	}
 	store, done, err := s.cfg.StoreProvider()
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeJSONError(w, http.StatusInternalServerError, problem(err))
 		return
 	}
 	if done != nil {
@@ -977,7 +993,7 @@ func (s *Server) handleCheckRun(w http.ResponseWriter, r *http.Request) {
 	}
 	n, err := database.CountKeptHEVC(r.Context(), store, req.Paths)
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeJSONError(w, http.StatusInternalServerError, problem(err))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]int{"hevcDone": n})
@@ -997,7 +1013,7 @@ func (s *Server) handleDrives(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleFSList(w http.ResponseWriter, r *http.Request) {
 	rawPath := strings.TrimSpace(r.URL.Query().Get("path"))
 	if rawPath == "" {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("path query parameter required"))
+		writeJSONError(w, http.StatusBadRequest, mismatch("path query parameter required"))
 		return
 	}
 	clean := filepath.Clean(rawPath)
@@ -1005,13 +1021,13 @@ func (s *Server) handleFSList(w http.ResponseWriter, r *http.Request) {
 		clean += `\`
 	}
 	if !filepath.IsAbs(clean) {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("absolute path required"))
+		writeJSONError(w, http.StatusBadRequest, mismatch("absolute path required"))
 		return
 	}
 
 	entries, err := os.ReadDir(clean)
 	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("cannot read directory: %v", err))
+		writeJSONError(w, http.StatusBadRequest, i18n.T("Reforge cannot open this folder: %s.", fileutil.Reason(err)))
 		return
 	}
 
@@ -1070,6 +1086,20 @@ func writeJSON(w http.ResponseWriter, status int, v interface{}) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// mismatch is the message for a request that the page of this version never sends.
+func mismatch(technical string) string {
+	return i18n.T("This page does not match the Reforge that is running. Reload the page. If it happens again, restart Reforge. Technical detail: %s", technical)
+}
+
+// problem is the message for an error that the user did not cause.
+func problem(err error) string {
+	return i18n.T("Reforge could not do this: %s. Your videos are not affected. Try again, and restart Reforge if it happens again.", fileutil.Reason(err))
+}
+
+func historyProblem(err error) string {
+	return i18n.T("Reforge cannot open its history: %s. Your videos are not affected. Close any other Reforge, then start it again.", fileutil.Reason(err))
 }
 
 func writeJSONError(w http.ResponseWriter, status int, msg string) {

@@ -28,7 +28,7 @@ import (
 func runOriginalsScreen(f *originals.Finder, run int64, log *logrus.Logger) (quit, replaced bool) {
 	final, err := tea.NewProgram(newOriginalsModel(f, run, log), tea.WithAltScreen(), tea.WithMouseCellMotion()).Run()
 	if err != nil {
-		fmt.Println(i18n.T("Error: %v\n", err))
+		fmt.Println(couldNot(err))
 		return false, false
 	}
 	fm, _ := final.(originalsModel)
@@ -122,14 +122,17 @@ func (m originalsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case originalsLoadedMsg:
 		m.state = originalsList
 		if msg.err != nil {
-			m.message = i18n.T("Error: %v", msg.err)
+			m.message = couldNot(msg.err)
 			return m, nil
 		}
 		m.listing = msg.listing
 		m.refresh()
+		if m.failed > 0 {
+			m.showFailures()
+		}
 	case copyOpenedMsg:
 		if msg.err != nil {
-			m.message = i18n.T("Error: %v", msg.err)
+			m.message = couldNot(msg.err)
 		}
 	case originalMovedMsg:
 		return m.afterMove(msg)
@@ -181,7 +184,7 @@ func (m originalsModel) afterMove(msg originalMovedMsg) (tea.Model, tea.Cmd) {
 		m.message += ", " + i18n.T("%d left in place", m.failed)
 	}
 	if msg.err != nil {
-		m.message += ", " + i18n.T("Error: %v", msg.err)
+		m.message += ", " + couldNot(msg.err)
 	}
 	m.state = originalsLoading
 	return m, m.load()
@@ -203,6 +206,19 @@ func (m *originalsModel) refresh() {
 		}
 	}
 	m.moveCursor(0)
+}
+
+// showFailures goes to the first video that stayed in place, whose reason is
+// shown below the list. Videos that left the list have their reason in the message.
+func (m *originalsModel) showFailures() {
+	if i := slices.IndexFunc(m.shown, func(x originals.Item) bool { return m.failures[x.ID].Reason != "" }); i >= 0 {
+		m.cursor = i
+		return
+	}
+	for _, res := range m.failures {
+		m.message += ". " + filepath.Base(res.Path) + ": " + res.Text
+		return
+	}
 }
 
 func (m *originalsModel) moveCursor(by int) {
@@ -359,7 +375,7 @@ func (m originalsModel) footer() string {
 		if m.height >= 20 {
 			out += m.detailView(w)
 		}
-		out += theme.Strong.Render(theme.Cut(m.statusText(), w)) + "\n"
+		out += theme.Strong.Width(w).Render(m.statusText()) + "\n"
 	}
 	return out + theme.Bar(w, m.height, m.buttons()...)
 }
@@ -476,13 +492,13 @@ func (m originalsModel) detailView(w int) string {
 	note := i18n.T("Converted: %s", shortTimestamp(x.ConvertedAt))
 	style := theme.Muted
 	if res, ok := m.failures[x.ID]; ok {
-		note, style = trashReasonText(res), theme.Caution
+		note, style = res.Text, theme.Caution
 	} else if x.Metric == "vmaf" && x.ScoreMin > 0 {
 		note += fmt.Sprintf(", min VMAF %.1f", x.ScoreMin)
 	}
 	return theme.Muted.Render(pathLine(i18n.N("Original: %s"), x.Path, w)) + "\n" +
 		theme.Muted.Render(pathLine(i18n.N("New file: %s"), x.CopyPath, w)) + "\n" +
-		style.Render(theme.Cut(note, w)) + "\n"
+		style.Width(w).Render(note) + "\n"
 }
 
 // pathLine keeps the end of a path that is too long.
@@ -505,7 +521,7 @@ func (m originalsModel) statusText() string {
 		text += ", " + i18n.T("%d not measured", n)
 	}
 	if hidden := m.hiddenCount(); hidden > 0 {
-		text += ", " + i18n.T("%d more not offered: a file changed, is missing, or has a low quality", hidden)
+		text += ", " + i18n.T("%d other videos stay as they are and are not listed: a file changed or is missing, its drive is not connected, or its quality is too low", hidden)
 	}
 	return text
 }
@@ -539,8 +555,8 @@ func (m originalsModel) confirmView(w int) string {
 		out += line(originalsStyleWarn, i18n.T("%d without a quality score: watch these new files first.", unmeasured))
 	}
 	for _, bin := range m.listing.Bins {
-		if size := perDrive[bin.Drive]; size > 0 && (!bin.Available || bin.Room >= 0 && size > bin.Room) {
-			out += line(originalsStyleWarn, i18n.T("%s: the Recycle Bin is missing or too small for all of them. What does not fit stays in place.", bin.Drive))
+		if warning := originals.BinWarning(bin, perDrive[bin.Drive]); warning != "" {
+			out += line(originalsStyleWarn, warning)
 		}
 	}
 	return out + line(runsStyleDim, i18n.T("Reforge checks each new file first, and puts everything back if a step fails. Nothing is deleted for good."))
@@ -553,27 +569,4 @@ func unmeasuredCount(list []originals.Item) (n int) {
 		}
 	}
 	return n
-}
-
-func trashReasonText(res originals.Result) string {
-	text := map[string]string{
-		originals.ReasonGone:        i18n.N("The original is no longer there"),
-		originals.ReasonChanged:     i18n.N("The original changed since the conversion"),
-		originals.ReasonCopyMissing: i18n.N("The converted copy is no longer there"),
-		originals.ReasonCopyChanged: i18n.N("The converted copy changed"),
-		originals.ReasonLowQuality:  i18n.N("Quality below the minimum"),
-		originals.ReasonOffline:     i18n.N("The drive cannot be reached"),
-		originals.ReasonCopyBad:     i18n.N("Left in place: the copy failed the check"),
-		originals.ReasonNoBin:       i18n.N("Left in place: this drive has no Recycle Bin"),
-		originals.ReasonBinFull:     i18n.N("Left in place: not enough room in the Recycle Bin. Empty it or make it larger"),
-		originals.ReasonFailed:      i18n.N("Left in place: the system refused"),
-		originals.ReasonTaken:       i18n.N("Left in place: another file already has that name"),
-		originals.ReasonInUse:       i18n.N("Left in place: the video is open in another program. Close it and try again"),
-		originals.ReasonNoRoom:      i18n.N("Left in place: not enough room on the drive of the original"),
-		originals.ReasonUnknown:     i18n.N("Conversion not found"),
-	}[res.Reason]
-	if res.Detail != "" {
-		return i18n.T(text) + " (" + res.Detail + ")"
-	}
-	return i18n.T(text)
 }

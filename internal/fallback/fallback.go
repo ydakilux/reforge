@@ -64,7 +64,7 @@ func (fm *FallbackManager) HandleGPUError(stderr string, enc encoder.Encoder, jo
 	fm.mu.Lock()
 	switched := !fm.useCPU
 	if switched {
-		fm.logger.Warn(i18n.T("GPU encoding failed for %s: %s — using the CPU until the GPU works again", job, msg))
+		fm.logger.Warn(i18n.T("The graphics card stopped working during %s (%s). Nothing is lost: the processor continues, more slowly, and Reforge tries the card again by itself.", job, msg))
 		fm.useCPU = true
 		fm.postponeLocked()
 	}

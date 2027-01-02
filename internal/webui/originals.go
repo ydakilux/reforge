@@ -15,12 +15,12 @@ const maxTrashItems = 50
 // withOriginals calls fn with a finder that uses the saved minimum quality.
 func (s *Server) withOriginals(w http.ResponseWriter, r *http.Request, fn func(f *originals.Finder)) {
 	if s.cfg.OnCheckCopy == nil || s.cfg.OnGetConfig == nil {
-		writeJSONError(w, http.StatusConflict, i18n.T("the list of originals is unavailable"))
+		writeJSONError(w, http.StatusConflict, i18n.T("This page cannot do that while Reforge runs in the terminal. Use the Reforge window on the PC."))
 		return
 	}
 	cfg, err := s.cfg.OnGetConfig()
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeJSONError(w, http.StatusInternalServerError, problem(err))
 		return
 	}
 	s.withStore(w, r, func(store database.Store) {
@@ -32,7 +32,7 @@ func (s *Server) handleOriginals(w http.ResponseWriter, r *http.Request) {
 	s.withOriginals(w, r, func(f *originals.Finder) {
 		list, err := f.List(r.Context())
 		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			writeJSONError(w, http.StatusInternalServerError, problem(err))
 			return
 		}
 		writeJSON(w, http.StatusOK, list)
@@ -43,7 +43,7 @@ func (s *Server) handleOriginals(w http.ResponseWriter, r *http.Request) {
 // cannot name any other file.
 func (s *Server) handleOriginalsTrash(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-		writeJSONError(w, http.StatusMethodNotAllowed, i18n.T("POST required"))
+		writeJSONError(w, http.StatusMethodNotAllowed, mismatch("POST required"))
 		return
 	}
 	var body struct {
@@ -51,11 +51,11 @@ func (s *Server) handleOriginalsTrash(w http.ResponseWriter, r *http.Request) {
 		Replace bool     `json:"replace"` // also move the copies to the places of the originals
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&body); err != nil {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("invalid JSON"))
+		writeJSONError(w, http.StatusBadRequest, mismatch("invalid JSON"))
 		return
 	}
 	if len(body.IDs) == 0 || len(body.IDs) > maxTrashItems {
-		writeJSONError(w, http.StatusBadRequest, i18n.T("send between 1 and %d originals at a time", maxTrashItems))
+		writeJSONError(w, http.StatusBadRequest, mismatch("number of originals"))
 		return
 	}
 	s.withOriginals(w, r, func(f *originals.Finder) {
@@ -67,7 +67,7 @@ func (s *Server) handleOriginalsTrash(w http.ResponseWriter, r *http.Request) {
 		}
 		results, err := action(r.Context(), body.IDs)
 		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			writeJSONError(w, http.StatusInternalServerError, problem(err))
 			return
 		}
 		if s.cfg.Logger != nil {

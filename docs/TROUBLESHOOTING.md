@@ -8,6 +8,14 @@ Converting never changes or deletes your original videos, whatever the result. T
 
 Right-click `reforge.exe`, choose **Properties**, tick **Unblock**, then **OK**. Windows does this to files downloaded from the internet.
 
+## An original is too big for the Recycle Bin
+
+When you replace an original, it goes to the Recycle Bin. If it does not fit, Windows would delete it for good, so Reforge leaves both videos as they are.
+
+1. Check what is in the Recycle Bin, then empty it.
+2. If it is still too small: right-click the Recycle Bin on the desktop, choose **Properties**, select the drive, choose **Custom size** and enter a larger number of MB (10000 is about 10 GB). Then press **OK**.
+3. Go back to **Originals** and replace the videos again.
+
 ## No VMAF score, only SSIM
 
 Your FFmpeg was built without `libvmaf`. Reforge then only shows an SSIM score: it cannot search for the best setting per file, and it does **not** reject files for low quality. Check with `ffmpeg -filters`, which must list `libvmaf`, and install a build that has it if needed.

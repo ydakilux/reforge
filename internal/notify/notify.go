@@ -162,7 +162,7 @@ func (n *Notifier) send(m message) {
 		return
 	}
 	if !ValidTopic(cfg.Topic) {
-		n.log.Warn(i18n.T("Phone notification not sent: choose a channel in the settings of the Web UI"))
+		n.log.Warn(i18n.T("The message for your phone was not sent: choose a channel in Settings first."))
 		return
 	}
 	m.Topic = cfg.Topic
@@ -173,7 +173,7 @@ func (n *Notifier) send(m message) {
 				return
 			}
 			if !retry || attempt == len(retryDelays) {
-				n.log.Warn(i18n.T("Phone notification not sent: %v", err))
+				n.log.Warn(i18n.T("The message for your phone was not sent: %s. The conversion is not affected.", fileutil.Reason(err)))
 				return
 			}
 			time.Sleep(retryDelays[attempt])
@@ -212,14 +212,14 @@ func SendTest(ctx context.Context, cfg types.NotifyConfig) error {
 
 // ErrTopic is the error for a channel name that ntfy refuses.
 func ErrTopic() error {
-	return i18n.Errorf("the channel needs 1 to 64 letters, digits, - or _")
+	return i18n.Errorf("The channel name needs 1 to 64 letters, digits, - or _, without spaces.")
 }
 
 // post sends m once. retry reports whether a later attempt may succeed.
 func post(ctx context.Context, server string, m message) (retry bool, err error) {
 	u, err := url.Parse(server)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		return false, i18n.Errorf("notify.server is not a web address")
+		return false, i18n.Errorf("the address of the message server in reforge.json (notify.server) is not a web address")
 	}
 	body, err := json.Marshal(m)
 	if err != nil {

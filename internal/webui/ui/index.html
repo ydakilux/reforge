@@ -259,9 +259,10 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
     </select>
   </div>
   <label class="tick-row tick-all"><input type="checkbox" id="origAll"><span id="origAllText"></span><span class="hint" id="origCount"></span></label>
+  <div class="note" id="origReport" role="alert"></div>
   <div class="orig-list" id="origBody"></div>
   <p class="hint" id="origBins"></p>
-  <p class="hint" id="origHidden"></p>
+  <div class="orig-hidden" id="origHidden" hidden></div>
   <div class="action-bar">
     <div class="action-text" id="origSelection" role="status"></div>
     <button class="btn btn-go" id="btnOrigTrash" data-act="askTrash" data-i18n="orig_btn"></button>
@@ -393,7 +394,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
   <h2 id="origAskTitle" data-i18n="orig_ask_title"></h2>
   <p class="sheet-figure" id="origAskCount"></p>
   <p class="warn-text" id="origAskUnmeasured"></p>
-  <p class="warn-text" id="origAskRoom"></p>
+  <div class="note" id="origAskRoom"></div>
   <p class="hint" data-i18n="orig_ask_body"></p>
   <button class="btn btn-go btn-wide" id="btnOrigMeasured" data-act="replaceMeasured"></button>
   <button class="btn btn-go btn-wide" id="btnOrigReplace" data-act="replaceOriginals"></button>

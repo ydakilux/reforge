@@ -147,7 +147,7 @@ type App struct {
 func New(opts Options) (*App, error) {
 	exePath, err := os.Executable()
 	if err != nil {
-		return nil, i18n.Errorf("failed to get executable path: %w", err)
+		return nil, i18n.Errorf("Reforge cannot find its own folder: %s.", fileutil.Reason(err))
 	}
 	return &App{
 		opts:    opts,
@@ -531,7 +531,7 @@ func (a *App) runSetupPhase() (setupResult, error) {
 	if answers.Cancelled {
 		a.ui.Wait()
 		go func() { <-startupErrCh }()
-		return setupResult{}, i18n.Errorf("setup cancelled by user")
+		return setupResult{}, i18n.Errorf("Nothing was converted: you left the questions before the end.")
 	}
 
 	if err := <-startupErrCh; err != nil {
@@ -600,7 +600,7 @@ func (a *App) runSetupPhase() (setupResult, error) {
 	}
 	if len(paths) == 0 {
 		a.ui.Wait()
-		return setupResult{}, i18n.Errorf("no input path provided")
+		return setupResult{}, i18n.Errorf("Reforge needs a folder or a video to convert. Drop one on reforge.exe, or start it without anything to see the menu.")
 	}
 
 	return setupResult{
@@ -625,7 +625,7 @@ func (a *App) runConversionPhase(sr setupResult) error {
 	}
 	store, err := database.NewSQLiteStore(dbPath, a.log)
 	if err != nil {
-		return i18n.Errorf("open database: %w", err)
+		return i18n.Errorf("Reforge cannot open its history: %s. Your videos are not affected. Close any other Reforge, then start it again.", fileutil.Reason(err))
 	}
 	defer func() {
 		a.storeMu.Lock()
@@ -862,7 +862,7 @@ func (a *App) loadConfig() error {
 	}
 	cfg, err := cfgpkg.LoadConfig(configPath)
 	if err != nil {
-		return i18n.Errorf("failed to load config: %w", err)
+		return i18n.Errorf("Reforge cannot read its settings in reforge.json: %s. Correct that file, or rename it to start again with the default settings.", fileutil.Reason(err))
 	}
 	a.config = cfg
 	a.savedEncoder = cfg.VideoEncoder
@@ -1105,18 +1105,11 @@ func (a *App) confirmCPUFallback(cpuEncoderName string) error {
 	}
 
 	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprintln(os.Stderr, i18n.T("No GPU encoder is available on this system."))
+	fmt.Fprintln(os.Stderr, i18n.T("Reforge cannot use a graphics card on this PC. The processor (%s) can do the conversion, but much more slowly.", cpuEncoderName))
 	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprintln(os.Stderr, i18n.T("  Possible causes:"))
-	fmt.Fprintln(os.Stderr, i18n.T("    • FFmpeg 9 requires NVIDIA driver ≥ 610 (NVENC API 13.1)"))
-	fmt.Fprintln(os.Stderr, i18n.T("      Check your driver version: nvidia-smi"))
-	fmt.Fprintln(os.Stderr, i18n.T("      Download: https://www.nvidia.com/Download/index.aspx"))
-	fmt.Fprintln(os.Stderr, i18n.T("    • No compatible GPU is present or the driver is not installed"))
-	fmt.Fprintln(os.Stderr, i18n.T("    • Running inside WSL without CUDA-on-WSL driver support"))
+	fmt.Fprintln(os.Stderr, i18n.T("If this PC has a graphics card, update its driver first. NVIDIA cards with FFmpeg 9 need driver 610 or later: https://www.nvidia.com/Download/index.aspx"))
 	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprint(os.Stderr, i18n.T("CPU encoding (%s) will be used instead. This is significantly slower.\n", cpuEncoderName))
-	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprint(os.Stderr, i18n.T("Continue with CPU encoding? [Y/n] "))
+	fmt.Fprint(os.Stderr, i18n.T("Continue with the processor? [Y/n] "))
 
 	scanner := bufio.NewScanner(os.Stdin)
 	if !scanner.Scan() {
@@ -1126,7 +1119,7 @@ func (a *App) confirmCPUFallback(cpuEncoderName string) error {
 	if answer == "" || answer == "y" || answer == "yes" {
 		return nil
 	}
-	return i18n.Errorf("aborted — no GPU encoder available")
+	return i18n.Errorf("Nothing was converted, as you chose not to use the processor.")
 }
 
 // runBenchmarks measures the speed of the selected GPU encoder. An encoder that
@@ -1143,7 +1136,7 @@ func (a *App) runBenchmarks(ffmpegExe string, startupCh chan<- string) error {
 		failed[name] = true
 		a.replaceFailedEncoder(ffmpegExe, failed)
 		a.log.Warnf("%v", err)
-		msg := i18n.T("The speed test of %s failed — using %s for this run", name, a.config.VideoEncoder)
+		msg := i18n.T("The graphics card did not pass its speed test (%s). This conversion uses %s instead, which may be slower.", name, a.config.VideoEncoder)
 		a.log.Warn(msg)
 		startupCh <- msg
 	}
@@ -1378,7 +1371,7 @@ func (a *App) buildStatsSummary(elapsed time.Duration) []string {
 		i18n.T("    → Discarded:      %d", sd.filesDiscarded),
 	)
 	if sd.filesLowQuality > 0 {
-		lines = append(lines, i18n.T("    → Low VMAF:       %d", sd.filesLowQuality))
+		lines = append(lines, i18n.T("    → Low quality:    %d", sd.filesLowQuality))
 	}
 	lines = append(lines,
 		i18n.T("  Files Skipped:      %d", sd.filesSkipped),
@@ -1434,7 +1427,7 @@ func (a *App) buildStatsSummaryBox(elapsed time.Duration) []string {
 		i18n.T("║   → Discarded:      %-43d║", sd.filesDiscarded),
 	)
 	if sd.filesLowQuality > 0 {
-		lines = append(lines, i18n.T("║   → Low VMAF:       %-43d║", sd.filesLowQuality))
+		lines = append(lines, i18n.T("║   → Low quality:    %-43d║", sd.filesLowQuality))
 	}
 	lines = append(lines,
 		i18n.T("║ Files Skipped:      %-43d║", sd.filesSkipped),
@@ -1545,21 +1538,13 @@ func (a *App) destinationPaths() []string {
 func (a *App) promptInstallFFmpeg() error {
 	const downloadURL = "https://www.ffmpeg.org/download.html"
 
-	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprintln(os.Stderr, i18n.T("ERROR: ffmpeg was not found on this system."))
-	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprintln(os.Stderr, i18n.T("ffmpeg is required to convert videos. You can download it from:"))
-	fmt.Fprintf(os.Stderr, "  %s\n", downloadURL)
-	fmt.Fprintln(os.Stderr, "")
-
-	fmt.Fprintln(os.Stderr, i18n.T("Please install ffmpeg and add it to PATH, or set ffmpeg_path in the config file."))
 	if !a.config.NonInteractive {
 		if err := openURL(downloadURL); err != nil {
-			fmt.Fprint(os.Stderr, i18n.T("Failed to open browser: %v\n", err))
+			fmt.Fprint(os.Stderr, i18n.T("The browser did not open: %s. Open this address yourself: https://www.ffmpeg.org/download.html\n", fileutil.Reason(err)))
 		}
 	}
 
-	return i18n.Errorf("ffmpeg not found — please install ffmpeg and add it to PATH, or set ffmpeg_path in the config file")
+	return i18n.Errorf("Reforge needs FFmpeg, a free program that does the conversion, and cannot find it.\nDownload it from https://www.ffmpeg.org/download.html, then put ffmpeg.exe and ffprobe.exe in the folder of reforge.exe.")
 }
 
 func openREFORGEDFolders(touchedDrives map[string]bool, outputDriveOverride string) {

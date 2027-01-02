@@ -23,6 +23,7 @@ import (
 	"github.com/ydakilux/reforge/internal/discovery"
 	"github.com/ydakilux/reforge/internal/encoder"
 	"github.com/ydakilux/reforge/internal/fallback"
+	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/gpu/benchmark"
 	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/logging"
@@ -131,7 +132,7 @@ func buildQueueItemsAndTotalBytes(files []string) ([]webui.QueueFileItem, int64)
 
 func executeWebControl(action string, ctrl *pipeline.Controller, pipe *pipeline.Pipeline, ui *tui.UI) error {
 	if ctrl == nil {
-		return i18n.Errorf("no active conversion pipeline")
+		return i18n.Errorf("No conversion is running any more.")
 	}
 	switch action {
 	case "pause":
@@ -226,7 +227,7 @@ func RunServe(args []string) {
 
 	exePath, err := os.Executable()
 	if err != nil {
-		fmt.Fprint(os.Stderr, i18n.T("Error resolving executable path: %v\n", err))
+		fmt.Fprint(os.Stderr, i18n.T("Reforge cannot find its own folder: %s.\n", fileutil.Reason(err)))
 		os.Exit(1)
 	}
 	execDir := filepath.Dir(exePath)
@@ -237,7 +238,7 @@ func RunServe(args []string) {
 	}
 	cfg, err := cfgpkg.LoadConfig(cfgPath)
 	if err != nil {
-		fmt.Fprint(os.Stderr, i18n.T("Error loading config %s: %v\n", cfgPath, err))
+		fmt.Fprint(os.Stderr, i18n.T("Reforge cannot read its settings in %s: %s.\nCorrect that file, or rename it to start again with the default settings.\n", cfgPath, fileutil.Reason(err)))
 		os.Exit(1)
 	}
 	if err := setLanguage(*langFlag, cfg.Language); err != nil {
@@ -264,7 +265,7 @@ func RunServe(args []string) {
 	cfgpkg.ApplyActivityDefaults(&cfg)
 
 	if err := ensureWebToken(&cfg, cfgPath); err != nil {
-		fmt.Fprint(os.Stderr, i18n.T("Warning: %v; this PIN is valid until the server stops\n", err))
+		fmt.Fprint(os.Stderr, i18n.T("Warning: %s. This PIN only works until Reforge is closed.\n", fileutil.Reason(err)))
 	}
 
 	logger, logCleanup := logging.SetupLogging(cfg.Seq.ServerURL, cfg.Seq.APIKey, cfg.LogLevel, execDir, cfg.Seq.Enabled, os.Stdout)
@@ -276,14 +277,14 @@ func RunServe(args []string) {
 	}
 	store, err := database.NewSQLiteStore(dbPath, logger)
 	if err != nil {
-		fmt.Fprint(os.Stderr, i18n.T("Error opening database %s: %v\n", dbPath, err))
+		fmt.Fprint(os.Stderr, i18n.T("Reforge cannot open its history (%s): %s.\nYour videos are not affected. Close any other Reforge, then start it again.\n", dbPath, fileutil.Reason(err)))
 		os.Exit(1)
 	}
 	defer store.Close()
 
 	ffmpegExe := cfgpkg.ResolveExecutable(cfg.FFmpegPath, cfgpkg.ExeName("ffmpeg"), execDir)
 	if ffmpegExe == "" {
-		fmt.Fprintln(os.Stderr, i18n.T("ERROR: ffmpeg was not found on PATH or in config."))
+		fmt.Fprintln(os.Stderr, i18n.T("Reforge needs FFmpeg, a free program that does the conversion, and cannot find it.\nDownload it from https://www.ffmpeg.org/download.html, then put ffmpeg.exe and ffprobe.exe in the folder of reforge.exe."))
 		os.Exit(1)
 	}
 
@@ -359,7 +360,7 @@ func RunServe(args []string) {
 		OnStartRun: func(req webui.StartRunRequest) (*webui.QueuedBatch, error) {
 			for _, p := range req.Paths {
 				if _, err := os.Stat(p); err != nil {
-					return nil, i18n.Errorf("input path not accessible (%s): %w", p, err)
+					return nil, i18n.Errorf("Reforge cannot open %s: %s. Nothing was started. Choose the folder or the video again.", p, fileutil.Reason(err))
 				}
 			}
 			if req.Encoder != "" {
@@ -375,7 +376,7 @@ func RunServe(args []string) {
 		if errors.Is(err, syscall.EADDRINUSE) || errors.Is(err, syscall.Errno(10048)) { // 10048 on Windows
 			fmt.Fprint(os.Stderr, i18n.T("\nAnother program already uses %s, most likely Reforge itself.\nOpen that page in a browser, or close the other Reforge, or choose another port with --addr.\n", cfg.Web.ListenAddr))
 		} else {
-			fmt.Fprint(os.Stderr, i18n.T("Failed to start Web server on %s: %v\n", cfg.Web.ListenAddr, err))
+			fmt.Fprint(os.Stderr, i18n.T("The web page of Reforge could not start at %s: %s.\n", cfg.Web.ListenAddr, fileutil.Reason(err)))
 		}
 		if args == nil { // from the menu: the window would close with the message
 			fmt.Fprint(os.Stderr, i18n.T("\nPress Enter to close.\n"))
@@ -470,7 +471,7 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 	store, closeStore, err := b.storeProvider()
 	if err != nil || store == nil {
 		if hub != nil {
-			hub.OnLog(i18n.T("✗ ERROR: could not open database: %v", err))
+			hub.OnLog(i18n.T("✗ Nothing was converted: Reforge cannot open its history (%s). Your videos are not affected. Close any other Reforge, then try again.", fileutil.Reason(err)))
 			hub.FinishRun(true)
 		}
 		phone.RunFailed()
@@ -482,7 +483,7 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 
 	cfg, err := b.config()
 	if err != nil {
-		hub.OnLog(i18n.T("✗ ERROR: could not read settings: %v", err))
+		hub.OnLog(i18n.T("✗ Nothing was converted: Reforge cannot read its settings (%s). Your videos are not affected. Correct reforge.json, then try again.", fileutil.Reason(err)))
 		hub.FinishRun(true)
 		return
 	}
@@ -610,7 +611,7 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 	runLog.Info(i18n.T("Starting remote conversion on %d path(s) with %s (%s)...", len(req.Paths), cfg.VideoEncoder, cfg.QualityPreset))
 	files, fileToBaseDir := discovery.DiscoverFiles(req.Paths, cfg.FileExtensions, runLog)
 	if len(files) == 0 {
-		runLog.Info(i18n.T("No matching video files found in selected path(s)."))
+		runLog.Info(i18n.T("There is no video to convert in the chosen folders."))
 		if hub != nil {
 			hub.FinishRun(false)
 		}
@@ -709,7 +710,7 @@ func (b *batchRunner) run(req webui.StartRunRequest) {
 
 	cancelled := ctrl.Mode() == pipeline.StopModeNow || b.ctx.Err() != nil
 	if cancelled {
-		runLog.Warn(i18n.T("Remote conversion cancelled."))
+		runLog.Warn(i18n.T("Conversion stopped. The originals have not changed."))
 		if b.ctx.Err() != nil && hub != nil {
 			hub.KeepQueue() // Reforge is closing: nobody cancelled the queue
 		}

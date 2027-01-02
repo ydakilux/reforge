@@ -47,7 +47,7 @@ func TestMoveToRecycleBin(t *testing.T) {
 	if err := os.WriteFile(src, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	free, err := Room(src)
+	free, _, err := Room(src)
 	if errors.Is(err, ErrNoBin) {
 		t.Skipf("no Recycle Bin here: %v", err)
 	}
@@ -89,7 +89,7 @@ func TestFileInUseStays(t *testing.T) {
 }
 
 func TestNetworkPathHasNoBin(t *testing.T) {
-	if _, err := Room(`\\localhost\C$\Windows\notepad.exe`); !errors.Is(err, ErrNoBin) {
+	if _, _, err := Room(`\\localhost\C$\Windows\notepad.exe`); !errors.Is(err, ErrNoBin) {
 		t.Errorf("network path: %v, want ErrNoBin", err)
 	}
 }

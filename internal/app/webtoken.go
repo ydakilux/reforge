@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	cfgpkg "github.com/ydakilux/reforge/internal/config"
+	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/types"
 )
@@ -29,11 +30,11 @@ func ensureWebToken(cfg *types.Config, cfgPath string) error {
 	// Save into the file's own content: cfg also holds command-line overrides.
 	saved, err := cfgpkg.LoadConfig(cfgPath)
 	if err != nil {
-		return i18n.Errorf("could not save the web token: %w", err)
+		return i18n.Errorf("the PIN could not be saved in reforge.json: %s", fileutil.Reason(err))
 	}
 	saved.Web.AuthToken = cfg.Web.AuthToken
 	if err := cfgpkg.SaveConfig(cfgPath, saved); err != nil {
-		return i18n.Errorf("could not save the web token: %w", err)
+		return i18n.Errorf("the PIN could not be saved in reforge.json: %s", fileutil.Reason(err))
 	}
 	return nil
 }

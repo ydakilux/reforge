@@ -326,16 +326,16 @@ func TestBuildStatsSummary_IncludesVMAFAndLowQuality(t *testing.T) {
 	a.stats.AddLowQuality(8 * 1024 * 1024)
 
 	plain := strings.Join(a.buildStatsSummary(10*time.Second), "\n")
-	if !strings.Contains(plain, "Low VMAF:") {
-		t.Errorf("expected Low VMAF line in plain summary, got:\n%s", plain)
+	if !strings.Contains(plain, "Low quality:") {
+		t.Errorf("expected Low quality line in plain summary, got:\n%s", plain)
 	}
 	if !strings.Contains(plain, "Average VMAF:") || !strings.Contains(plain, "96.4") || !strings.Contains(plain, "93.2") {
 		t.Errorf("expected Average VMAF 96.4 (min 93.2) in plain summary, got:\n%s", plain)
 	}
 
 	box := strings.Join(a.buildStatsSummaryBox(10*time.Second), "\n")
-	if !strings.Contains(box, "Average VMAF:") || !strings.Contains(box, "Low VMAF:") {
-		t.Errorf("expected Average VMAF and Low VMAF in box summary, got:\n%s", box)
+	if !strings.Contains(box, "Average VMAF:") || !strings.Contains(box, "Low quality:") {
+		t.Errorf("expected Average VMAF and Low quality in box summary, got:\n%s", box)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/ydakilux/reforge/internal/database"
@@ -34,6 +35,9 @@ const (
 	ReasonTaken       = "taken"        // another file has the name that the copy would get
 	ReasonNoRoom      = "no_room"      // the drive of the original has no room for the copy
 	ReasonInUse       = "in_use"       // another program has one of the files open
+	ReasonDenied      = "denied"       // Reforge may not change these files
+	ReasonStuck       = "stuck"        // a step failed, and so did putting everything back
+	ReasonDeleted     = "deleted"      // the system deleted the original for good
 	ReasonUnknown     = "unknown"      // no such conversion
 )
 
@@ -41,6 +45,11 @@ const (
 	clockTolerance = 2 * time.Second // FAT stores times in steps of two seconds
 	allRecords     = -1
 	metricVMAF     = "vmaf"
+)
+
+var (
+	errStuck       = errors.New("could not put everything back")
+	errShellDenied = syscall.Errno(0x80070005) // E_ACCESSDENIED, from the Windows shell
 )
 
 // Item is a conversion whose copy still has to take the place of its original.
@@ -65,7 +74,8 @@ type Item struct {
 type Bin struct {
 	Drive     string `json:"drive"`
 	Available bool   `json:"available"`
-	Room      int64  `json:"room"` // bytes, or trash.Unlimited
+	Room      int64  `json:"room"`  // bytes, or trash.Unlimited
+	Limit     int64  `json:"limit"` // room when the bin is empty
 }
 
 // Listing is the answer to "what can go?".
@@ -81,6 +91,10 @@ type Result struct {
 	Path   string `json:"-"`
 	Reason string `json:"reason"`
 	Detail string `json:"detail,omitempty"`
+	Text   string `json:"text,omitempty"` // the reason and what to do, for the user
+
+	need int64 // size of an original that does not fit in bin
+	bin  Bin
 }
 
 // Finder looks for originals in the conversion history.
@@ -94,7 +108,7 @@ type Finder struct {
 	// PartialHash is the use_partial_hash setting.
 	PartialHash bool
 
-	room   func(string) (int64, error) // replaced in tests
+	room   func(string) (free, limit int64, err error) // replaced in tests
 	move   func(string) error
 	rename func(from, to string) error
 	inUse  func(error) bool
@@ -137,11 +151,15 @@ func (f *Finder) List(ctx context.Context) (Listing, error) {
 		return strings.Compare(a.Path, b.Path)
 	})
 	for drive, path := range binFor {
-		room, err := f.room(path)
-		out.Bins = append(out.Bins, Bin{Drive: drive, Available: err == nil, Room: room})
+		out.Bins = append(out.Bins, f.binOf(drive, path))
 	}
 	slices.SortFunc(out.Bins, func(a, b Bin) int { return strings.Compare(a.Drive, b.Drive) })
 	return out, nil
+}
+
+func (f *Finder) binOf(drive, path string) Bin {
+	free, limit, err := f.room(path)
+	return Bin{Drive: drive, Available: err == nil, Room: free, Limit: limit}
 }
 
 // OfRun returns the items that one run converted.
@@ -181,6 +199,10 @@ func (f *Finder) each(ctx context.Context, ids []string, fn func(context.Context
 		if rec, ok := byID[id]; ok {
 			res = fn(ctx, rec)
 		}
+		if res.Reason == ReasonBinFull {
+			res.need, res.bin = byID[id].OriginalSize, f.binOf(byID[id].DriveRoot, res.Path)
+		}
+		res.Text = explain(res)
 		results = append(results, res)
 	}
 	return results, nil
@@ -230,12 +252,18 @@ func (f *Finder) busy(rec database.RecentRecord) bool {
 // refusal turns an error into the reason for the user.
 func (f *Finder) refusal(err error) (reason, detail string) {
 	switch {
+	case errors.Is(err, errStuck):
+		return ReasonStuck, err.Error()
+	case errors.Is(err, trash.ErrDeleted):
+		return ReasonDeleted, ""
 	case errors.Is(err, trash.ErrBinFull):
 		return ReasonBinFull, ""
 	case errors.Is(err, trash.ErrNoBin):
 		return ReasonNoBin, ""
 	case f.inUse(err):
 		return ReasonInUse, ""
+	case errors.Is(err, fs.ErrPermission), errors.Is(err, errShellDenied):
+		return ReasonDenied, ""
 	}
 	return ReasonFailed, err.Error()
 }

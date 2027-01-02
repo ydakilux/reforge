@@ -15,23 +15,26 @@ var (
 	// ErrBinFull means that the file does not fit in the Recycle Bin. Windows
 	// would delete it, or older files in the bin, for good.
 	ErrBinFull = errors.New("not enough room in the Recycle Bin")
+	// ErrDeleted means that the system deleted the file for good all the same.
+	ErrDeleted = errors.New("the system deleted the file without the Recycle Bin")
 )
 
 // Unlimited is the room of a trash without a maximum size.
 const Unlimited = -1
 
 // Room returns how many bytes the bin of the drive that holds path can still
-// take without losing older files, or Unlimited.
-func Room(path string) (int64, error) {
+// take without losing older files, and how many it holds when it is empty. Both
+// can be Unlimited.
+func Room(path string) (free, limit int64, err error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
-		return 0, fmt.Errorf("path: %w", err)
+		return 0, 0, fmt.Errorf("path: %w", err)
 	}
 	return room(abs)
 }
 
 // Move sends one regular file to the Recycle Bin. When it returns an error, the
-// file is still in place.
+// file is still in place, except for ErrDeleted.
 func Move(path string) error {
 	abs, err := filepath.Abs(path)
 	if err != nil {
@@ -44,7 +47,7 @@ func Move(path string) error {
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("%s is not a regular file", abs)
 	}
-	free, err := room(abs)
+	free, _, err := room(abs)
 	if err != nil {
 		return err
 	}

@@ -30,6 +30,7 @@ import (
 	cfgpkg "github.com/ydakilux/reforge/internal/config"
 	"github.com/ydakilux/reforge/internal/dashboard"
 	"github.com/ydakilux/reforge/internal/database"
+	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/quality"
 	"github.com/ydakilux/reforge/internal/theme"
@@ -72,7 +73,7 @@ func RunLauncher() LauncherResult {
 		storeErr string
 	)
 	if openErr != nil {
-		storeErr = openErr.Error()
+		storeErr = fileutil.Reason(openErr)
 	} else if concrete != nil {
 		store = concrete
 		defer concrete.Close()
@@ -248,7 +249,7 @@ func (m launcherModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case msgAdvisorDone:
 		if msg.err != nil {
 			m.advisorReport = nil
-			m.vp.SetContent(i18n.T("Benchmark failed:\n\n  %v\n", msg.err))
+			m.vp.SetContent(i18n.T("The test of this PC did not work:\n\n  %s\n\nYour settings have not changed.\n", fileutil.Reason(msg.err)))
 		} else {
 			m.advisorReport = msg.report
 			m.advisorStatus = ""
@@ -330,7 +331,7 @@ func (m launcherModel) updateView(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				if exePath, err := os.Executable(); err == nil {
 					cfgPath := filepath.Join(filepath.Dir(exePath), "reforge.json")
 					if _, serr := applyAdvisorRecommendationToDisk(cfgPath, rec); serr != nil {
-						m.advisorStatus = i18n.T("Error saving config: %v", serr)
+						m.advisorStatus = i18n.T("The settings could not be saved: %s. Nothing has changed.", fileutil.Reason(serr))
 					} else {
 						m.advisorStatus = i18n.T("✓ Saved \"%s\" to %s", rec.Title, cfgPath)
 					}
@@ -376,7 +377,7 @@ func (m launcherModel) activate() (tea.Model, tea.Cmd) {
 	case actionLanguage:
 		if err := toggleSavedLanguage(); err != nil {
 			m.viewTitle = i18n.T(choice.label)
-			m.vp.SetContent(i18n.T("Error saving config: %v", err))
+			m.vp.SetContent(i18n.T("The settings could not be saved: %s. Nothing has changed.", fileutil.Reason(err)))
 			m.state = launcherStateView
 		}
 		return m, m.loadPreviews // in the new language
@@ -400,7 +401,7 @@ func (m launcherModel) activate() (tea.Model, tea.Cmd) {
 // runAction executes a read-only action and returns its captured output.
 func (m launcherModel) runAction(a launcherAction) string {
 	if m.store == nil {
-		msg := i18n.T("Database unavailable.\n\nThe database file could not be opened:\n  %s", defaultDBPath())
+		msg := i18n.T("Reforge cannot open its history:\n  %s\n\nYour videos are not affected. Close any other Reforge, then start it again.", defaultDBPath())
 		if m.storeErr != "" {
 			msg += i18n.T("\n\nReason:\n  %s", m.storeErr)
 		} else {
@@ -434,13 +435,13 @@ func (m launcherModel) runAction(a launcherAction) string {
 		}
 		fmt.Fprint(&buf, i18n.T("Dashboard generated: %s\n\n", outPath))
 		if oerr := openURL(outPath); oerr != nil {
-			fmt.Fprint(&buf, i18n.T("Could not open browser: %v\n", oerr))
+			fmt.Fprint(&buf, i18n.T("The browser did not open: %s. Open the file above yourself.\n", fileutil.Reason(oerr)))
 		} else {
 			fmt.Fprintln(&buf, i18n.T("Opened in your default browser."))
 		}
 	}
 	if err != nil {
-		fmt.Fprint(&buf, i18n.T("Error: %v\n", err))
+		fmt.Fprintln(&buf, couldNot(err))
 	}
 	return buf.String()
 }

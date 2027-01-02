@@ -14,6 +14,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/ydakilux/reforge/internal/database"
 	"github.com/ydakilux/reforge/internal/i18n"
+	"github.com/ydakilux/reforge/internal/outcome"
 	"github.com/ydakilux/reforge/internal/theme"
 )
 
@@ -135,7 +137,7 @@ func (m runsBrowserModel) loadRuns() tea.Cmd {
 	store := m.store
 	return func() tea.Msg {
 		if store == nil {
-			return runsLoadedMsg{err: i18n.Errorf("database unavailable")}
+			return runsLoadedMsg{err: i18n.Errorf("Reforge cannot open its history. Your videos are not affected. Close any other Reforge, then start it again.")}
 		}
 		runs, err := store.GetRuns(context.Background(), 0)
 		return runsLoadedMsg{runs: runs, err: err}
@@ -150,7 +152,7 @@ func (m runsBrowserModel) loadFilesFor(idx int) tea.Cmd {
 	runID := m.runs[idx].ID
 	return func() tea.Msg {
 		if store == nil {
-			return filesLoadedMsg{runID: runID, err: i18n.Errorf("database unavailable")}
+			return filesLoadedMsg{runID: runID, err: i18n.Errorf("Reforge cannot open its history. Your videos are not affected. Close any other Reforge, then start it again.")}
 		}
 		files, err := store.GetRunFiles(context.Background(), runID)
 		return filesLoadedMsg{runID: runID, files: files, err: err}
@@ -500,7 +502,7 @@ func clampLines(s string, n int) string {
 
 func (m runsBrowserModel) renderRunsList(w, h int) string {
 	if m.runsErr != nil {
-		return runsStyleError.Render(i18n.T("Error loading runs: %v", m.runsErr))
+		return runsStyleError.Render(i18n.T("Reforge cannot read its history: %s. Your videos are not affected.", m.runsErr))
 	}
 	if len(m.runs) == 0 {
 		return runsStyleDim.Render(i18n.T("No runs recorded yet.\n\nStart a conversion and return here\nto browse it."))
@@ -762,7 +764,7 @@ func (m runsBrowserModel) renderDetailMeta(r database.RunSummary, w int) string 
 			b.WriteString(i18n.T("  Not beneficial: %d\n", r.NotBeneficial))
 		}
 		if r.LowQualityFiles > 0 {
-			b.WriteString(i18n.T("  Low VMAF:       %d\n", r.LowQualityFiles))
+			b.WriteString(i18n.T("  Low quality:    %d\n", r.LowQualityFiles))
 		}
 		if r.ErroredFiles > 0 {
 			b.WriteString(i18n.T("  Errors:         %s\n", runsStyleError.Render(fmt.Sprintf("%d", r.ErroredFiles))))
@@ -852,7 +854,7 @@ func (m runsBrowserModel) renderDetailFilesFull(w int) (string, int) {
 	b.WriteString("\n")
 
 	if m.filesErr != nil {
-		b.WriteString(runsStyleError.Render(i18n.T("  Error: %v", m.filesErr)))
+		b.WriteString(runsStyleError.Render("  " + couldNot(m.filesErr)))
 		return b.String(), -1
 	}
 	if m.loadedFor != m.runCursor {
@@ -946,7 +948,7 @@ func (m runsBrowserModel) renderDetailFilesFull(w int) (string, int) {
 
 			var size string
 			if f.Error != "" {
-				size = fmt.Sprintf("%s  [%s]", formatBytes(f.OriginalSize), f.Error)
+				size = fmt.Sprintf("%s  [%s]", formatBytes(f.OriginalSize), outcome.Label(f.Error))
 			} else {
 				size = fmt.Sprintf("%s → %s", formatBytes(f.OriginalSize), formatBytes(f.ConvertedSize))
 				if f.VMAFScore > 0 {
@@ -965,6 +967,12 @@ func (m runsBrowserModel) renderDetailFilesFull(w int) (string, int) {
 			line := fmt.Sprintf("%s%s  %s  %s", prefix, status, truncate(name, nameBudget), size)
 			line = truncate(line, w)
 			b.WriteString(theme.Row(fmt.Sprintf("line:%d", i), isHighlighted, style.Render(line), w) + "\n")
+			if help := outcome.Help(cmp.Or(f.Error, f.Note)); isHighlighted && help != "" {
+				text := runsStyleDim.Width(max(10, w-4)).PaddingLeft(4).Render(help)
+				b.WriteString(text + "\n")
+				currentLine += lipgloss.Height(text)
+				cursorLine = currentLine // keeps the whole text in view
+			}
 		}
 
 		currentLine++

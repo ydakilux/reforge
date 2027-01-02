@@ -20,6 +20,7 @@ import (
 	"github.com/ydakilux/reforge/internal/ffmpeg"
 	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/i18n"
+	"github.com/ydakilux/reforge/internal/outcome"
 	"github.com/ydakilux/reforge/internal/pipeline"
 	"github.com/ydakilux/reforge/internal/types"
 )
@@ -65,13 +66,13 @@ func DiscoverFiles(paths []string, extensions []string, log *logrus.Logger) ([]s
 	for _, p := range paths {
 		absPath, err := filepath.Abs(p)
 		if err != nil {
-			log.Warn(i18n.T("Failed to get absolute path for %s: %v", p, err))
+			log.Warn(i18n.T("Reforge cannot open %s: %s. It is left out.", p, fileutil.Reason(err)))
 			continue
 		}
 
 		info, err := os.Stat(absPath)
 		if err != nil {
-			log.Warn(i18n.T("Failed to stat %s: %v", absPath, err))
+			log.Warn(i18n.T("Reforge cannot open %s: %s. It is left out.", absPath, fileutil.Reason(err)))
 			continue
 		}
 
@@ -80,7 +81,7 @@ func DiscoverFiles(paths []string, extensions []string, log *logrus.Logger) ([]s
 				if err != nil {
 					// Unreadable entry (permissions, vanished file...): keep walking
 					// but make the gap visible instead of silently skipping it.
-					log.Warn(i18n.T("Skipping %s during discovery: %v", path, err))
+					log.Warn(i18n.T("Reforge cannot open %s: %s. It is left out.", path, fileutil.Reason(err)))
 					return nil
 				}
 				if info.IsDir() {
@@ -95,7 +96,7 @@ func DiscoverFiles(paths []string, extensions []string, log *logrus.Logger) ([]s
 				return nil
 			})
 			if walkErr != nil {
-				log.Warn(i18n.T("Discovery of %s ended early: %v", absPath, walkErr))
+				log.Warn(i18n.T("Reforge could not look through all of %s: %s. Some videos may be missing.", absPath, fileutil.Reason(walkErr)))
 			}
 		} else {
 			if extMap[strings.ToLower(filepath.Ext(absPath))] {
@@ -260,7 +261,7 @@ scan:
 
 			info, err := os.Stat(filePath)
 			if err != nil {
-				cfg.Log.Warn(i18n.T("Failed to stat %s: %v", filePath, err))
+				cfg.Log.Warn(i18n.T("Reforge cannot open %s: %s. It is left out.", filePath, fileutil.Reason(err)))
 				cfg.Stats.IncrFilesErrored()
 				notifyStatus(globalFileNumber, "error", "stat_failed", 0)
 				notifySkipped(0)
@@ -272,7 +273,7 @@ scan:
 
 			fileHash, err := fileHashOf(filePath, cfg)
 			if err != nil {
-				cfg.Log.Warn(i18n.T("Failed to hash %s: %v", filePath, err))
+				cfg.Log.Warn(i18n.T("Reforge cannot read %s: %s. It is left out.", filePath, fileutil.Reason(err)))
 				cfg.Stats.IncrFilesErrored()
 				notifyStatus(globalFileNumber, "error", "hash_failed", 0)
 				notifySkipped(info.Size())
@@ -283,7 +284,7 @@ scan:
 			// is redundant and would share a temp file name.
 			dupKey := driveRoot + "|" + fileHash
 			if seenHashes[dupKey] {
-				cfg.Log.Info(i18n.T("Skipping %s (duplicate content of a file already handled in this run)", filePath))
+				cfg.Log.Info(i18n.T("%s is left out: another video of this run has exactly the same content.", filePath))
 				cfg.Stats.IncrFilesSkipped()
 				notifyStatus(globalFileNumber, "skipped", "duplicate", 0)
 				notifySkipped(info.Size())
@@ -295,7 +296,7 @@ scan:
 			if cfg.DB != nil && !bypass {
 				own, err := cfg.DB.IsOwnOutput(context.Background(), fileHash)
 				if err != nil {
-					cfg.Log.Warn(i18n.T("Failed to check DB for %s: %v", filePath, err))
+					cfg.Log.Warn(i18n.T("Reforge could not look up %s in the history: %s. It may convert this video again.", filePath, fileutil.Reason(err)))
 				}
 				if own {
 					cfg.Log.Debugf("Skipping %s (made by Reforge)", filePath)
@@ -329,7 +330,7 @@ scan:
 			} else if !bypass {
 				rec, err := cfg.DB.GetRecord(context.Background(), driveRoot, fileHash)
 				if err != nil {
-					cfg.Log.Warn(i18n.T("Failed to check DB for %s: %v", filePath, err))
+					cfg.Log.Warn(i18n.T("Reforge could not look up %s in the history: %s. It may convert this video again.", filePath, fileutil.Reason(err)))
 				}
 				// An "already_hevc" note only means "skipped because HEVC"; it must not
 				// block a run where the user explicitly forces HEVC re-encoding (or HEVC→AV1).
@@ -347,7 +348,7 @@ scan:
 
 			videoInfo, err := ffmpeg.GetMediaInfo(filePath, ffprobeExe)
 			if err != nil {
-				cfg.Log.Error(i18n.T("Failed to get video info for %s: %v", filePath, err))
+				cfg.Log.Error(filepath.Base(filePath) + ": " + outcome.Help("probe_failed"))
 				if cfg.DB != nil {
 					if dbErr := cfg.DB.UpdateRecord(context.Background(), driveRoot, fileHash, types.Record{
 						OriginalSize: info.Size(),
@@ -356,7 +357,7 @@ scan:
 						ConvertedAt:  time.Now().UTC().Format(time.RFC3339),
 						RunID:        cfg.RunID,
 					}); dbErr != nil {
-						cfg.Log.Error(i18n.T("Failed to update error record for %s: %v", filePath, dbErr))
+						cfg.Log.Error(i18n.T("The result of %s could not be saved in the history: %s. The video itself is not affected.", filePath, fileutil.Reason(dbErr)))
 					}
 				}
 				cfg.Stats.IncrFilesErrored()
@@ -365,7 +366,7 @@ scan:
 				continue
 			}
 			if videoInfo == nil {
-				cfg.Log.Error(i18n.T("No video track found in %s", filePath))
+				cfg.Log.Error(filepath.Base(filePath) + ": " + outcome.Help("no_video_track"))
 				if cfg.DB != nil {
 					if dbErr := cfg.DB.UpdateRecord(context.Background(), driveRoot, fileHash, types.Record{
 						OriginalSize: info.Size(),
@@ -374,7 +375,7 @@ scan:
 						ConvertedAt:  time.Now().UTC().Format(time.RFC3339),
 						RunID:        cfg.RunID,
 					}); dbErr != nil {
-						cfg.Log.Error(i18n.T("Failed to update error record for %s: %v", filePath, dbErr))
+						cfg.Log.Error(i18n.T("The result of %s could not be saved in the history: %s. The video itself is not affected.", filePath, fileutil.Reason(dbErr)))
 					}
 				}
 				cfg.Stats.IncrFilesErrored()
@@ -384,7 +385,7 @@ scan:
 			}
 
 			if videoInfo.HasDolbyVision {
-				cfg.Log.Info(i18n.T("Skipping %s (Dolby Vision — skipping to preserve dynamic RPU metadata)", filePath))
+				cfg.Log.Info(i18n.T("%s is left as it is: a conversion would lose its Dolby Vision colors.", filePath))
 				if err := cfg.DB.UpdateRecord(context.Background(), driveRoot, fileHash, types.Record{
 					OriginalSize:    info.Size(),
 					ConvertedSize:   info.Size(),
@@ -397,7 +398,7 @@ scan:
 					ConvertedAt:     time.Now().UTC().Format(time.RFC3339),
 					RunID:           cfg.RunID,
 				}); err != nil {
-					cfg.Log.Warn(i18n.T("Failed to update dolby_vision record for %s: %v", filePath, err))
+					cfg.Log.Warn(i18n.T("The result of %s could not be saved in the history: %s. The video itself is not affected.", filePath, fileutil.Reason(err)))
 				}
 				cfg.Stats.IncrFilesSkipped()
 				notifyStatus(globalFileNumber, "skipped", "dolby_vision", videoInfo.Height)
@@ -421,7 +422,7 @@ scan:
 					ConvertedAt:     time.Now().UTC().Format(time.RFC3339),
 					RunID:           cfg.RunID,
 				}); err != nil {
-					cfg.Log.Warn(i18n.T("Failed to update already_av1 record for %s: %v", filePath, err))
+					cfg.Log.Warn(i18n.T("The result of %s could not be saved in the history: %s. The video itself is not affected.", filePath, fileutil.Reason(err)))
 				}
 				cfg.Stats.IncrFilesSkipped()
 				notifyStatus(globalFileNumber, "skipped", "already_av1", videoInfo.Height)
@@ -443,7 +444,7 @@ scan:
 					ConvertedAt:     time.Now().UTC().Format(time.RFC3339),
 					RunID:           cfg.RunID,
 				}); err != nil {
-					cfg.Log.Warn(i18n.T("Failed to update already_hevc record for %s: %v", filePath, err))
+					cfg.Log.Warn(i18n.T("The result of %s could not be saved in the history: %s. The video itself is not affected.", filePath, fileutil.Reason(err)))
 				}
 				cfg.Stats.IncrFilesSkipped()
 				notifyStatus(globalFileNumber, "skipped", "already_hevc", videoInfo.Height)
@@ -485,7 +486,7 @@ scan:
 func rejectedEarlier(driveRoot, fileHash, filePath string, cfg ProducerConfig) bool {
 	rec, err := cfg.DB.GetRecord(context.Background(), driveRoot, fileHash)
 	if err != nil {
-		cfg.Log.Warn(i18n.T("Failed to check DB for %s: %v", filePath, err))
+		cfg.Log.Warn(i18n.T("Reforge could not look up %s in the history: %s. It may convert this video again.", filePath, fileutil.Reason(err)))
 	}
 	if rec == nil {
 		return false
@@ -503,7 +504,7 @@ func rejectedEarlier(driveRoot, fileHash, filePath string, cfg ProducerConfig) b
 	}
 	rejected, err := cfg.DB.WasRejectedWithCodec(context.Background(), driveRoot, fileHash, string(encoder.CodecAV1))
 	if err != nil {
-		cfg.Log.Warn(i18n.T("Failed to check the history of %s: %v", filePath, err))
+		cfg.Log.Warn(i18n.T("Reforge could not look up %s in the history: %s. It may convert this video again.", filePath, fileutil.Reason(err)))
 	}
 	return rejected
 }
@@ -524,7 +525,7 @@ func alreadyConverted(rec *types.Record, driveRoot, fileHash string, cfg Produce
 	// so look for it in the history too.
 	tried, err := cfg.DB.WasTriedWithCodec(context.Background(), driveRoot, fileHash, string(encoder.CodecAV1))
 	if err != nil {
-		cfg.Log.Warn(i18n.T("Failed to check the history of %s: %v", rec.SourcePath, err))
+		cfg.Log.Warn(i18n.T("Reforge could not look up %s in the history: %s. It may convert this video again.", rec.SourcePath, fileutil.Reason(err)))
 	}
 	return tried
 }

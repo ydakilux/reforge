@@ -67,7 +67,7 @@ func (f *Finder) replaceOne(ctx context.Context, rec database.RecentRecord) Resu
 		return res
 	}
 	if !item.Gone {
-		room, err := f.room(rec.SourcePath)
+		room, _, err := f.room(rec.SourcePath)
 		if err != nil {
 			res.Reason, res.Detail = f.refusal(err)
 			return res
@@ -80,8 +80,9 @@ func (f *Finder) replaceOne(ctx context.Context, rec database.RecentRecord) Resu
 
 	var done steps
 	fail := func(reason, detail string) Result {
-		if err := done.undo(); err != nil {
-			detail = strings.TrimSpace(detail + "; could not put everything back: " + err.Error())
+		// A deleted original cannot be put back, and that matters more.
+		if err := done.undo(); err != nil && reason != ReasonDeleted {
+			reason, detail = ReasonStuck, strings.TrimPrefix(detail+"; "+err.Error(), "; ")
 		}
 		res.Reason, res.Detail = reason, detail
 		return res
@@ -167,7 +168,7 @@ func (f *Finder) place(done *steps, original, from, target string, sameName bool
 	if err := f.rename(from, target); err != nil {
 		if back := own.undo(); back != nil {
 			// Not the cross-drive error any more: the caller must not go on.
-			return original, fmt.Errorf("%v; could not put everything back: %w", err, back)
+			return original, fmt.Errorf("%w: %v; %v", errStuck, err, back)
 		}
 		return original, err
 	}

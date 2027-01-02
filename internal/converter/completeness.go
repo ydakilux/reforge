@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/ydakilux/reforge/internal/ffmpeg"
+	"github.com/ydakilux/reforge/internal/fileutil"
+	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/types"
 )
 
@@ -67,19 +70,24 @@ func checkComplete(ctx context.Context, job types.Job, encodedPath, ffprobeExe, 
 // and is as long as the original. Without an original it only reads the copy.
 func CheckCopy(ctx context.Context, originalPath, copyPath, ffprobeExe string) string {
 	if ffprobeExe == "" {
-		return "ffprobe was not found"
+		return i18n.T("ffprobe was not found")
 	}
 	info, err := ffmpeg.GetMediaInfo(copyPath, ffprobeExe)
 	if err != nil || info == nil || info.Width <= 0 {
-		return "the converted copy cannot be read"
+		return i18n.T("the new file cannot be read")
 	}
 	if originalPath == "" {
 		return ""
 	}
 	job := types.Job{FilePath: originalPath, DurationSeconds: ffmpeg.GetDuration(originalPath, ffprobeExe, nil)}
 	if job.DurationSeconds <= 0 {
-		return "the length of the original cannot be read"
+		return i18n.T("the length of the original cannot be read")
 	}
 	job.VideoInfo, _ = ffmpeg.GetMediaInfo(originalPath, ffprobeExe)
-	return checkComplete(ctx, job, copyPath, ffprobeExe, "")
+	if checkComplete(ctx, job, copyPath, ffprobeExe, "") == "" {
+		return ""
+	}
+	seconds := func(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
+	got := ffmpeg.GetDuration(copyPath, ffprobeExe, nil)
+	return i18n.T("it lasts %s and the original %s", fileutil.FmtElapsed(seconds(got)), fileutil.FmtElapsed(seconds(job.DurationSeconds)))
 }
