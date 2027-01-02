@@ -126,7 +126,14 @@ func (e *produceEnv) produceWith(t *testing.T, bypass, forceHevc bool, cfg disco
 
 func (e *produceEnv) record(t *testing.T) *types.Record {
 	t.Helper()
-	rec, err := e.store.GetRecord(context.Background(), e.driveRoot, e.hash)
+	key, err := e.store.RecordedHash(context.Background(), e.file, 18)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key == "" {
+		key = e.hash
+	}
+	rec, err := e.store.GetRecord(context.Background(), e.driveRoot, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,9 +213,9 @@ func TestProduce_BypassIgnoresRecords(t *testing.T) {
 	}
 }
 
-// Reading a whole video from a network drive takes minutes: its format comes
-// first, and a video that needs no conversion is not read.
-func TestProduce_FullHashOnlyForVideosToConvert(t *testing.T) {
+// Reading the content of a video from a slow network drive takes minutes: its
+// format comes first, and a video that needs no conversion is not hashed.
+func TestProduce_HashOnlyForVideosToConvert(t *testing.T) {
 	e := newProduceEnv(t)
 	var checks []types.Check
 	run := func(forceHevc bool) []types.Job {
@@ -224,7 +231,7 @@ func TestProduce_FullHashOnlyForVideosToConvert(t *testing.T) {
 			t.Fatalf("%d jobs for a video that is already HEVC", len(jobs))
 		}
 	}
-	key, err := e.store.SkippedHash(t.Context(), e.file, 18)
+	key, err := e.store.RecordedHash(t.Context(), e.file, 18)
 	if err != nil || key == "" || key == e.hash {
 		t.Errorf("recorded as %q, %v", key, err)
 	}

@@ -493,7 +493,7 @@ function renderRun(s) {
 
 // renderCheck shows what comes before the conversions: the search for videos,
 // then the check of each one, which goes on beside the first conversions.
-let checkSig = '', checkMovedAt = 0;
+let checkSig = '', checkMovedAt = 0, readStart = null;
 function renderCheck(s, busy) {
   const c = s.check || {}, on = busy && s.state !== 'setup' && (c.searching || c.total > 0);
   $('checkBox').hidden = !on;
@@ -510,7 +510,10 @@ function renderCheck(s, busy) {
   $('checkBar').firstElementChild.style.clipPath = 'inset(0 ' + (100 - done) + '% 0 0)';
   $('checkBar').setAttribute('aria-valuenow', Math.floor(done));
   setText($('checkName'), c.searching ? '' : c.name);
-  setText($('checkRead'), reading ? t('check_read').replace('{done}', fmtBytes(c.read)).replace('{size}', fmtBytes(c.size)) : '');
+  if (!reading || !readStart || readStart.name !== c.name) readStart = reading ? {name: c.name, at: Date.now(), read: c.read} : null;
+  const secs = readStart ? (Date.now() - readStart.at) / 1000 : 0;
+  const speed = secs > 2 ? ', ' + fmtBytes((c.read - readStart.read) / secs) + '/s' : '';
+  setText($('checkRead'), reading ? t('check_read').replace('{done}', fmtBytes(c.read)).replace('{size}', fmtBytes(c.size)) + speed : '');
 }
 
 // What can be done when nothing runs: see the last run, take a folder again.

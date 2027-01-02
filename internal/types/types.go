@@ -157,7 +157,7 @@ type Check struct {
 	Done      int    `json:"done"`
 	Total     int    `json:"total"`
 	Name      string `json:"name"` // the video being read
-	Read      int64  `json:"read"` // bytes of it read so far, 0 when only parts are read
+	Read      int64  `json:"read"` // bytes read so far, out of Size
 	Size      int64  `json:"size"`
 }
 

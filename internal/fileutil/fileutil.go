@@ -106,10 +106,9 @@ func GetFileHash(filePath string, partial bool) (string, error) {
 	return GetFileHashProgress(filePath, partial, nil)
 }
 
-// GetFileHashProgress is GetFileHash for a caller that shows how many bytes of
-// the file were read, and that can stop it with an error. A partial hash is
-// quick and does not report.
-func GetFileHashProgress(filePath string, partial bool, onRead func(int64) error) (string, error) {
+// GetFileHashProgress is GetFileHash for a caller that shows how much was read,
+// out of what the hash needs, and that can stop it with an error.
+func GetFileHashProgress(filePath string, partial bool, onRead func(read, total int64) error) (string, error) {
 	f, err := os.Open(filePath)
 	if err != nil {
 		return "", fmt.Errorf("open: %w", err)
@@ -124,19 +123,26 @@ func GetFileHashProgress(filePath string, partial bool, onRead func(int64) error
 
 	hasher := blake3.New()
 
+	total := fileSize
+	if partial {
+		switch {
+		case fileSize > HashChunkSize*2:
+			total = HashChunkSize * 3
+		case fileSize > HashChunkSize:
+			total = HashChunkSize * 2
+		}
+	}
+	counter := &readCounter{r: f, total: total, onRead: onRead}
+	buf := make([]byte, 128*1024)
 	if partial {
 		// readChunk hashes up to HashChunkSize bytes starting at off. A short
 		// read at EOF is expected (small files); any other error must abort,
 		// otherwise a transient I/O failure would silently yield a different
 		// hash for the same file and defeat the "already converted" cache.
-		buf := make([]byte, HashChunkSize)
 		readChunk := func(off int64) error {
-			n, err := f.ReadAt(buf, off)
-			if err != nil && err != io.EOF {
-				return err
-			}
-			hasher.Write(buf[:n])
-			return nil
+			counter.r = io.NewSectionReader(f, off, HashChunkSize)
+			_, err := io.CopyBuffer(hasher, counter, buf)
+			return err
 		}
 
 		if err := readChunk(0); err != nil {
@@ -157,8 +163,7 @@ func GetFileHashProgress(filePath string, partial bool, onRead func(int64) error
 		binary.LittleEndian.PutUint64(sizeBuf, uint64(fileSize))
 		hasher.Write(sizeBuf)
 	} else {
-		buf := make([]byte, 128*1024)
-		if _, err := io.CopyBuffer(hasher, &readCounter{r: f, onRead: onRead}, buf); err != nil {
+		if _, err := io.CopyBuffer(hasher, counter, buf); err != nil {
 			return "", fmt.Errorf("copy: %w", err)
 		}
 	}
@@ -170,14 +175,15 @@ func GetFileHashProgress(filePath string, partial bool, onRead func(int64) error
 type readCounter struct {
 	r      io.Reader
 	n      int64
-	onRead func(int64) error // may be nil
+	total  int64
+	onRead func(read, total int64) error // may be nil
 }
 
 func (c *readCounter) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
 	c.n += int64(n)
 	if c.onRead != nil && err == nil {
-		err = c.onRead(c.n)
+		err = c.onRead(c.n, c.total)
 	}
 	return n, err
 }

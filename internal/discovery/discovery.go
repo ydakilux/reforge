@@ -294,17 +294,17 @@ scan:
 			driveRoot := fileutil.GetDriveRoot(filePath)
 			cfg.Stats.AddTouchedDrive(driveRoot)
 
-			check := types.Check{Done: globalFileNumber - 1, Total: totalFiles, Name: filepath.Base(filePath), Size: info.Size()}
+			check := types.Check{Done: globalFileNumber - 1, Total: totalFiles, Name: filepath.Base(filePath)}
 			notifyCheck(check)
 
-			// A full hash reads the whole file, which takes minutes from a network
-			// drive. ffprobe only reads the start, so ask it first whether the
-			// format alone makes a conversion pointless.
+			// The hash reads 48 MB, or the whole file, which takes minutes from a
+			// slow network drive. ffprobe reads much less, so ask it first whether
+			// the format alone makes a conversion pointless.
 			var videoInfo *types.VideoInfo
-			if cfg.DB != nil && !cfg.Config.UsePartialHash && !cfg.RetryRejected && knownHash(filePath, cfg) == "" {
+			if cfg.DB != nil && !cfg.RetryRejected && knownHash(filePath, cfg) == "" {
 				videoInfo, _ = ffmpeg.GetMediaInfo(filePath, ffprobeExe) // an error comes back below
 				if reason := leaveAsIs(videoInfo, cfg.TargetCodec == encoder.CodecAV1, forceHevc, cfg.ForceAV1); reason != "" {
-					key, err := cfg.DB.SkippedHash(context.Background(), filePath, info.Size())
+					key, err := cfg.DB.RecordedHash(context.Background(), filePath, info.Size())
 					if err != nil || key == "" {
 						key = fileutil.PathKey(filePath, info)
 					}
@@ -314,8 +314,8 @@ scan:
 				}
 			}
 
-			fileHash, err := fileHashOf(filePath, cfg, func(read int64) error {
-				check.Read = read
+			fileHash, err := fileHashOf(filePath, cfg, func(read, total int64) error {
+				check.Read, check.Size = read, total
 				notifyCheck(check)
 				if ctrl.Mode() != pipeline.StopModeNone {
 					return pipeline.ErrStopped
@@ -577,7 +577,7 @@ func knownHash(filePath string, cfg ProducerConfig) string {
 
 // fileHashOf returns the hash of a file, without reading the file when it has
 // not changed since its hash was saved.
-func fileHashOf(filePath string, cfg ProducerConfig, onRead func(int64) error) (string, error) {
+func fileHashOf(filePath string, cfg ProducerConfig, onRead func(read, total int64) error) (string, error) {
 	partial := cfg.Config.UsePartialHash
 	if cfg.DB == nil {
 		return fileutil.GetFileHashProgress(filePath, partial, onRead)
