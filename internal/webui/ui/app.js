@@ -381,7 +381,7 @@ function takeSnapshot(s) {
 const busyStates = ['setup', 'running', 'paused', 'stopping_after_current', 'stopping_now'];
 const isBusy = () => !!latestSnap && busyStates.includes(latestSnap.state);
 let lastQueueSig = '';
-let fullQueue = null;
+let fullQueue = null; // {files, sig, at}: every waiting file, when an update does not hold them all
 
 const autoPaused = s => s.state === 'running' && (s.activity || {}).effective === 'auto_paused';
 
@@ -611,19 +611,41 @@ function renderJobs(jobs) {
 const hiddenFiles = new Set(); // removed on the page, not yet on the server
 const hiddenFolders = new Set();
 const hiddenBatches = new Set();
-const closedFolders = new Set();
+// What the person opened or closed. all is '' (only the first folder is open),
+// 'open' or 'closed', and folders has the ones that differ.
+const queueView = {all: '', folders: new Map()};
+try {
+  const saved = JSON.parse(sessionStorage.getItem('queueView') || '{}');
+  queueView.all = saved.all || '';
+  queueView.folders = new Map(saved.folders || []);
+} catch (e) { /* start with the usual view */ }
+
+function setQueueView(all, folder, open) {
+  if (folder === undefined) { queueView.all = all; queueView.folders.clear(); } else queueView.folders.set(folder, open);
+  try { sessionStorage.setItem('queueView', JSON.stringify({all: queueView.all, folders: [...queueView.folders]})); } catch (e) { /* private mode: only until a reload */ }
+  lastQueueSig = '';
+  if (latestSnap) renderQueue(latestSnap);
+}
+
+// An update holds the first files of the queue only. Those after them come from
+// the full list, which is read again when the queue changed.
+function queueFilesOf(s) {
+  const first = s.queueFiles || [], waiting = first.filter(f => f.status !== 'active').length;
+  if ((s.queueCount || 0) <= waiting) { fullQueue = null; return first; }
+  const sig = s.queueCount + '/' + s.queueBytes, list = fullQueue ? fullQueue.files : [];
+  if (!fullQueue || fullQueue.sig !== sig && Date.now() - fullQueue.at > Math.max(2000, list.length * 2)) loadFullQueue(sig);
+  const last = first.reduce((n, f) => Math.max(n, f.fileNum), 0);
+  return first.concat(list.filter(f => f.fileNum > last));
+}
 
 function renderQueue(s) {
   const batches = (s.queuedBatches || []).filter(b => !hiddenBatches.has(b.id));
-  const files = (fullQueue && (s.queueCount || 0) > (s.queueFiles || []).length ? fullQueue : s.queueFiles || [])
-    .filter(f => f.status !== 'active' && !hiddenFiles.has(f.fileNum) && !hiddenFolders.has(f.folder || ''));
-  const gone = (s.queueFiles || []).concat(fullQueue || []).filter((f, i, all) => f.status !== 'active' && (hiddenFiles.has(f.fileNum) || hiddenFolders.has(f.folder || '')) && all.findIndex(x => x.fileNum === f.fileNum) === i);
+  const waiting = queueFilesOf(s).filter(f => f.status !== 'active');
+  const isGone = f => hiddenFiles.has(f.fileNum) || hiddenFolders.has(f.folder || '');
+  const files = waiting.filter(f => !isGone(f)), gone = waiting.filter(isGone);
   const count = Math.max(0, (s.queueCount || 0) - gone.length);
   $('queueBlock').hidden = !files.length && !batches.length;
   setText($('queueCount'), count ? tn('files', count) + ', ' + fmtBytes(s.queueBytes - gone.reduce((n, f) => n + (f.sizeBytes || 0), 0)) : '');
-  const more = $('btnShowAllQueue');
-  more.hidden = (s.queueCount || 0) <= (s.queueFiles || []).length || !!fullQueue;
-  setText(more, t('show_all_queue'));
 
   const sig = JSON.stringify([currentLang, batches, files.map(f => [f.fileNum, f.status, f.detail])]);
   if (sig === lastQueueSig) return;
@@ -640,14 +662,32 @@ function renderQueue(s) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(f);
   });
-  put($('queueFilesBox'), [...groups].map(([folder, list]) =>
-    '<details class="group" data-folder="' + esc(folder) + '"' + (closedFolders.has(folder) ? '' : ' open') + '><summary>' + icon('folder') +
-    '<div class="group-text"><b>' + esc(leaf(folder) || t('root_folder')) + '</b><span>' + esc(tn('files', list.length) + ', ' + fmtBytes(list.reduce((n, f) => n + (f.sizeBytes || 0), 0))) + '</span></div>' +
-    '<button class="btn btn-quiet" data-act="removeFolder" data-folder="' + esc(folder) + '" aria-label="' + esc(t('btn_remove_folder') + ' ' + leaf(folder)) + '">' + esc(t('btn_remove_all').replace('{n}', num(list.length))) + '</button>' + icon('next').replace('"ico"', '"ico caret"') + '</summary>' +
-    list.map(f => '<div class="swipe" data-label="' + esc(t('btn_remove')) + '"><div class="file" data-swipe="' + f.fileNum + '"><div class="file-name">' + esc(f.name) + '</div>' +
+  // Each folder keeps its element, so that an update moves neither the page nor the focus.
+  const box = $('queueFilesBox'), old = new Map([...box.children].map(el => [el.dataset.folder, el]));
+  let at = box.firstElementChild, opened = 0;
+  [...groups].forEach(([folder, list], i) => {
+    const el = old.get(folder) || document.createElement('details');
+    if (!old.delete(folder)) {
+      el.className = 'group';
+      el.dataset.folder = folder;
+      el.innerHTML = '<summary></summary><div></div>';
+    }
+    if (el === at) at = at.nextElementSibling; else box.insertBefore(el, at);
+    const open = queueView.folders.has(folder) ? queueView.folders.get(folder) : queueView.all ? queueView.all === 'open' : i === 0;
+    opened += open;
+    el.dataset.opened = open ? 'yes' : '';
+    el.open = open;
+    put(el.firstChild, icon('folder') +
+      '<div class="group-text"><b>' + esc(leaf(folder) || t('root_folder')) + '</b><span>' + esc(tn('files', list.length) + ', ' + fmtBytes(list.reduce((n, f) => n + (f.sizeBytes || 0), 0))) + '</span></div>' +
+      '<button class="btn btn-quiet" data-act="removeFolder" data-folder="' + esc(folder) + '" aria-label="' + esc(t('btn_remove_folder') + ' ' + leaf(folder)) + '">' + esc(t('btn_remove_all').replace('{n}', num(list.length))) + '</button>' + icon('next').replace('"ico"', '"ico caret"'));
+    put(el.lastChild, !open ? '' : list.map(f => '<div class="swipe" data-label="' + esc(t('btn_remove')) + '"><div class="file" data-swipe="' + f.fileNum + '"><div class="file-name">' + esc(f.name) + '</div>' +
       '<div class="file-meta">' + esc([fmtBytes(f.sizeBytes), f.heightP > 0 ? f.heightP + 'p' : '', f.status === 'analyzing' ? t('status_analyzing') : f.detail].filter(Boolean).join(', ')) + '</div>' +
-      '<div class="file-end"><button class="icon-btn" data-act="removeFile" data-id="' + f.fileNum + '" aria-label="' + esc(t('btn_remove') + ' ' + f.name) + '">' + icon('close') + '</button></div></div></div>').join('') +
-    '</details>').join(''));
+      '<div class="file-end"><button class="icon-btn" data-act="removeFile" data-id="' + f.fileNum + '" aria-label="' + esc(t('btn_remove') + ' ' + f.name) + '">' + icon('close') + '</button></div></div></div>').join(''));
+  });
+  old.forEach(el => el.remove());
+  $('queueFolds').hidden = groups.size < 2;
+  $('btnOpenFolders').disabled = opened === groups.size;
+  $('btnCloseFolders').disabled = opened === 0;
 }
 
 // removeFromQueue hides the entry at once and tells the server when the time to
@@ -659,7 +699,6 @@ function removeFromQueue(hidden, key, body, message) {
     undo: reveal,
     run: async () => {
       if (!await send('./api/queue/remove', body)) { reveal(); return; }
-      if (fullQueue) await loadFullQueue();
       setTimeout(() => hidden.delete(key), 3000); // the next updates no longer have it
     }
   });
@@ -667,12 +706,14 @@ function removeFromQueue(hidden, key, body, message) {
   redraw();
 }
 
-async function loadFullQueue() {
+async function loadFullQueue(sig) {
+  fullQueue = {files: fullQueue ? fullQueue.files : [], sig, at: Date.now()};
   try {
-    fullQueue = (await get('./api/queue')).files || [];
-    lastQueueSig = '';
-    if (latestSnap) renderQueue(latestSnap);
-  } catch (e) { showToast(e.message); }
+    const files = (await get('./api/queue')).files || [];
+    if (!fullQueue) return; // the queue became short meanwhile
+    fullQueue.files = files;
+    if (latestSnap && activeTab === 'live') renderQueue(latestSnap);
+  } catch (e) { if (fullQueue) fullQueue.sig = ''; } // the next update tries again
 }
 
 function renderActivity(a) {
@@ -1104,7 +1145,7 @@ document.addEventListener('toggle', ev => {
     if (!list.firstChild) list.innerHTML = runGroups[el.dataset.group].files.map(f => fileRow(f)).join('');
   }
   if (el.dataset.folder !== undefined) {
-    if (el.open) closedFolders.delete(el.dataset.folder); else closedFolders.add(el.dataset.folder);
+    if (el.open !== !!el.dataset.opened) setQueueView('', el.dataset.folder, el.open); // opened or closed by hand
   }
 }, true);
 
@@ -1748,7 +1789,8 @@ const actions = {
   closeLogin,
   undo: () => { const a = undoAction; undoAction = null; if (a) a.undo(); hideToast(); },
   activity: el => applyActivity(el.dataset.mode),
-  fullQueue: loadFullQueue,
+  openFolders: () => setQueueView('open'),
+  closeFolders: () => setQueueView('closed'),
   removeFile: el => removeFromQueue(hiddenFiles, Number(el.dataset.id), {fileNum: Number(el.dataset.id)}, t('queue_removed_file')),
   removeFolder: el => removeFromQueue(hiddenFolders, el.dataset.folder, {folder: el.dataset.folder}, t('queue_removed_folder')),
   removeBatch: el => removeFromQueue(hiddenBatches, Number(el.dataset.id), {id: Number(el.dataset.id)}, t('queue_removed_batch')),

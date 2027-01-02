@@ -358,6 +358,8 @@ label.row { cursor: pointer; }
 .offer .btn-quiet { color: var(--ink); }
 
 /* ── File lists ───────────────────────────────────────────────────────── */
+.folds { display: flex; flex-wrap: wrap; margin-right: -4px; }
+.folds .btn:disabled { background: none; }
 .group { background: var(--panel); border-radius: 18px; margin-bottom: 8px; overflow: hidden; }
 .group > summary { display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 8px 8px 8px 16px; cursor: pointer; list-style: none; }
 .group > summary::-webkit-details-marker { display: none; }
@@ -366,6 +368,7 @@ label.row { cursor: pointer; }
 .group-text b { display: block; }
 .group-text span { color: var(--ink2); font-size: 0.9375rem; }
 .group > summary .caret { margin-right: 8px; }
+@media (max-width: 420px) { .group > summary { gap: 6px; } .group > summary .ico:first-child { display: none; } .group > summary .btn { padding-inline: 8px; } }
 .file { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 14px; padding: 10px 16px; min-height: 60px; border-top: 1px solid var(--line); background: var(--panel); }
 .file-name { line-height: 1.3; }
 .file-help { grid-column: 1 / -1; max-width: 75ch; color: var(--ink2); font-size: 0.9375rem; line-height: 1.35; }

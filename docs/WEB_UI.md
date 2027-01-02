@@ -24,7 +24,7 @@ The time left, and one bar for the whole run: what is converted, the space saved
 
 - **Pause** and **Resume** act at once. If the run is paused because someone uses the PC, **Keep going anyway** continues it.
 - **Stop** asks how: finish the current files first, or stop right now. The second one loses work, so keep the button pressed for a second.
-- **Queue**: remove a file, a folder or a whole run. **Undo** appears for a few seconds. On a phone, you can also swipe a file to the left.
+- **Queue**: every folder with its files. The first folder is open; **Expand all** and **Collapse all** open or close the others, and your choice stays while the list updates. Remove a file, a folder or a whole run. **Undo** appears for a few seconds. On a phone, you can also swipe a file to the left.
 - **While the PC is in use**: **Quiet** slows down, **Pause** waits, **Full speed** changes nothing.
 - When nothing runs, the page shows the latest run and the folders you used last, ready to be converted again.
 

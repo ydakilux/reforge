@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - **A progress bar while originals are replaced**, on the web page and in the terminal, with the video in progress. Between two drives it follows the data copied.
 - **Files that are not converted are counted during a run**, under the progress bar: skipped, rejected and failed, with the reasons. On the web page, open the line to see the files. They still do not count in the progress or the time left.
 - **What happens before the first conversion is visible**: the search for videos, then the check of each one with its name, how much of it is read and how many are left. Reforge also says when a drive does not answer, or that it waits for a drive after a restart.
+- **Expand all** and **Collapse all** for the folders of the queue, which now lists every folder from the start. Folders you open or close stay that way while the page updates.
 - **Undo** after removing something from the queue, and swipe to the left to remove a file on a phone.
 - **Keep going anyway** when the run is paused because the PC is in use.
 - **The left menu can be reduced to its icons**, and stays so on that device.

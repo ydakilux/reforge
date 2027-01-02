@@ -104,7 +104,10 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
       <section class="block" id="queueBlock">
         <div class="block-head">
           <h2><span data-i18n="queue_title"></span> <span class="count" id="queueCount"></span></h2>
-          <button class="btn btn-quiet" id="btnShowAllQueue" data-act="fullQueue" hidden></button>
+          <div class="folds" id="queueFolds" hidden>
+            <button class="btn btn-quiet" id="btnOpenFolders" data-act="openFolders" data-i18n="btn_open_folders"></button>
+            <button class="btn btn-quiet" id="btnCloseFolders" data-act="closeFolders" data-i18n="btn_close_folders"></button>
+          </div>
         </div>
         <div id="queuedBatchesBox"></div>
         <div id="queueFilesBox"></div>
