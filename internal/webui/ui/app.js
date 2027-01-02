@@ -893,9 +893,12 @@ function renderLaunchChoices() {
   setText($('bestHevc'), how(caps.bestHevc));
   setText($('bestAv1'), how(caps.bestAv1));
 
-  const redo = encoderFamily(enc) === 'av1' && !$('cfgBypass').checked && !$('cfgRetryRejected').checked ? hevcDone : 0;
-  $('redoNote').hidden = !redo;
-  if (redo) setText($('redoNote'), tn('redo_hevc', redo));
+  // AV1 converts H.265 videos too. Only those that Reforge met before are counted.
+  const av1 = encoderFamily(enc) === 'av1';
+  $('fieldForceHevc').hidden = av1;
+  $('redoNote').hidden = !av1 || $('cfgRetryRejected').checked;
+  $('redoNote').className = hevcDone ? 'note' : 'hint';
+  setText($('redoNote'), hevcDone ? tn('redo_hevc', hevcDone) : t('redo_hevc_any'));
 
   const s = latestSnap;
   const banner = $('launchBanner');

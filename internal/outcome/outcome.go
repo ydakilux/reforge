@@ -13,7 +13,7 @@ type text struct{ label, help string }
 var texts = map[string]text{
 	"not_beneficial": {i18n.N("No gain"), i18n.N("The new file was not smaller, so Reforge deleted it. The original has not changed. There is nothing to do.")},
 	"low_quality":    {i18n.N("Quality too low"), i18n.N("The new file looked less good than the minimum in Settings, so Reforge deleted it. The original has not changed. To try again, choose a higher quality and “Retry only the rejected videos”.")},
-	"already_hevc":   {i18n.N("Already H.265"), i18n.N("This video already has a modern format. There is nothing to do.")},
+	"already_hevc":   {i18n.N("Already H.265"), i18n.N("This video is already in H.265, so this run to H.265 left it as it is. To make it smaller, choose AV1.")},
 	"already_av1":    {i18n.N("Already AV1"), i18n.N("This video already has a modern format. There is nothing to do.")},
 	"dolby_vision":   {i18n.N("Dolby Vision"), i18n.N("This video has Dolby Vision colors, which a conversion would lose. Reforge leaves it as it is.")},
 

@@ -425,8 +425,8 @@ func (a *App) runSetupPhase() (setupResult, error) {
 	interactive := !a.config.NonInteractive
 	ask := interactive && !a.config.ExpressSetup
 
-	// A file that Reforge converted to H.265 is converted again when AV1 is the
-	// format now: say how many, unless the command line already decided.
+	// A video that is H.265, or that Reforge converted to it, is converted when
+	// AV1 is the format now: say how many, unless the command line already decided.
 	var countHEVC func([]string) int
 	hevcDone := 0
 	if !a.opts.EncoderExplicit && !a.opts.Bypass && !a.opts.RetryRejected {
@@ -436,7 +436,7 @@ func (a *App) runSetupPhase() (setupResult, error) {
 		if len(a.opts.Paths) > 0 && defaultCodec == "av1" {
 			hevcDone = a.countHEVC(a.opts.Paths)
 			if hevcDone > 0 && !interactive {
-				a.log.Warn(i18n.T("Videos already converted to H.265 that are converted again to AV1: %d. Use --encoder auto_hevc to leave them.", hevcDone))
+				a.log.Warn(i18n.T("Videos already in H.265 that are converted to AV1: %d. Use --encoder auto_hevc to leave them.", hevcDone))
 			}
 		}
 	}

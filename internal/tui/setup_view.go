@@ -338,9 +338,9 @@ func (m setupModel) viewStepCodec(w int) string {
 }
 
 func (m setupModel) viewStepRedoHEVC(w int) string {
-	text := i18n.T("%d of these videos are already converted to H.265. Convert them again to AV1?", m.opts.HEVCDone)
+	text := i18n.T("%d of these videos are already in H.265. Convert them to AV1?", m.opts.HEVCDone)
 	if m.opts.HEVCDone == 1 {
-		text = i18n.T("1 of these videos is already converted to H.265. Convert it again to AV1?")
+		text = i18n.T("1 of these videos is already in H.265. Convert it to AV1?")
 	}
 	return m.renderAnsweredAbove(w) + question(text, w) + choices(m.yesNoChoices(), m.yesNoAt(), w)
 }
@@ -387,8 +387,6 @@ func (m setupModel) viewStepYesNo(w int) string {
 	text := i18n.T("Compress the videos that are already H.265 again?")
 	if m.step == stepBypass {
 		text = i18n.T("Redo the videos that Reforge already handled?")
-	} else if m.activeCodecFamily() == "av1" {
-		text = i18n.T("Convert the videos that are already H.265 to AV1?")
 	}
 	return m.renderAnsweredAbove(w) + question(text, w) + choices(m.yesNoChoices(), m.yesNoAt(), w)
 }

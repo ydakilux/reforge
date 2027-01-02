@@ -51,8 +51,12 @@ func TestCountKeptHEVC(t *testing.T) {
 	add("a/hevc_rejected.mp4", 10, types.Record{Note: "not_beneficial", TargetCodec: "hevc"})
 	add("a/replaced.mp4", 99, hevc) // the file there is another one now
 	add("ab/other.mp4", 10, hevc)
+	add("b/source.mp4", 10, types.Record{Note: "already_hevc"})
+	add("b/source_av1.mp4", 10, types.Record{Note: "already_av1"})
+	add("b/mine.mp4", 10, types.Record{Note: "already_hevc"}) // took the place of its original
+	add("c/mine.avi", 10, types.Record{Output: filepath.Join(dir, "b", "mine.mp4"), TargetCodec: "hevc"})
 
-	for path, want := range map[string]int{"a": 2, "a/sub": 1, "a/one.mp4": 1, "ab": 1, "none": 0} {
+	for path, want := range map[string]int{"a": 2, "a/sub": 1, "a/one.mp4": 1, "ab": 1, "b": 1, "none": 0} {
 		got, err := CountKeptHEVC(ctx, store, []string{filepath.Join(dir, path)})
 		if err != nil || got != want {
 			t.Errorf("%s: %d (%v), want %d", path, got, err, want)

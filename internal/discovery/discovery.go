@@ -426,8 +426,8 @@ scan:
 					cfg.Log.Warn(i18n.T("Reforge could not look up %s in the history: %s. It may convert this video again.", filePath, fileutil.Reason(err)))
 				}
 				// An "already_hevc" note only means "skipped because HEVC"; it must not
-				// block a run where the user explicitly forces HEVC re-encoding (or HEVC→AV1).
-				alreadyHEVCSkip := rec != nil && rec.Note == "already_hevc" && !forceHevc
+				// block a run to AV1, or one that forces HEVC again.
+				alreadyHEVCSkip := rec != nil && rec.Note == "already_hevc" && !targetAV1 && !forceHevc
 				alreadyAV1Skip := rec != nil && rec.Note == "already_av1" && !(targetAV1 && forceAV1)
 				dolbyVisionSkip := rec != nil && rec.Note == "dolby_vision"
 				if rec != nil && (alreadyConverted(rec, driveRoot, fileHash, cfg) || alreadyHEVCSkip || alreadyAV1Skip || dolbyVisionSkip) {
@@ -602,7 +602,7 @@ func leaveAsIs(v *types.VideoInfo, targetAV1, forceHevc, forceAV1 bool) string {
 	// AV1 to HEVC would be a step back.
 	case ffmpeg.IsAV1(v.Format, v.CodecID) && (!targetAV1 || !forceAV1):
 		return "already_av1"
-	case ffmpeg.IsHEVC(v.Format, v.CodecID) && !forceHevc:
+	case ffmpeg.IsHEVC(v.Format, v.CodecID) && !targetAV1 && !forceHevc:
 		return "already_hevc"
 	}
 	return ""

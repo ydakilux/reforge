@@ -83,7 +83,7 @@ Reforge converts identical videos only once. When a run finds some, the **Live**
 - **Full comparison**: every byte of both videos is read before one leaves. **Stop** ends it, and the videos not yet removed stay.
 - **One always stays**: the first one that Reforge met, which is the one it converted. Two names of the same file (links) are not duplicates.
 - **Recycle Bin only**, as for the originals. Network drives and most USB sticks have none, so their duplicates stay in place.
-- **Not found**: duplicates on two different drives, and videos skipped for their format (already AV1 or H.265, Dolby Vision), because Reforge does not read their content.
+- **Not found**: duplicates on two different drives, and videos skipped for their format (already AV1, Dolby Vision, or H.265 when H.265 is chosen), because Reforge does not read their content.
 
 ## Settings
 

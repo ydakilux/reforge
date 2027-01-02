@@ -207,7 +207,7 @@ try { document.documentElement.dataset.theme = localStorage.getItem('theme') || 
           <div class="row"><label for="cfgJobs"><span data-i18n="lbl_parallel"></span><small data-i18n="lbl_parallel_sub"></small></label><input type="number" id="cfgJobs" min="0" max="8" value="0"></div>
           <div class="row"><label for="cfgTargetVmaf"><span data-i18n="lbl_target_vmaf"></span><small data-i18n="lbl_target_vmaf_sub"></small></label><input type="number" id="cfgTargetVmaf" min="80" max="99" step="0.5" value="95"></div>
           <div class="row"><label for="cfgMinVmaf"><span data-i18n="lbl_min_vmaf"></span><small data-i18n="lbl_min_vmaf_sub"></small></label><input type="number" id="cfgMinVmaf" min="70" max="98" step="0.5" value="92"></div>
-          <label class="row"><span data-i18n="chk_force_hevc"></span><input type="checkbox" role="switch" id="cfgForceHevc"></label>
+          <label class="row" id="fieldForceHevc"><span data-i18n="chk_force_hevc"></span><input type="checkbox" role="switch" id="cfgForceHevc"></label>
           <label class="row"><span data-i18n="chk_force_av1"></span><input type="checkbox" role="switch" id="cfgForceAv1"></label>
           <label class="row"><span data-i18n="chk_bypass"></span><input type="checkbox" role="switch" id="cfgBypass"></label>
           <label class="row"><span data-i18n="chk_retry_rejected"></span><input type="checkbox" role="switch" id="cfgRetryRejected"></label>

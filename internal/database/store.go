@@ -230,8 +230,9 @@ type Store interface {
 	SaveDuplicate(ctx context.Context, d Duplicate) error
 	GetDuplicates(ctx context.Context) ([]Duplicate, error)
 
-	// GetKeptHEVC lists the originals whose kept copy is HEVC and that were
-	// never tried with AV1: a run to AV1 converts them again.
+	// GetKeptHEVC lists the originals that are HEVC or whose kept copy is, and
+	// that were never tried with AV1: a run to AV1 converts them. It leaves out
+	// copies that took the place of their original.
 	GetKeptHEVC(ctx context.Context) ([]SourceFile, error)
 
 	Close() error

@@ -147,6 +147,17 @@ func (s *SQLiteStore) UpdateRecord(ctx context.Context, driveRoot, fileHash stri
 		}
 	}
 
+	// A skipped file was recorded without a hash of its content. Now that it has
+	// one, the old row would count it twice.
+	if rec.SourcePath != "" && !IsSkipNote(rec.Note) {
+		if _, err := tx.ExecContext(ctx, `
+			DELETE FROM conversions
+			WHERE source_path = ? AND drive_root = ? AND file_hash <> ?
+			  AND note IN ('already_hevc', 'already_av1', 'dolby_vision')`, rec.SourcePath, driveRoot, fileHash); err != nil {
+			return fmt.Errorf("replace skip record: %w", err)
+		}
+	}
+
 	if rec.RunID != 0 {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT OR REPLACE INTO run_files

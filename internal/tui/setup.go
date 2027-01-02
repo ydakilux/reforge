@@ -343,7 +343,7 @@ func (m *setupModel) nextStepAfter(s setupStep) setupStep {
 				return next
 			}
 		case stepForceHevc:
-			if m.opts.NeedForceHevc && !m.answers.RetryRejected {
+			if m.opts.NeedForceHevc && !m.answers.RetryRejected && m.activeCodecFamily() != "av1" {
 				return next
 			}
 		case stepParallelJobs:

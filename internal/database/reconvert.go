@@ -20,7 +20,8 @@ type SourceFile struct {
 func (s *SQLiteStore) GetKeptHEVC(ctx context.Context) ([]SourceFile, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT source_path, original_size FROM conversions AS c
-		WHERE `+keptHEVCCond+` AND output_path IS NOT NULL AND source_path IS NOT NULL
+		WHERE (note = 'already_hevc' OR `+keptHEVCCond+` AND output_path IS NOT NULL) AND source_path IS NOT NULL
+		  AND source_path NOT IN (SELECT output_path FROM conversions WHERE output_path IS NOT NULL)
 		  AND NOT EXISTS (
 			SELECT 1 FROM run_files AS r
 			WHERE r.file_hash = c.file_hash AND r.drive_root = c.drive_root AND r.target_codec = 'av1' AND r.error IS NULL)`)

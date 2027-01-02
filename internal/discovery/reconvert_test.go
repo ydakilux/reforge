@@ -56,11 +56,35 @@ func TestProduce_ReconvertsOnlyToBetterCodec(t *testing.T) {
 	}
 }
 
+// A video that arrives in HEVC follows the same rule: a run to AV1 converts it,
+// once, also when a run to HEVC skipped it before.
+func TestProduce_ConvertsHEVCSourceToAV1(t *testing.T) {
+	for _, skippedBefore := range []bool{false, true} {
+		e := newProduceEnv(t)
+		if skippedBefore && len(e.produceFor(t, false, false, encoder.CodecHEVC)) != 0 {
+			t.Fatal("a run to HEVC converted an HEVC video")
+		}
+		if jobs := e.produceFor(t, false, false, encoder.CodecAV1); len(jobs) != 1 {
+			t.Fatalf("skipped before %t: %d jobs, want 1", skippedBefore, len(jobs))
+		}
+		e.seed(t, types.Record{Note: "not_beneficial", ConvertedSize: 30, TargetCodec: "av1"})
+		stats, err := e.store.GetStats(t.Context(), "")
+		if err != nil || stats.TotalFiles != 1 || stats.NotBeneficial != 1 {
+			t.Errorf("skipped before %t: one video must have one record: %+v, %v", skippedBefore, stats, err)
+		}
+		for _, target := range []encoder.CodecFamily{encoder.CodecAV1, encoder.CodecHEVC} {
+			if jobs := e.produceFor(t, false, false, target); len(jobs) != 0 {
+				t.Errorf("rejected in AV1, then %s: %d jobs, want 0", target, len(jobs))
+			}
+		}
+	}
+}
+
 // Skipping a source must not erase the record of its kept output either.
 func TestProduce_SkipKeepsRecordOfOutput(t *testing.T) {
 	e := newProduceEnv(t) // the test source is HEVC
 	e.seed(t, types.Record{Output: "/out/movie.mkv", ConvertedSize: 9, TargetCodec: "hevc"})
-	if jobs := e.produceFor(t, false, false, encoder.CodecAV1); len(jobs) != 0 {
+	if jobs := e.produceFor(t, false, false, encoder.CodecHEVC); len(jobs) != 0 {
 		t.Fatalf("got %d jobs, want 0 (HEVC source, not forced)", len(jobs))
 	}
 	if rec := e.record(t); rec.Output != "/out/movie.mkv" {

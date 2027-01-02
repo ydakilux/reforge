@@ -75,7 +75,7 @@ func main() {
 		dryRun         = flag.Bool("dry-run", false, "Dry run mode")
 		bypassFlag     = flag.Bool("bypass", false, "Re-convert files already in the database (bypass DB check)")
 		retryFlag      = flag.Bool("retry-rejected", false, "Convert only the files that an earlier run rejected (not beneficial or low quality); takes precedence over --bypass")
-		forceHevcFlag  = flag.Bool("force-hevc", false, "Re-compress files that are already H.265/HEVC")
+		forceHevcFlag  = flag.Bool("force-hevc", false, "Re-compress files that are already H.265/HEVC to HEVC (AV1 always converts them)")
 		forceAV1Flag   = flag.Bool("force-av1", false, "Re-compress files that are already AV1 (when targeting AV1)")
 		sameDrive      = flag.Bool("same-drive", false, "Write output to the same drive as the source (skip drive prompt)")
 		encoderFlag    = flag.String("encoder", "auto", "Video encoder (auto: best format for this PC, auto_hevc, auto_av1, hevc_nvenc, hevc_amf, hevc_qsv, libx265, av1_nvenc, av1_amf, av1_qsv, libsvtav1)")

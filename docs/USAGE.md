@@ -31,7 +31,7 @@ Every button in the terminal can be clicked, or touched if your terminal passes 
 By default (**Express Mode**), Reforge uses your saved settings and asks only for what is missing: the folder and the output drive. Set `express_setup` to `false` in [`reforge.json`](CONFIGURATION.md) to choose the codec, the quality, the parallel jobs and the points below at each start.
 
 1. **Force re-conversion?** `N` skips the files that were already processed. `Y` processes everything again. `R` tries again only the files that an earlier run rejected, see [Retrying rejected files](TROUBLESHOOTING.md#retrying-rejected-files).
-2. **Test files that are already HEVC?** `N` skips them, `Y` compresses them again.
+2. **Compress the videos that are already H.265 again?** `N` skips them, `Y` compresses them again. Not asked with AV1, which always converts them.
 3. **Output drive**: the drive of the source, or another one.
 
 `--non-interactive` asks nothing at all.
@@ -104,7 +104,9 @@ In MP4 files, audio that MP4 cannot hold (such as DTS or TrueHD) is converted to
 ## What is skipped, kept or rejected
 
 - **Already processed**: every result is saved in `conversions.db`, by content. A file that you rename, or move on the same drive, is still recognised, and identical files are converted once per run.
-- **Already HEVC or AV1**: skipped, unless you add `--force-hevc` or `--force-av1`.
+- **Already HEVC**: converted if AV1 is chosen, skipped if HEVC is chosen, unless you add `--force-hevc`.
+- **Already AV1**: skipped, unless you add `--force-av1` to a run to AV1.
+- **Converted file that took the place of its original**: skipped, whatever its format, unless you add `--bypass`.
 - **Converted to HEVC earlier, AV1 chosen now**: converted again from the original, because AV1 is smaller. Both converted files are kept. The reverse is skipped.
 - **Dolby Vision**: skipped, because a conversion would lose its dynamic metadata.
 - **Not smaller** (`not_beneficial`) or **below the quality floor** (`low_quality`): the new file is deleted, the original stays.
@@ -130,7 +132,7 @@ reforge.exe [flags] <directory>
 | `--film-grain` | *(config)* | SVT-AV1 film grain synthesis level `0–50` (`0` = off, `6` = light cinema, `10` = strong) |
 | `--bypass` | `false` | Re-convert files already recorded in the cache database |
 | `--retry-rejected` | `false` | Convert only the files that an earlier run rejected (`not_beneficial` or `low_quality`), and leave all others alone. Takes precedence over `--bypass` |
-| `--force-hevc` | `false` | Re-compress files that are already H.265/HEVC (when targeting HEVC or AV1) |
+| `--force-hevc` | `false` | Re-compress files that are already H.265/HEVC to HEVC. AV1 converts them anyway |
 | `--force-av1` | `false` | Re-compress files that are already AV1 (when targeting AV1) |
 | `--same-drive` | `false` | Write output to the same drive as source (skips drive prompt) |
 | `--jobs` | `0` | Parallel conversion jobs; `0` uses benchmark recommendation |

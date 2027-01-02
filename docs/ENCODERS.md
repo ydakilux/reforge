@@ -18,7 +18,7 @@ The results are saved. Reforge tests again by itself after 30 days, or when the 
 With `auto`, the default, Reforge converts to **AV1 if your graphics card makes AV1**, because the files are smaller, and to **H.265** otherwise. AV1 on the processor works too, but it is slow, so it is never chosen for you.
 
 - A format that you saved stays: `auto` is the entry **Best format for this PC** in the **Settings** of the web page. Until version 0.19, the terminal offered to save the encoder it had found. If you accepted, or saved other settings in the web page during a conversion, your file holds a fixed encoder such as `hevc_nvenc`: choose **Best format for this PC** once.
-- Videos that you converted to H.265 earlier are converted again to AV1, from the original, if it is still in place. The web page shows how many before you start, and the terminal asks. With `--non-interactive`, only a message says so: use `--encoder auto_hevc` to stay with H.265.
+- Videos that are already in H.265 are converted to AV1 too. If you converted a video to H.265 earlier, the original is used, if it is still in place. As always, the new file is kept only if it is smaller and good enough. Before you start, the web page shows how many of them Reforge knows from earlier runs, and the terminal asks; others are found during the run. With `--non-interactive`, only a message says so: use `--encoder auto_hevc` to stay with H.265.
 
 To choose yourself, use `--encoder` or `video_encoder` in [`reforge.json`](CONFIGURATION.md).
 
