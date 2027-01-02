@@ -213,6 +213,9 @@ type Store interface {
 	// KnownHash returns the hash saved for path, or "" when the file is new or
 	// its stamp differs. partial tells partial hashes from full ones.
 	KnownHash(ctx context.Context, path string, partial bool, stamp fileutil.Stamp) (string, error)
+	// RecordedHash returns the hash under which the history has the file at path
+	// with this size, or "". It finds the record without reading the file.
+	RecordedHash(ctx context.Context, path string, size int64) (string, error)
 	SaveHash(ctx context.Context, path string, partial bool, stamp fileutil.Stamp, fileHash string) error
 	// MoveOutput records that the converted copy of a file was moved.
 	MoveOutput(ctx context.Context, driveRoot, fileHash, from, to string) error
@@ -221,6 +224,16 @@ type Store interface {
 	// videos of the user, and IsOwnOutput looks for it.
 	AddOwnOutput(ctx context.Context, fileHash string) error
 	IsOwnOutput(ctx context.Context, fileHash string) (bool, error)
+
+	// SaveDuplicate remembers that two files have the same content. FoundAt is
+	// set to now.
+	SaveDuplicate(ctx context.Context, d Duplicate) error
+	GetDuplicates(ctx context.Context) ([]Duplicate, error)
+
+	// GetKeptHEVC lists the originals that are HEVC or whose kept copy is, and
+	// that were never tried with AV1: a run to AV1 converts them. It leaves out
+	// copies that took the place of their original.
+	GetKeptHEVC(ctx context.Context) ([]SourceFile, error)
 
 	Close() error
 	GetStats(ctx context.Context, driveRoot string) (*Stats, error)

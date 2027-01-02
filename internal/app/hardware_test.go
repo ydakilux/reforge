@@ -239,6 +239,29 @@ func TestOldCacheIsTestedOnce(t *testing.T) {
 	}
 }
 
+func TestAutoChoosesTheFormatOfTheCard(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin:/bin")
+	tests := []struct{ setting, works, want string }{
+		{"auto", "hevc_nvenc av1_nvenc", "av1_nvenc"},
+		{"auto", "hevc_nvenc", "hevc_nvenc"},
+		{"auto", "", "libx265"},
+		{"auto_hevc", "hevc_nvenc av1_nvenc", "hevc_nvenc"},
+		{"auto_av1", "hevc_nvenc", "libsvtav1"},
+		{"hevc_nvenc", "hevc_nvenc av1_nvenc", "hevc_nvenc"}, // a saved choice stays
+	}
+	for _, tt := range tests {
+		pc := newFakePC(t)
+		pc.become("8", "10de:2d18=1", tt.works)
+		if got := pc.start(tt.setting, false).config.VideoEncoder; got != tt.want {
+			t.Errorf("%s with %q: %s, want %s", tt.setting, tt.works, got, tt.want)
+		}
+		hevc, av1 := probeBestEncoders(pc.ffmpeg, pc.cfgPath, pc.info, logrus.New())
+		if got := resolveEncoder(tt.setting, hevc, av1); got != tt.want {
+			t.Errorf("web run, %s with %q: %s, want %s", tt.setting, tt.works, got, tt.want)
+		}
+	}
+}
+
 func TestFailedSpeedTest(t *testing.T) {
 	t.Setenv("PATH", "/usr/bin:/bin")
 	const both = "10de:2d18=1 1002:150e=1"
@@ -253,6 +276,7 @@ func TestFailedSpeedTest(t *testing.T) {
 		{"next card, AV1", "auto_av1", false, "av1_nvenc av1_amf", []string{"av1_nvenc"}, "av1_amf"},
 		{"next card, saved encoder", "hevc_nvenc", false, "hevc_nvenc hevc_amf", []string{"hevc_nvenc"}, "hevc_amf"},
 		{"both cards fail", "auto", false, "hevc_nvenc hevc_amf", []string{"hevc_nvenc", "hevc_amf"}, "libx265"},
+		{"best format", "auto", false, "av1_nvenc hevc_nvenc", []string{"av1_nvenc"}, "hevc_nvenc"},
 		{"only card", "auto_av1", false, "av1_nvenc", []string{"av1_nvenc"}, "libsvtav1"},
 		{"--encoder", "hevc_nvenc", true, "hevc_nvenc hevc_amf", []string{"hevc_nvenc"}, "libx265"},
 	}
@@ -280,6 +304,9 @@ func TestFailedSpeedTest(t *testing.T) {
 			switch tt.enc {
 			case "auto":
 				want = "hevc_nvenc"
+				if strings.Contains(tt.works, "av1") {
+					want = "av1_nvenc"
+				}
 			case "auto_av1":
 				want = "av1_nvenc"
 			}
@@ -336,9 +363,22 @@ func TestWebRunNoticesChange(t *testing.T) {
 
 	pc.encodes()
 	b.refreshHardware()
-	b.refreshParallel(nvenc)
+	b.refreshParallel(t.Context(), nvenc, 3)
 	if n := pc.encodes(); n != 0 {
-		t.Fatalf("nothing changed and nothing was measured, but %d encodes ran", n)
+		t.Fatalf("the settings say how many files at once, but %d encodes ran", n)
+	}
+	b.hub = webui.NewHub("test", "serve")
+	b.refreshParallel(t.Context(), nvenc, 1)
+	first := pc.info.StampFor("hevc_nvenc")
+	if got := loadBenchmarkCache(pc.cfgPath).ParallelResults[key]; !first.Matches(got.Hardware) {
+		t.Errorf("the card was not measured before the first conversion: %+v", got.Hardware)
+	}
+	if !b.hub.Snapshot().Measuring {
+		t.Error("the page does not say that the card is measured")
+	}
+	b.hub.BeginRun(webui.RunMeta{}, nil)
+	if snap := b.hub.Snapshot(); snap.Measuring || snap.State != webui.StateRunning {
+		t.Errorf("after the measurement: measuring %v, state %s", snap.Measuring, snap.State)
 	}
 
 	stamp := pc.info.StampFor("hevc_nvenc")
@@ -352,14 +392,14 @@ func TestWebRunNoticesChange(t *testing.T) {
 	if b.bestAV1 != "av1_nvenc" {
 		t.Errorf("best AV1 encoder after the driver update: %s, want av1_nvenc", b.bestAV1)
 	}
-	b.refreshParallel(nvenc)
+	b.refreshParallel(t.Context(), nvenc, 1)
 	want := pc.info.StampFor("hevc_nvenc")
 	if got := loadBenchmarkCache(pc.cfgPath).ParallelResults[key]; !want.Matches(got.Hardware) {
 		t.Errorf("parallel jobs were not measured again: %+v", got.Hardware)
 	}
 	pc.encodes()
 	b.refreshHardware()
-	b.refreshParallel(nvenc)
+	b.refreshParallel(t.Context(), nvenc, 1)
 	if n := pc.encodes(); n != 0 {
 		t.Errorf("%d encodes ran again without a change", n)
 	}

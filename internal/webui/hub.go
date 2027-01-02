@@ -4,7 +4,10 @@
 package webui
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,6 +15,7 @@ import (
 	"github.com/ydakilux/reforge/internal/database"
 	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/i18n"
+	"github.com/ydakilux/reforge/internal/outcome"
 	"github.com/ydakilux/reforge/internal/progress"
 	"github.com/ydakilux/reforge/internal/tui"
 	"github.com/ydakilux/reforge/internal/types"
@@ -33,6 +37,7 @@ type QueueFileItem struct {
 	Detail    string `json:"detail,omitempty"`
 	Pct       int    `json:"pct,omitempty"`
 	Stage     string `json:"stage,omitempty"`
+	SameAs    string `json:"sameAs,omitempty"` // path of the video with the same content
 }
 
 // QueuedBatch represents a follow-up conversion batch queued while a run is active.
@@ -91,6 +96,8 @@ type JobSnapshot struct {
 	Pct         int    `json:"pct"`
 	ElapsedText string `json:"elapsedText"`
 	ETAText     string `json:"etaText"`
+	ElapsedSecs int64  `json:"elapsedSecs"`
+	ETASecs     int64  `json:"etaSecs"` // 0 while unknown
 }
 
 // LiveStats mirrors types.Stats in JSON-friendly form for the live run.
@@ -125,7 +132,12 @@ type Snapshot struct {
 	Language      string                       `json:"language"`
 	Mode          string                       `json:"mode"` // "companion" or "serve"
 	State         RunState                     `json:"state"`
+	Measuring     bool                         `json:"measuring"` // the graphics card is measured before the run
+	Check         types.Check                  `json:"check"`
+	Preparing     bool                         `json:"preparing"`  // a web run is about to start
+	WaitingFor    string                       `json:"waitingFor"` // the folder that it waits for
 	CanControl    bool                         `json:"canControl"`
+	CanStop       bool                         `json:"canStop"`
 	CanStartRun   bool                         `json:"canStartRun"`
 	Activity      activity.Status              `json:"activity"`
 	RunMeta       RunMeta                      `json:"runMeta"`
@@ -133,6 +145,7 @@ type Snapshot struct {
 	ElapsedSecs   int64                        `json:"elapsedSecs"`
 	ElapsedText   string                       `json:"elapsedText"`
 	GlobalETAText string                       `json:"globalEtaText"`
+	ETASecs       int64                        `json:"etaSecs"` // 0 while unknown
 	TotalFiles    int                          `json:"totalFiles"`
 	DoneFiles     int                          `json:"doneFiles"`
 	TotalBytes    int64                        `json:"totalBytes"`
@@ -140,6 +153,7 @@ type Snapshot struct {
 	Jobs          []JobSnapshot                `json:"jobs"`
 	QueueCount    int                          `json:"queueCount"`
 	QueueBytes    int64                        `json:"queueBytes"`
+	NotConverted  map[string]int               `json:"notConverted"` // number of files by status, see QueueFileItem.notConverted
 	QueueFiles    []QueueFileItem              `json:"queueFiles"`
 	QueuedBatches []QueuedBatch                `json:"queuedBatches"`
 	Concurrency   []database.ConcurrencySample `json:"concurrency"`
@@ -179,6 +193,10 @@ type Hub struct {
 	caps         CapabilitiesInfo
 	activity     activity.Status
 	manualPaused bool
+	measuring    bool
+	check        types.Check
+	preparing    bool
+	waitingFor   string
 	stats        *types.Stats
 
 	timerStart    time.Time
@@ -330,22 +348,52 @@ func (h *Hub) SetActivityStatus(st activity.Status) {
 	h.notifySubscribers()
 }
 
+// BeginPreparing shows that a run is about to start, or that it waits for a
+// folder whose drive is not there yet. BeginRun ends it.
+func (h *Hub) BeginPreparing(waitingFor string) {
+	h.mu.Lock()
+	h.resetRunLocked(RunMeta{}, nil, time.Now())
+	h.state = StateSetup
+	h.preparing, h.waitingFor = true, waitingFor
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
+// BeginMeasuring shows that the graphics card is measured before the next run.
+// BeginRun ends it.
+func (h *Hub) BeginMeasuring() {
+	h.mu.Lock()
+	h.resetRunLocked(RunMeta{}, nil, time.Now())
+	h.state = StateSetup
+	h.measuring = true
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
 // BeginRun resets per-run counters and marks a new conversion run as active.
 func (h *Hub) BeginRun(meta RunMeta, stats *types.Stats) {
 	h.mu.Lock()
-	h.meta = meta
-	h.stats = stats
-	h.manualPaused = false
 	now := time.Now()
-	h.timerStart = now
-	h.timerStopped = time.Time{}
+	h.resetRunLocked(meta, stats, now)
 	if h.activity.Effective == "auto_paused" {
 		h.state = StatePaused
 		h.pauses = []pauseInterval{{from: now}}
 	} else {
 		h.state = StateRunning
-		h.pauses = nil
 	}
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
+func (h *Hub) resetRunLocked(meta RunMeta, stats *types.Stats, now time.Time) {
+	h.meta = meta
+	h.stats = stats
+	h.measuring, h.preparing, h.waitingFor = false, false, ""
+	h.check = types.Check{}
+	h.manualPaused = false
+	h.timerStart = now
+	h.timerStopped = time.Time{}
+	h.pauses = nil
 	h.totalFiles = 0
 	h.doneFiles = 0
 	h.totalBytes = 0
@@ -355,8 +403,6 @@ func (h *Hub) BeginRun(meta RunMeta, stats *types.Stats) {
 	h.jobIndex = make(map[uint64]*liveJob)
 	h.fileQueue = nil
 	h.concurrencyHistory = nil
-	h.mu.Unlock()
-	h.notifySubscribers()
 }
 
 // SetFileQueue initializes the ordered per-file waiting list (FileNum 1..N) for the active run.
@@ -395,6 +441,15 @@ func (h *Hub) UpdateFileStatus(fileNum int, status, detail string, heightP int) 
 	h.notifySubscribers()
 }
 
+// SetSameAs tells which video has the same content as FileNum (1-based).
+func (h *Hub) SetSameAs(fileNum int, path string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if fileNum >= 1 && fileNum <= len(h.fileQueue) {
+		h.fileQueue[fileNum-1].SameAs = path
+	}
+}
+
 // AllWaitingFiles returns every file in the current run that is currently
 // active or still waiting ("active", "pending", "analyzing", or "ready").
 func (h *Hub) AllWaitingFiles() []QueueFileItem {
@@ -408,6 +463,47 @@ func (h *Hub) AllWaitingFiles() []QueueFileItem {
 	}
 	return out
 }
+
+// notConverted tells whether the file is done and its original stays. A file
+// whose conversion was stopped has no result.
+func (it QueueFileItem) notConverted() bool {
+	return it.Status == "skipped" || (it.Status == "discard" || it.Status == "error") && it.Detail != ""
+}
+
+// FileGroup is the files that were not converted for one reason.
+type FileGroup struct {
+	Status string          `json:"status"` // "skipped", "discard" or "error"
+	Label  string          `json:"label"`
+	Help   string          `json:"help"`
+	Files  []QueueFileItem `json:"files"`
+}
+
+// NotConverted returns the files of the run that were not converted, by reason:
+// first the failures, then the rejected and the skipped ones.
+func (h *Hub) NotConverted() []FileGroup {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	groups, at := []FileGroup{}, map[string]int{}
+	for _, it := range h.fileQueue {
+		if !it.notConverted() {
+			continue
+		}
+		code := outcome.Code(it.Detail)
+		i, known := at[it.Status+code]
+		if !known {
+			i = len(groups)
+			at[it.Status+code] = i
+			groups = append(groups, FileGroup{Status: it.Status, Label: outcome.Label(code), Help: outcome.Help(code)})
+		}
+		groups[i].Files = append(groups[i].Files, it)
+	}
+	slices.SortStableFunc(groups, func(a, b FileGroup) int {
+		return cmp.Or(strings.Compare(groupOrder[a.Status], groupOrder[b.Status]), len(b.Files)-len(a.Files))
+	})
+	return groups
+}
+
+var groupOrder = map[string]string{"error": "1", "discard": "2", "skipped": "3"}
 
 func isWaitingFileStatus(st string) bool {
 	return st == "pending" || st == "analyzing" || st == "ready"
@@ -700,6 +796,14 @@ func (h *Hub) OnFileFinished(sizeBytes int64) {
 	h.notifySubscribers()
 }
 
+// OnCheck shows what happens before the conversions.
+func (h *Hub) OnCheck(c types.Check) {
+	h.mu.Lock()
+	h.check = c
+	h.mu.Unlock()
+	h.notifySubscribers()
+}
+
 // OnFileSkipped takes a file that needs no encoding out of the progress.
 func (h *Hub) OnFileSkipped(sizeBytes int64) {
 	h.mu.Lock()
@@ -777,11 +881,12 @@ func (h *Hub) OnJobStage(id uint64, stage string, resetStart bool) {
 	h.notifySubscribers()
 }
 
-func (h *Hub) OnJobComplete(id uint64, summary string, kind string) {
+func (h *Hub) OnJobComplete(id uint64, result, summary, kind string) {
 	h.mu.Lock()
 	if lj, ok := h.jobIndex[id]; ok {
 		if lj.fileNum >= 1 && lj.fileNum <= len(h.fileQueue) {
 			h.fileQueue[lj.fileNum-1].Status = kind
+			h.fileQueue[lj.fileNum-1].Detail = result
 		}
 		delete(h.jobIndex, id)
 		for i, item := range h.jobs {
@@ -892,6 +997,8 @@ func (h *Hub) activeDurationLocked(from, to time.Time) time.Duration {
 func (h *Hub) Snapshot() Snapshot {
 	h.mu.RLock()
 	state := h.state
+	measuring := h.measuring
+	check, preparing, waitingFor := h.check, h.preparing, h.waitingFor
 	meta := h.meta
 	caps := h.caps
 	act := h.activity
@@ -916,9 +1023,11 @@ func (h *Hub) Snapshot() Snapshot {
 	for _, j := range h.jobs {
 		jElapsed := h.activeDurationLocked(j.startedAt, now)
 		etaTxt := "—"
+		var etaSecs int64
 		if j.pct > 0 && jElapsed > 0 {
 			rem := time.Duration(float64(jElapsed) * float64(100-j.pct) / float64(j.pct))
 			etaTxt = "~" + fmtShortDuration(rem.Round(time.Second))
+			etaSecs = int64(rem.Seconds())
 		}
 		active = append(active, progress.Job{Pct: j.pct, Elapsed: jElapsed})
 		jobsOut = append(jobsOut, JobSnapshot{
@@ -931,10 +1040,15 @@ func (h *Hub) Snapshot() Snapshot {
 			Pct:         j.pct,
 			ElapsedText: fmtShortDuration(jElapsed.Round(time.Second)),
 			ETAText:     etaTxt,
+			ElapsedSecs: int64(jElapsed.Seconds()),
+			ETASecs:     etaSecs,
 		})
 	}
 
-	var globalETA string
+	var (
+		globalETA     string
+		globalETASecs int64
+	)
 	if (state == StateRunning || state == StatePaused) && totalFiles > 0 && !h.firstJobStart.IsZero() {
 		run := progress.Run{
 			Elapsed:    h.activeDurationLocked(h.firstJobStart, now),
@@ -946,6 +1060,7 @@ func (h *Hub) Snapshot() Snapshot {
 		}
 		if rem, ok := progress.Remaining(run); ok && rem > 0 {
 			globalETA = "~" + fmtShortDuration(rem.Round(time.Second))
+			globalETASecs = int64(rem.Seconds())
 		}
 	}
 
@@ -954,8 +1069,12 @@ func (h *Hub) Snapshot() Snapshot {
 		queueBytes int64
 		queueFiles []QueueFileItem
 	)
+	notConverted := map[string]int{}
 	for _, it := range h.fileQueue {
 		isWaiting := isWaitingFileStatus(it.Status)
+		if it.notConverted() {
+			notConverted[it.Status]++
+		}
 		if isWaiting {
 			queueCount++
 			queueBytes += it.SizeBytes
@@ -976,6 +1095,7 @@ func (h *Hub) Snapshot() Snapshot {
 	copy(concCopy, h.concurrencyHistory)
 	version := h.version
 	mode := h.mode
+	hasBatch := h.currentBatch != nil
 	h.mu.RUnlock()
 
 	var ls LiveStats
@@ -1013,7 +1133,12 @@ func (h *Hub) Snapshot() Snapshot {
 		Language:      i18n.Current(),
 		Mode:          mode,
 		State:         state,
+		Measuring:     measuring,
+		Check:         check,
+		Preparing:     preparing,
+		WaitingFor:    waitingFor,
 		CanControl:    canControl,
+		CanStop:       canControl || hasCtrl && state == StateSetup && hasBatch,
 		CanStartRun:   canStart,
 		Activity:      act,
 		RunMeta:       meta,
@@ -1021,6 +1146,7 @@ func (h *Hub) Snapshot() Snapshot {
 		ElapsedSecs:   int64(elapsedRounded.Seconds()),
 		ElapsedText:   fileutil.FmtElapsed(elapsedRounded),
 		GlobalETAText: globalETA,
+		ETASecs:       globalETASecs,
 		TotalFiles:    totalFiles,
 		DoneFiles:     doneFiles,
 		TotalBytes:    totalBytes,
@@ -1028,6 +1154,7 @@ func (h *Hub) Snapshot() Snapshot {
 		Jobs:          jobsOut,
 		QueueCount:    queueCount,
 		QueueBytes:    queueBytes,
+		NotConverted:  notConverted,
 		QueueFiles:    queueFiles,
 		QueuedBatches: batchesCopy,
 		Concurrency:   concCopy,

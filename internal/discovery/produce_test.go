@@ -96,7 +96,10 @@ func (e *produceEnv) produceFor(t *testing.T, bypass, forceHevc bool, target enc
 // produceWith completes cfg with the settings of the test environment.
 func (e *produceEnv) produceWith(t *testing.T, bypass, forceHevc bool, cfg discovery.ProducerConfig) []types.Job {
 	t.Helper()
-	cfg.Config = &types.Config{UsePartialHash: true, FFprobePath: e.probe}
+	if cfg.Config == nil {
+		cfg.Config = &types.Config{UsePartialHash: true}
+	}
+	cfg.Config.FFprobePath = e.probe
 	cfg.DB, cfg.Stats, cfg.Log = e.store, e.stats, newTestLogger()
 	pipe := pipeline.NewPipeline(context.Background(), 1, 4)
 	var (
@@ -123,7 +126,14 @@ func (e *produceEnv) produceWith(t *testing.T, bypass, forceHevc bool, cfg disco
 
 func (e *produceEnv) record(t *testing.T) *types.Record {
 	t.Helper()
-	rec, err := e.store.GetRecord(context.Background(), e.driveRoot, e.hash)
+	key, err := e.store.RecordedHash(context.Background(), e.file, 18)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if key == "" {
+		key = e.hash
+	}
+	rec, err := e.store.GetRecord(context.Background(), e.driveRoot, key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,5 +210,46 @@ func TestProduce_BypassIgnoresRecords(t *testing.T) {
 	e2.seed(t, types.Record{Output: "/out/movie.mkv", ConvertedSize: 9})
 	if jobs := e2.produce(t, true, true); len(jobs) != 1 {
 		t.Fatalf("bypass+force: got %d jobs, want 1", len(jobs))
+	}
+}
+
+// Reading the content of a video from a slow network drive takes minutes: its
+// format comes first, and a video that needs no conversion is not hashed.
+func TestProduce_HashOnlyForVideosToConvert(t *testing.T) {
+	e := newProduceEnv(t)
+	var checks []types.Check
+	run := func(forceHevc bool) []types.Job {
+		checks = nil
+		return e.produceWith(t, false, forceHevc, discovery.ProducerConfig{
+			Config:      &types.Config{},
+			TargetCodec: encoder.CodecHEVC,
+			OnCheck:     func(c types.Check) { checks = append(checks, c) },
+		})
+	}
+	for range 2 {
+		if jobs := run(false); len(jobs) != 0 {
+			t.Fatalf("%d jobs for a video that is already HEVC", len(jobs))
+		}
+	}
+	key, err := e.store.RecordedHash(t.Context(), e.file, 18)
+	if err != nil || key == "" || key == e.hash {
+		t.Errorf("recorded as %q, %v", key, err)
+	}
+	stats, err := e.store.GetStats(t.Context(), "")
+	if err != nil || stats.AlreadyHEVC != 1 {
+		t.Errorf("two runs must keep one record: %+v, %v", stats, err)
+	}
+	if e.stats.SkipReasons["already_hevc"] != 2 {
+		t.Errorf("skipped: %v", e.stats.SkipReasons)
+	}
+	if len(checks) != 2 || checks[0].Total != 1 || checks[0].Name != "movie.mkv" || checks[1] != (types.Check{}) {
+		t.Errorf("checks: %+v", checks)
+	}
+	full, err := fileutil.GetFileHash(e.file, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jobs := run(true); len(jobs) != 1 || jobs[0].FileHash != full {
+		t.Errorf("a video to convert must have its full hash: %+v", jobs)
 	}
 }

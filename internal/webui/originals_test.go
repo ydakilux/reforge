@@ -65,6 +65,11 @@ func TestMovingOriginalsNeedsThePIN(t *testing.T) {
 			t.Errorf("%s: status %d, want %d", tc.name, got, tc.want)
 		}
 	}
+	for token, want := range map[string]int{"": http.StatusUnauthorized, "1234": http.StatusOK} {
+		if got := call("POST", "/api/duplicates/trash", trash, phone, pc, token, ""); got != want {
+			t.Errorf("duplicates with PIN %q: status %d, want %d", token, got, want)
+		}
+	}
 	if got := call("GET", "/api/originals/trash", "", phone, pc, "1234", ""); got != http.StatusMethodNotAllowed {
 		t.Errorf("GET: status %d", got)
 	}

@@ -9,6 +9,7 @@ import (
 
 	"github.com/ydakilux/reforge/internal/activity"
 	"github.com/ydakilux/reforge/internal/ffmpeg"
+	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/pipeline"
 	"github.com/ydakilux/reforge/internal/tui"
 	"github.com/ydakilux/reforge/internal/types"
@@ -163,16 +164,16 @@ func (b *activityBridge) cycle() {
 func activityBadge(st activity.Status) string {
 	switch st.Mode {
 	case activity.ModeOff:
-		return "100%"
+		return i18n.T("full speed")
 	case activity.ModePause:
 		if st.Effective == "auto_paused" {
-			return "auto-pause ⏸"
+			return i18n.T("paused now")
 		}
-		return "auto-pause"
+		return i18n.T("pause")
 	default:
 		if st.Effective == "eco_throttled" {
-			return "eco 🌙"
+			return i18n.T("slowed now")
 		}
-		return "eco"
+		return i18n.T("go slower")
 	}
 }

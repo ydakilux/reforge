@@ -170,6 +170,24 @@ func sweepParallel(ctx context.Context, ffmpegExe, refPath string, enc encoder.E
 	return res, nil
 }
 
+// resolveEncoder returns the encoder that a setting stands for on this computer.
+// "auto" also chooses the format: AV1 makes the smallest files, but only a
+// graphics card converts to it fast enough, so without one it is HEVC.
+func resolveEncoder(setting, bestHEVC, bestAV1 string) string {
+	switch setting {
+	case "", "auto":
+		if bestAV1 != "" && bestAV1 != "libsvtav1" {
+			return bestAV1
+		}
+		return bestHEVC
+	case "auto_hevc":
+		return bestHEVC
+	case "auto_av1":
+		return bestAV1
+	}
+	return setting
+}
+
 func webCapabilities(bestHEVC, bestAV1 string, caps quality.Capabilities) webui.CapabilitiesInfo {
 	return webui.CapabilitiesInfo{
 		BestHEVC: bestHEVC,
@@ -191,8 +209,9 @@ type machineInfo struct {
 // machine holds the latest machineInfo. Every batch started through the Web UI
 // shares it, so that a change is noticed once and not again by each batch.
 type machine struct {
-	mu   sync.Mutex
-	info machineInfo
+	mu       sync.Mutex
+	info     machineInfo
+	measured map[string]bool // encoders measured by refreshParallel
 }
 
 func newMachine(info machineInfo) *machine { return &machine{info: info} }
@@ -207,6 +226,22 @@ func (m *machine) set(info machineInfo) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.info = info
+	m.measured = nil
+}
+
+// firstMeasurement reports whether the encoder was not yet measured since the
+// start or the last hardware change, and records that it is now.
+func (m *machine) firstMeasurement(encName string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.measured[encName] {
+		return false
+	}
+	if m.measured == nil {
+		m.measured = make(map[string]bool)
+	}
+	m.measured[encName] = true
+	return true
 }
 
 // refreshHardware detects the encoders again if the hardware changed since the
@@ -239,15 +274,26 @@ func (b *batchRunner) prepare(cache *benchmark.BenchmarkCache, enc encoder.Encod
 	return works
 }
 
-// refreshParallel measures the number of parallel jobs again if the saved
-// measurement no longer fits. A computer that was never measured is left alone:
-// the PC Advisor does that on request.
-func (b *batchRunner) refreshParallel(enc encoder.Encoder) {
+// refreshParallel measures how many files the graphics card converts at once if
+// there is no saved result for this encoder and hardware. A number of files in
+// the settings (jobs) is used instead of a first measurement.
+func (b *batchRunner) refreshParallel(ctx context.Context, enc encoder.Encoder, jobs int) {
 	cache := loadBenchmarkCache(b.cfgPath)
-	if encoder.IsCPU(enc) || !measuredElsewhere(cache, enc.Name(), b.hardware.StampFor(enc.Name())) {
+	key := benchmark.ParallelCacheKey(enc.Name())
+	if encoder.IsCPU(enc) || benchmark.IsParallelCacheValid(cache, key, b.hardware.StampFor(enc.Name())) {
 		return
 	}
-	b.notify(i18n.T("Testing GPU parallelism again for %s (about 20 seconds)…", enc.Name()))
+	if _, measured := cache.ParallelResults[key]; !measured && jobs > 1 {
+		return
+	}
+	// A card that cannot be measured must not delay every batch.
+	if !b.machine.firstMeasurement(enc.Name()) {
+		return
+	}
+	if b.hub != nil {
+		b.hub.BeginMeasuring()
+	}
+	b.notify(i18n.T("Measuring how many files %s converts at once (about 20 seconds)…", enc.Name()))
 	log := b.logger()
 
 	tmpDir, err := os.MkdirTemp("", "reforge-sweep-*")
@@ -257,11 +303,11 @@ func (b *batchRunner) refreshParallel(enc encoder.Encoder) {
 	}
 	defer os.RemoveAll(tmpDir)
 	refPath := filepath.Join(tmpDir, "ref.mp4")
-	if err := generateAdvisorReference(b.ctx, b.ffmpegExe, refPath); err != nil {
+	if err := generateAdvisorReference(ctx, b.ffmpegExe, refPath); err != nil {
 		log.Warnf("Parallel sweep skipped: %v", err)
 		return
 	}
-	res, err := sweepParallel(b.ctx, b.ffmpegExe, refPath, enc, b.hardware, log)
+	res, err := sweepParallel(ctx, b.ffmpegExe, refPath, enc, b.hardware, log)
 	if err != nil {
 		log.Warnf("Parallel sweep failed: %v", err)
 		return

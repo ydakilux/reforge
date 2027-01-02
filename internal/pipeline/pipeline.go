@@ -57,7 +57,7 @@ func NewPipeline(ctx context.Context, consumers int, bufferSize int) *Pipeline {
 		consumers: consumers,
 		ctx:       derivedCtx,
 		cancel:    cancel,
-		ctrl:      NewController(),
+		ctrl:      newController(derivedCtx),
 	}
 }
 
@@ -112,6 +112,8 @@ func (p *Pipeline) Submit(job types.Job) error {
 		return nil
 	case <-p.ctx.Done():
 		return p.ctx.Err()
+	case <-p.ctrl.Stopping().Done():
+		return ErrStopped
 	}
 }
 

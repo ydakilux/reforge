@@ -44,6 +44,9 @@ func migrateSchema(ctx context.Context, db *sql.DB) error {
 	if _, err := db.ExecContext(ctx, createOwnOutputsSQL); err != nil {
 		return fmt.Errorf("create own_outputs: %w", err)
 	}
+	if _, err := db.ExecContext(ctx, createDuplicatesSQL); err != nil {
+		return fmt.Errorf("create duplicates: %w", err)
+	}
 	if _, err := db.ExecContext(ctx, createFileHashesSQL); err != nil {
 		return fmt.Errorf("ensure file_hashes: %w", err)
 	}

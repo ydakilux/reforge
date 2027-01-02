@@ -38,7 +38,7 @@ func TestFileHashOf_SeesEveryChange(t *testing.T) {
 
 	hash := func() string {
 		t.Helper()
-		h, err := fileHashOf(file, cfg)
+		h, err := fileHashOf(t.Context(), file, cfg, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

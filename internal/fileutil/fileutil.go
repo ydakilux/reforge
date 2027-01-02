@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/zeebo/blake3"
+
+	"github.com/ydakilux/reforge/internal/i18n"
 )
 
 const HashChunkSize = 16 * 1024 * 1024 // 16 MB
@@ -101,6 +103,12 @@ func SanitizeFolderName(name string) string {
 // When partial is true, only the first 16 MB, middle 16 MB, last 16 MB, and
 // the file size are hashed — fast and sufficient for large media files.
 func GetFileHash(filePath string, partial bool) (string, error) {
+	return GetFileHashProgress(filePath, partial, nil)
+}
+
+// GetFileHashProgress is GetFileHash for a caller that shows how much was read,
+// out of what the hash needs, and that can stop it with an error.
+func GetFileHashProgress(filePath string, partial bool, onRead func(read, total int64) error) (string, error) {
 	f, err := os.Open(filePath)
 	if err != nil {
 		return "", fmt.Errorf("open: %w", err)
@@ -115,19 +123,26 @@ func GetFileHash(filePath string, partial bool) (string, error) {
 
 	hasher := blake3.New()
 
+	total := fileSize
+	if partial {
+		switch {
+		case fileSize > HashChunkSize*2:
+			total = HashChunkSize * 3
+		case fileSize > HashChunkSize:
+			total = HashChunkSize * 2
+		}
+	}
+	counter := &readCounter{r: f, total: total, onRead: onRead}
+	buf := make([]byte, 128*1024)
 	if partial {
 		// readChunk hashes up to HashChunkSize bytes starting at off. A short
 		// read at EOF is expected (small files); any other error must abort,
 		// otherwise a transient I/O failure would silently yield a different
 		// hash for the same file and defeat the "already converted" cache.
-		buf := make([]byte, HashChunkSize)
 		readChunk := func(off int64) error {
-			n, err := f.ReadAt(buf, off)
-			if err != nil && err != io.EOF {
-				return err
-			}
-			hasher.Write(buf[:n])
-			return nil
+			counter.r = io.NewSectionReader(f, off, HashChunkSize)
+			_, err := io.CopyBuffer(hasher, counter, buf)
+			return err
 		}
 
 		if err := readChunk(0); err != nil {
@@ -148,8 +163,7 @@ func GetFileHash(filePath string, partial bool) (string, error) {
 		binary.LittleEndian.PutUint64(sizeBuf, uint64(fileSize))
 		hasher.Write(sizeBuf)
 	} else {
-		buf := make([]byte, 128*1024)
-		if _, err := io.CopyBuffer(hasher, f, buf); err != nil {
+		if _, err := io.CopyBuffer(hasher, counter, buf); err != nil {
 			return "", fmt.Errorf("copy: %w", err)
 		}
 	}
@@ -157,18 +171,43 @@ func GetFileHash(filePath string, partial bool) (string, error) {
 	return fmt.Sprintf("%x", hasher.Sum(nil)), nil
 }
 
+// readCounter reports how much was read from r.
+type readCounter struct {
+	r      io.Reader
+	n      int64
+	total  int64
+	onRead func(read, total int64) error // may be nil
+}
+
+func (c *readCounter) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	if c.onRead != nil && err == nil {
+		err = c.onRead(c.n, c.total)
+	}
+	return n, err
+}
+
+// PathKey stands for a file whose content is not read: it changes with the
+// path, the size and the date.
+func PathKey(filePath string, info os.FileInfo) string {
+	sum := blake3.Sum256(fmt.Appendf(nil, "%s|%d|%d", filePath, info.Size(), info.ModTime().UnixNano()))
+	return fmt.Sprintf("%x", sum)
+}
+
 // FormatBytes returns a human-readable size string (e.g. "1.5 MB").
 func FormatBytes(bytes int64) string {
 	const unit = 1024
 	if bytes < unit {
-		return fmt.Sprintf("%d B", bytes)
+		return fmt.Sprintf("%d %s", bytes, i18n.T("B"))
 	}
 	div, exp := int64(unit), 0
 	for n := bytes / unit; n >= unit; n /= unit {
 		div *= unit
 		exp++
 	}
-	return fmt.Sprintf("%.1f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
+	units := []string{i18n.T("KB"), i18n.T("MB"), i18n.T("GB"), i18n.T("TB"), i18n.T("PB"), i18n.T("EB")}
+	return fmt.Sprintf("%.1f %s", float64(bytes)/float64(div), units[exp])
 }
 
 // FmtElapsed formats a duration as "Xh MMm SSs", "Mm SSs", or "Xs".

@@ -23,8 +23,15 @@ type SimpleFormatter struct{}
 // Format renders a log entry with a timestamp header followed by the message.
 func (f *SimpleFormatter) Format(entry *logrus.Entry) ([]byte, error) {
 	timestamp := entry.Time.Format("15:04:05.000")
-	return []byte(fmt.Sprintf("[%s] %s\n", timestamp, entry.Message)), nil
+	message := entry.Message
+	if entry.Level <= logrus.WarnLevel && !strings.Contains(message, WarnSign) {
+		message = WarnSign + " " + message
+	}
+	return []byte(fmt.Sprintf("[%s] %s\n", timestamp, message)), nil
 }
+
+// WarnSign marks the warnings and errors, which the TUI always shows.
+const WarnSign = "⚠"
 
 // SeqHook sends logs to Seq
 type SeqHook struct {

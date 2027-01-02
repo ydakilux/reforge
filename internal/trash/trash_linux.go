@@ -18,11 +18,11 @@ import (
 // The layout follows the freedesktop.org trash specification 1.0, so that the
 // file manager can restore the files.
 
-func room(path string) (int64, error) {
+func room(path string) (free, limit int64, err error) {
 	if _, _, err := trashDir(path); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return Unlimited, nil
+	return Unlimited, Unlimited, nil
 }
 
 func move(path string) error {

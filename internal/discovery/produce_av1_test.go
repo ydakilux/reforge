@@ -2,6 +2,7 @@ package discovery_test
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"sync"
@@ -47,10 +48,6 @@ func TestProduce_AV1Handling(t *testing.T) {
 		t.Skipf("libsvtav1 unavailable in ffmpeg (%v): %s", err, string(out))
 	}
 
-	hash, err := fileutil.GetFileHash(av1Path, true)
-	if err != nil {
-		t.Fatalf("GetFileHash: %v", err)
-	}
 	driveRoot := fileutil.GetDriveRoot(av1Path)
 
 	runProduce := func(target encoder.CodecFamily, forceHevc, forceAV1 bool) ([]types.Job, *types.Record) {
@@ -93,7 +90,15 @@ func TestProduce_AV1Handling(t *testing.T) {
 			},
 		)
 
-		rec, err := store.GetRecord(context.Background(), driveRoot, hash)
+		info, err := os.Stat(av1Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		key, err := store.RecordedHash(context.Background(), av1Path, info.Size())
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec, err := store.GetRecord(context.Background(), driveRoot, key)
 		if err != nil {
 			t.Fatalf("GetRecord: %v", err)
 		}

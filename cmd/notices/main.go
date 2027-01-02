@@ -34,6 +34,9 @@ var noLicenseFile = map[string]string{
 		"Copyright (c) Yasuhiro Matsumoto\n\n" + mitText,
 }
 
+// bundledFont is the font of the web page, embedded in the program.
+const bundledFont = "internal/webui/ui/archivo-OFL.txt"
+
 const mitText = `Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, including without limitation the rights
@@ -71,6 +74,11 @@ func run() error {
 	if err := writeNotices(&out, libs); err != nil {
 		return err
 	}
+	font, err := os.ReadFile(bundledFont)
+	if err != nil {
+		return err
+	}
+	writeNotice(&out, "Archivo (font)", "", string(font))
 	if err := os.WriteFile(outputFile, out.Bytes(), 0o644); err != nil {
 		return err
 	}
@@ -131,9 +139,14 @@ func writeNotices(w io.Writer, libs []library) error {
 			missing = append(missing, err)
 			continue
 		}
-		fmt.Fprintf(w, "\n%s\n%s %s\n%[1]s\n\n%[4]s", strings.Repeat("=", 78), lib.path, lib.version, text)
+		writeNotice(w, lib.path, lib.version, text)
 	}
 	return errors.Join(missing...)
+}
+
+func writeNotice(w io.Writer, name, version, text string) {
+	title := strings.TrimSpace(name + " " + version)
+	fmt.Fprintf(w, "\n%s\n%s\n%[1]s\n\n%[3]s", strings.Repeat("=", 78), title, text)
 }
 
 func licenseText(lib library) (string, error) {

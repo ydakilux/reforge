@@ -124,7 +124,7 @@ func TestGetDurationIntegration(t *testing.T) {
 	logger := logrus.New()
 	logger.SetOutput(os.Stderr)
 
-	dur := GetDuration(videoPath, ffpPath, logger)
+	dur := GetDuration(t.Context(), videoPath, ffpPath, logger)
 	if dur <= 0 {
 		t.Errorf("GetDuration should return positive value, got %f", dur)
 	}
@@ -137,7 +137,7 @@ func TestGetDurationIntegration(t *testing.T) {
 func TestGetDurationEmptyExe(t *testing.T) {
 	logger := logrus.New()
 	logger.SetOutput(os.Stderr)
-	dur := GetDuration("video.mp4", "", logger)
+	dur := GetDuration(t.Context(), "video.mp4", "", logger)
 	if dur != 0.0 {
 		t.Errorf("GetDuration with empty exe should return 0, got %f", dur)
 	}
@@ -148,7 +148,7 @@ func TestGetDurationMissingFile(t *testing.T) {
 	logger := logrus.New()
 	logger.SetOutput(os.Stderr)
 
-	dur := GetDuration("/nonexistent/file.mp4", ffpPath, logger)
+	dur := GetDuration(t.Context(), "/nonexistent/file.mp4", ffpPath, logger)
 	if dur != 0.0 {
 		t.Errorf("GetDuration on missing file should return 0, got %f", dur)
 	}
@@ -159,7 +159,7 @@ func TestGetMediaInfoIntegration(t *testing.T) {
 	ffmPath := ffmpegPath(t)
 	videoPath := makeTestVideo(t, ffmPath)
 
-	info, err := GetMediaInfo(videoPath, ffpPath)
+	info, err := GetMediaInfo(t.Context(), videoPath, ffpPath)
 	if err != nil {
 		t.Fatalf("GetMediaInfo failed: %v", err)
 	}
@@ -182,7 +182,7 @@ func TestGetMediaInfoIntegration(t *testing.T) {
 
 func TestGetMediaInfoMissingFile(t *testing.T) {
 	ffpPath := ffprobePath(t)
-	_, err := GetMediaInfo("/nonexistent/video.mp4", ffpPath)
+	_, err := GetMediaInfo(t.Context(), "/nonexistent/video.mp4", ffpPath)
 	if err == nil {
 		t.Error("GetMediaInfo on missing file should return an error")
 	}

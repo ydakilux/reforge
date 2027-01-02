@@ -30,7 +30,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Cleanup(func() { store.Close() })
 	f := &fixture{t: t, dir: dir, store: store}
 	f.Finder = New(store, 92, true, func(context.Context, string, string) string { return "" })
-	f.room = func(string) (int64, error) { return 1000, nil }
+	f.room = func(string) (int64, int64, error) { return 1000, 1000, nil }
 	f.move = func(p string) error {
 		f.moved = append(f.moved, filepath.Base(p))
 		return os.Remove(p)
@@ -167,7 +167,7 @@ func TestOriginalStaysWhenSomethingFails(t *testing.T) {
 		t.Errorf("bad copy: %q", got)
 	}
 	problem = ""
-	for want, err := range map[string]error{ReasonNoBin: trash.ErrNoBin, ReasonBinFull: trash.ErrBinFull, ReasonFailed: os.ErrPermission} {
+	for want, err := range map[string]error{ReasonNoBin: trash.ErrNoBin, ReasonBinFull: trash.ErrBinFull, ReasonDenied: os.ErrPermission} {
 		f.move = func(string) error { return err }
 		if got := f.trashReason("a"); got != want {
 			t.Errorf("%v: reason %q, want %q", err, got, want)

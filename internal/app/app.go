@@ -31,6 +31,7 @@ import (
 	"github.com/ydakilux/reforge/internal/i18n"
 	"github.com/ydakilux/reforge/internal/logging"
 	"github.com/ydakilux/reforge/internal/notify"
+	"github.com/ydakilux/reforge/internal/originals"
 	"github.com/ydakilux/reforge/internal/pipeline"
 	"github.com/ydakilux/reforge/internal/power"
 	"github.com/ydakilux/reforge/internal/quality"
@@ -117,6 +118,8 @@ type App struct {
 	svtEncoder      *encoder.SvtAV1Encoder
 	bestHEVCEncoder string
 	bestAV1Encoder  string
+	autoFormat      bool   // video_encoder is "auto": Reforge chooses the format
+	savedEncoder    string // video_encoder as it is in the config file
 	qualityCaps     quality.Capabilities
 	encoderRegistry *encoder.Registry
 	fbManager       *fallback.FallbackManager
@@ -145,7 +148,7 @@ type App struct {
 func New(opts Options) (*App, error) {
 	exePath, err := os.Executable()
 	if err != nil {
-		return nil, i18n.Errorf("failed to get executable path: %w", err)
+		return nil, i18n.Errorf("Reforge cannot find its own folder: %s.", fileutil.Reason(err))
 	}
 	return &App{
 		opts:    opts,
@@ -172,6 +175,13 @@ func (a *App) Run() error {
 	return nil
 }
 
+// closeNow ends the program without waiting for the current step, see limitExit.
+func (a *App) closeNow() {
+	a.ui.Kill()
+	fmt.Println(i18n.T("Reforge closes without waiting any longer."))
+	os.Exit(1)
+}
+
 func (a *App) startCompanionWebServer() {
 	if !a.config.Web.Enabled || a.opts.NoWeb {
 		return
@@ -193,7 +203,10 @@ func (a *App) startCompanionWebServer() {
 	a.remoteActive = &activeHeadlessRun{}
 	remoteActive := a.remoteActive
 	ffmpegExe := cfgpkg.ResolveExecutable(a.config.FFmpegPath, cfgpkg.ExeName("ffmpeg"), a.execDir)
-	cfgStore := newLiveConfigStore(a.configFilePath, a.config, a.activity)
+	// Saving another setting must not replace "auto" by the encoder found today.
+	saved := a.config
+	saved.VideoEncoder = a.savedEncoder
+	cfgStore := newLiveConfigStore(a.configFilePath, saved, a.activity)
 	a.savedConfig = cfgStore.get
 
 	remoteActive.reserveForMainRun()
@@ -215,11 +228,8 @@ func (a *App) startCompanionWebServer() {
 			return RunPCAdvisor(ctx, ffmpegExe, a.configFilePath, pc.bestHEVC, pc.bestAV1, pc.qCaps, a.log, nil)
 		},
 		OnControl: func(action string) error {
-			remoteActive.mu.Lock()
-			rCtrl, rPipe, rUI := remoteActive.ctrl, remoteActive.pipe, remoteActive.ui
-			remoteActive.mu.Unlock()
-			if rCtrl != nil {
-				return executeWebControl(action, rCtrl, rPipe, rUI)
+			if ok, err := remoteActive.control(action, a.webHub); ok {
+				return err
 			}
 			a.pipelineMu.RLock()
 			ctrl, pipe := a.pipelineCtrl, a.pipeline
@@ -314,7 +324,7 @@ func (a *App) stopWebServer() {
 		busy := a.remoteActive.busy
 		a.remoteActive.mu.Unlock()
 		if busy {
-			fmt.Println(i18n.T("Waiting for active Web UI batch to finish before shutting down..."))
+			fmt.Println(i18n.T("A conversion started from the web page is still running. Reforge closes when it ends. Press Ctrl+C to close now."))
 			a.remoteActive.wg.Wait()
 		}
 	}
@@ -397,7 +407,7 @@ func (a *App) runSetupPhase() (setupResult, error) {
 	if len(a.opts.Paths) > 0 {
 		discStart := time.Now()
 		a.log.Infof("Running pre-discovery scan on %d path(s)...", len(a.opts.Paths))
-		preFiles, _ := discovery.DiscoverFiles(a.opts.Paths, a.config.FileExtensions, a.log)
+		preFiles, _ := discovery.DiscoverFiles(context.Background(), a.opts.Paths, a.config.FileExtensions, a.log)
 		a.speedTestVideos = preFiles
 		for _, f := range preFiles {
 			if info, err := os.Stat(f); err == nil {
@@ -415,11 +425,29 @@ func (a *App) runSetupPhase() (setupResult, error) {
 	interactive := !a.config.NonInteractive
 	ask := interactive && !a.config.ExpressSetup
 
+	// A video that is H.265, or that Reforge converted to it, is converted when
+	// AV1 is the format now: say how many, unless the command line already decided.
+	var countHEVC func([]string) int
+	hevcDone := 0
+	if !a.opts.EncoderExplicit && !a.opts.Bypass && !a.opts.RetryRejected {
+		if interactive {
+			countHEVC = a.countHEVC
+		}
+		if len(a.opts.Paths) > 0 && defaultCodec == "av1" {
+			hevcDone = a.countHEVC(a.opts.Paths)
+			if hevcDone > 0 && !interactive {
+				a.log.Warn(i18n.T("Videos already in H.265 that are converted to AV1: %d. Use --encoder auto_hevc to leave them.", hevcDone))
+			}
+		}
+	}
+
 	setupOpts := tui.SetupOptions{
 		StartupCh:            startupCh,
 		DrivesCh:             drivesCh,
 		NeedFolder:           len(a.opts.Paths) == 0,
 		VideoExtensions:      a.config.FileExtensions,
+		CountHEVC:            countHEVC,
+		HEVCDone:             hevcDone,
 		NeedCodec:            ask && !a.opts.EncoderExplicit,
 		DefaultCodec:         defaultCodec,
 		HEVCEncoderLabel:     a.bestHEVCEncoder,
@@ -451,11 +479,25 @@ func (a *App) runSetupPhase() (setupResult, error) {
 			a.activity.cycle()
 			return
 		}
+		if action == tui.ActionCloseNow {
+			a.closeNow()
+		}
 		a.pipelineMu.RLock()
 		ctrl, pipe := a.pipelineCtrl, a.pipeline
 		a.pipelineMu.RUnlock()
 		if ctrl == nil {
+			if action == tui.ActionStopNow { // the speed test, before the run
+				a.closeNow()
+			}
 			return
+		}
+		// A batch of the web page that follows the run of the terminal.
+		if a.remoteActive != nil {
+			a.remoteActive.mu.Lock()
+			if a.remoteActive.ctrl != nil {
+				ctrl, pipe = a.remoteActive.ctrl, a.remoteActive.pipe
+			}
+			a.remoteActive.mu.Unlock()
 		}
 		switch action {
 		case tui.ActionPause:
@@ -508,7 +550,7 @@ func (a *App) runSetupPhase() (setupResult, error) {
 	if answers.Cancelled {
 		a.ui.Wait()
 		go func() { <-startupErrCh }()
-		return setupResult{}, i18n.Errorf("setup cancelled by user")
+		return setupResult{}, i18n.Errorf("Nothing was converted: you left the questions before the end.")
 	}
 
 	if err := <-startupErrCh; err != nil {
@@ -577,7 +619,7 @@ func (a *App) runSetupPhase() (setupResult, error) {
 	}
 	if len(paths) == 0 {
 		a.ui.Wait()
-		return setupResult{}, i18n.Errorf("no input path provided")
+		return setupResult{}, i18n.Errorf("Reforge needs a folder or a video to convert. Drop one on reforge.exe, or start it without anything to see the menu.")
 	}
 
 	return setupResult{
@@ -602,7 +644,7 @@ func (a *App) runConversionPhase(sr setupResult) error {
 	}
 	store, err := database.NewSQLiteStore(dbPath, a.log)
 	if err != nil {
-		return i18n.Errorf("open database: %w", err)
+		return i18n.Errorf("Reforge cannot open its history: %s. Your videos are not affected. Close any other Reforge, then start it again.", fileutil.Reason(err))
 	}
 	defer func() {
 		a.storeMu.Lock()
@@ -668,21 +710,7 @@ func (a *App) runConversionPhase(sr setupResult) error {
 	}
 
 	defer power.KeepAwake()()
-	a.log.Info("Discovering files...")
-	files, fileToBaseDir := discovery.DiscoverFiles(sr.paths, a.config.FileExtensions, a.log)
-	if len(files) == 0 {
-		a.log.Info("No files found")
-		return nil
-	}
-	a.log.Infof("Found %d files to process", len(files))
-
-	// Sum file sizes for the global ETA and populate the live Web UI file queue.
-	queueItems, totalDiscoveredBytes := buildQueueItemsAndTotalBytes(files)
-	if a.webHub != nil {
-		a.webHub.SetFileQueue(queueItems)
-	}
-	a.ui.SetConversionStats(len(files), totalDiscoveredBytes)
-
+	// Before the search for videos, so that Pause and Stop already work then.
 	numWorkers := a.config.MaxParallelJobs
 	if numWorkers < 1 {
 		numWorkers = 1
@@ -706,6 +734,7 @@ func (a *App) runConversionPhase(sr setupResult) error {
 
 	ctx := context.Background()
 	pipe := pipeline.NewPipeline(ctx, numWorkers, bufSize)
+	defer pipe.Stop()
 	ctrl := pipe.Controller()
 	a.pipelineMu.Lock()
 	a.pipeline = pipe
@@ -717,6 +746,21 @@ func (a *App) runConversionPhase(sr setupResult) error {
 	if numWorkers > 1 {
 		a.log.Infof("Parallel mode: %d concurrent jobs", numWorkers)
 	}
+
+	a.log.Info("Discovering files...")
+	files, fileToBaseDir := discovery.DiscoverFiles(ctrl.Stopping(), sr.paths, a.config.FileExtensions, a.log, a.ui.Searching)
+	if ctrl.Stopping().Err() == nil && len(files) == 0 {
+		a.log.Info("No files found")
+		return nil
+	}
+	a.log.Infof("Found %d files to process", len(files))
+
+	// Sum file sizes for the global ETA and populate the live Web UI file queue.
+	queueItems, totalDiscoveredBytes := buildQueueItemsAndTotalBytes(ctrl.Stopping(), files)
+	if a.webHub != nil {
+		a.webHub.SetFileQueue(queueItems)
+	}
+	a.ui.SetConversionStats(len(files), totalDiscoveredBytes)
 
 	conv := &converter.Converter{
 		Config:              &a.config,
@@ -746,6 +790,7 @@ func (a *App) runConversionPhase(sr setupResult) error {
 		return pipeline.ConversionResult{Job: job}
 	})
 
+	a.ui.SetStats(&a.stats)
 	a.ui.StartTimer()
 
 	go func() {
@@ -761,6 +806,12 @@ func (a *App) runConversionPhase(sr setupResult) error {
 			RetryRejected: sr.retryRejected,
 			RunID:         a.runID,
 			OnFileSkipped: a.ui.FileSkipped,
+			OnCheck:       a.ui.Check,
+			OnDuplicate: func(fileNum int, sameAs string) {
+				if a.webHub != nil {
+					a.webHub.SetSameAs(fileNum, sameAs)
+				}
+			},
 			OnFileStatus: func(fileNum int, status, detail string, heightP int) {
 				if a.webHub != nil {
 					a.webHub.UpdateFileStatus(fileNum, status, detail, heightP)
@@ -812,7 +863,20 @@ func (a *App) runSummaryPhase() {
 		a.log.Info(line)
 	}
 
-	replaced := a.ui.ShowSummary(tuiSummary, a.originalsOffer(), !a.config.NonInteractive) && a.chooseOriginals()
+	sizes := a.collectSummaryData(elapsed)
+	a.ui.Freed(sizes.originalBytes, sizes.finalBytes)
+	offers, replaced := a.offers(), false
+	switch a.ui.ShowSummary(tuiSummary, offers, !a.config.NonInteractive) {
+	case tui.OfferedDuplicates:
+		a.withRunOriginals(func(f *originals.Finder) {
+			quit := runDuplicatesScreen(f, a.runID, a.log)
+			if !quit && offers.Originals != "" {
+				_, replaced = runOriginalsScreen(f, a.runID, a.log)
+			}
+		})
+	case tui.OfferedOriginals:
+		a.withRunOriginals(func(f *originals.Finder) { _, replaced = runOriginalsScreen(f, a.runID, a.log) })
+	}
 
 	boxSummary := a.buildStatsSummaryBox(elapsed)
 	a.ui.PrintSummary(boxSummary)
@@ -837,9 +901,10 @@ func (a *App) loadConfig() error {
 	}
 	cfg, err := cfgpkg.LoadConfig(configPath)
 	if err != nil {
-		return i18n.Errorf("failed to load config: %w", err)
+		return i18n.Errorf("Reforge cannot read its settings in reforge.json: %s. Correct that file, or rename it to start again with the default settings.", fileutil.Reason(err))
 	}
 	a.config = cfg
+	a.savedEncoder = cfg.VideoEncoder
 	a.configFilePath = configPath
 	if err := setLanguage(a.opts.Language, cfg.Language); err != nil {
 		return err
@@ -948,13 +1013,12 @@ func (a *App) selectEncoder(ffmpegExe string) error {
 		return best
 	}
 
-	// Resolve best HEVC encoder (needed for "auto" and for the interactive codec picker).
-	needBothFamilies := !a.opts.EncoderExplicit && !a.config.NonInteractive
-	if a.config.VideoEncoder == "auto" || needBothFamilies {
+	// "auto" chooses between both formats, and so does the interactive codec picker.
+	needBothFamilies := a.config.VideoEncoder == "auto" || (!a.opts.EncoderExplicit && !a.config.NonInteractive)
+	if a.config.VideoEncoder == "auto_hevc" || needBothFamilies {
 		a.bestHEVCEncoder = detectBest(encoder.CodecHEVC)
 	}
 
-	// Resolve best AV1 encoder (needed for "auto_av1" and for the interactive codec picker).
 	if a.config.VideoEncoder == "auto_av1" || needBothFamilies {
 		a.bestAV1Encoder = detectBest(encoder.CodecAV1)
 	}
@@ -986,16 +1050,15 @@ func (a *App) selectEncoder(ffmpegExe string) error {
 	}
 
 	requestedEncoder := a.config.VideoEncoder
+	a.autoFormat = requestedEncoder == "auto"
 	fellBackToCPU := false
 	usedDetectionCache := false
 
 	switch a.config.VideoEncoder {
-	case "auto":
-		a.config.VideoEncoder = a.bestHEVCEncoder
+	case "auto", "auto_hevc":
+		a.config.VideoEncoder = resolveEncoder(requestedEncoder, a.bestHEVCEncoder, a.bestAV1Encoder)
 		usedDetectionCache = true
-		if a.bestHEVCEncoder == "libx265" {
-			fellBackToCPU = true
-		}
+		fellBackToCPU = a.config.VideoEncoder == "libx265"
 	case "auto_av1":
 		// Note: resolving auto_av1 -> libsvtav1 is normal on GPUs without HW AV1
 		// (e.g. RTX 30-series) and must NOT trigger an error-style CPU fallback prompt.
@@ -1053,38 +1116,25 @@ func (a *App) selectEncoder(ffmpegExe string) error {
 		}
 	}
 
-	if requestedEncoder == "auto" {
-		a.proposeFixEncoder(a.config.VideoEncoder)
-	}
-
 	a.log.Infof("Selected encoder: %s (libvmaf=%v, ssim=%v)", a.config.VideoEncoder, a.qualityCaps.HasVMAF, a.qualityCaps.HasSSIM)
 	return nil
 }
 
-func (a *App) proposeFixEncoder(bestEncoder string) {
-	if a.config.NonInteractive {
-		return
+// countHEVC counts the videos under paths that an AV1 run would convert again.
+func (a *App) countHEVC(paths []string) int {
+	store, done, err := a.borrowStoreForWeb()
+	if err != nil {
+		a.log.Warnf("Cannot look for earlier H.265 conversions: %v", err)
+		return 0
 	}
-
-	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprint(os.Stderr, i18n.T("VideoEncoder is currently set to \"auto\". Auto-detected best encoder: %s\n", bestEncoder))
-	fmt.Fprint(os.Stderr, i18n.T("Fixing \"video_encoder\": %q in your config file will speed up application startup on future runs.\n", bestEncoder))
-	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprint(os.Stderr, i18n.T("Save %q as your default video_encoder in %s? [Y/n] ", bestEncoder, filepath.Base(a.configFilePath)))
-
-	scanner := bufio.NewScanner(os.Stdin)
-	if !scanner.Scan() {
-		return
+	if done != nil {
+		defer done()
 	}
-	answer := strings.TrimSpace(strings.ToLower(scanner.Text()))
-	if answer == "" || answer == "y" || answer == "yes" {
-		a.config.VideoEncoder = bestEncoder
-		if err := cfgpkg.SaveConfig(a.configFilePath, a.config); err != nil {
-			a.log.Warnf("Failed to update config file: %v", err)
-		} else {
-			a.log.Infof("Saved video_encoder: %s to %s", bestEncoder, a.configFilePath)
-		}
+	n, err := database.CountKeptHEVC(context.Background(), store, paths)
+	if err != nil {
+		a.log.Warnf("Cannot look for earlier H.265 conversions: %v", err)
 	}
+	return n
 }
 
 func (a *App) confirmCPUFallback(cpuEncoderName string) error {
@@ -1094,18 +1144,11 @@ func (a *App) confirmCPUFallback(cpuEncoderName string) error {
 	}
 
 	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprintln(os.Stderr, i18n.T("No GPU encoder is available on this system."))
+	fmt.Fprintln(os.Stderr, i18n.T("Reforge cannot use a graphics card on this PC. The processor (%s) can do the conversion, but much more slowly.", cpuEncoderName))
 	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprintln(os.Stderr, i18n.T("  Possible causes:"))
-	fmt.Fprintln(os.Stderr, i18n.T("    • FFmpeg 9 requires NVIDIA driver ≥ 610 (NVENC API 13.1)"))
-	fmt.Fprintln(os.Stderr, i18n.T("      Check your driver version: nvidia-smi"))
-	fmt.Fprintln(os.Stderr, i18n.T("      Download: https://www.nvidia.com/Download/index.aspx"))
-	fmt.Fprintln(os.Stderr, i18n.T("    • No compatible GPU is present or the driver is not installed"))
-	fmt.Fprintln(os.Stderr, i18n.T("    • Running inside WSL without CUDA-on-WSL driver support"))
+	fmt.Fprintln(os.Stderr, i18n.T("If this PC has a graphics card, update its driver first. NVIDIA cards with FFmpeg 9 need driver 610 or later: https://www.nvidia.com/Download/index.aspx"))
 	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprint(os.Stderr, i18n.T("CPU encoding (%s) will be used instead. This is significantly slower.\n", cpuEncoderName))
-	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprint(os.Stderr, i18n.T("Continue with CPU encoding? [Y/n] "))
+	fmt.Fprint(os.Stderr, i18n.T("Continue with the processor? [Y/n] "))
 
 	scanner := bufio.NewScanner(os.Stdin)
 	if !scanner.Scan() {
@@ -1115,7 +1158,7 @@ func (a *App) confirmCPUFallback(cpuEncoderName string) error {
 	if answer == "" || answer == "y" || answer == "yes" {
 		return nil
 	}
-	return i18n.Errorf("aborted — no GPU encoder available")
+	return i18n.Errorf("Nothing was converted, as you chose not to use the processor.")
 }
 
 // runBenchmarks measures the speed of the selected GPU encoder. An encoder that
@@ -1132,7 +1175,7 @@ func (a *App) runBenchmarks(ffmpegExe string, startupCh chan<- string) error {
 		failed[name] = true
 		a.replaceFailedEncoder(ffmpegExe, failed)
 		a.log.Warnf("%v", err)
-		msg := i18n.T("The speed test of %s failed — using %s for this run", name, a.config.VideoEncoder)
+		msg := i18n.T("The graphics card did not pass its speed test (%s). This conversion uses %s instead, which may be slower.", name, a.config.VideoEncoder)
 		a.log.Warn(msg)
 		startupCh <- msg
 	}
@@ -1179,6 +1222,14 @@ func (a *App) replaceFailedEncoder(ffmpegExe string, failed map[string]bool) {
 		a.bestAV1Encoder = next.Name()
 	} else {
 		a.bestHEVCEncoder = next.Name()
+	}
+	// AV1 was only chosen because a card does it: without one, go back to HEVC.
+	if a.autoFormat && codec == encoder.CodecAV1 && encoder.IsCPU(next) {
+		if hevc, ok := a.encoderRegistry.Get(a.bestHEVCEncoder); ok {
+			next = hevc
+			a.selectedEncoder = next
+			a.config.VideoEncoder = next.Name()
+		}
 	}
 	a.config.MaxParallelJobs = recommendedParallelForEncoder(cache, a.hardware, next.Name(), 1)
 
@@ -1359,7 +1410,7 @@ func (a *App) buildStatsSummary(elapsed time.Duration) []string {
 		i18n.T("    → Discarded:      %d", sd.filesDiscarded),
 	)
 	if sd.filesLowQuality > 0 {
-		lines = append(lines, i18n.T("    → Low VMAF:       %d", sd.filesLowQuality))
+		lines = append(lines, i18n.T("    → Low quality:    %d", sd.filesLowQuality))
 	}
 	lines = append(lines,
 		i18n.T("  Files Skipped:      %d", sd.filesSkipped),
@@ -1415,7 +1466,7 @@ func (a *App) buildStatsSummaryBox(elapsed time.Duration) []string {
 		i18n.T("║   → Discarded:      %-43d║", sd.filesDiscarded),
 	)
 	if sd.filesLowQuality > 0 {
-		lines = append(lines, i18n.T("║   → Low VMAF:       %-43d║", sd.filesLowQuality))
+		lines = append(lines, i18n.T("║   → Low quality:    %-43d║", sd.filesLowQuality))
 	}
 	lines = append(lines,
 		i18n.T("║ Files Skipped:      %-43d║", sd.filesSkipped),
@@ -1526,21 +1577,13 @@ func (a *App) destinationPaths() []string {
 func (a *App) promptInstallFFmpeg() error {
 	const downloadURL = "https://www.ffmpeg.org/download.html"
 
-	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprintln(os.Stderr, i18n.T("ERROR: ffmpeg was not found on this system."))
-	fmt.Fprintln(os.Stderr, "")
-	fmt.Fprintln(os.Stderr, i18n.T("ffmpeg is required to convert videos. You can download it from:"))
-	fmt.Fprintf(os.Stderr, "  %s\n", downloadURL)
-	fmt.Fprintln(os.Stderr, "")
-
-	fmt.Fprintln(os.Stderr, i18n.T("Please install ffmpeg and add it to PATH, or set ffmpeg_path in the config file."))
 	if !a.config.NonInteractive {
 		if err := openURL(downloadURL); err != nil {
-			fmt.Fprint(os.Stderr, i18n.T("Failed to open browser: %v\n", err))
+			fmt.Fprint(os.Stderr, i18n.T("The browser did not open: %s. Open this address yourself: https://www.ffmpeg.org/download.html\n", fileutil.Reason(err)))
 		}
 	}
 
-	return i18n.Errorf("ffmpeg not found — please install ffmpeg and add it to PATH, or set ffmpeg_path in the config file")
+	return i18n.Errorf("Reforge needs FFmpeg, a free program that does the conversion, and cannot find it.\nDownload it from https://www.ffmpeg.org/download.html, then put ffmpeg.exe and ffprobe.exe in the folder of reforge.exe.")
 }
 
 func openREFORGEDFolders(touchedDrives map[string]bool, outputDriveOverride string) {

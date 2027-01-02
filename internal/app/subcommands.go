@@ -17,6 +17,7 @@ import (
 	"github.com/ydakilux/reforge/internal/database"
 	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/i18n"
+	"github.com/ydakilux/reforge/internal/outcome"
 )
 
 func defaultDBPath() string {
@@ -36,32 +37,18 @@ func subcommandLogger() *logrus.Logger {
 func openStore(dbPath string) (database.Store, func()) {
 	store, err := database.NewSQLiteStore(dbPath, subcommandLogger())
 	if err != nil {
-		fmt.Fprint(os.Stderr, i18n.T("Error opening database %s: %v\n", dbPath, err))
+		fmt.Fprint(os.Stderr, i18n.T("Reforge cannot open its history (%s): %s.\nYour videos are not affected. Close any other Reforge, then start it again.\n", dbPath, fileutil.Reason(err)))
 		os.Exit(1)
 	}
 	return store, func() { store.Close() }
 }
 
-func formatBytes(b int64) string {
-	const (
-		kb = 1024
-		mb = kb * 1024
-		gb = mb * 1024
-		tb = gb * 1024
-	)
-	switch {
-	case b >= tb:
-		return fmt.Sprintf("%.1f TB", float64(b)/float64(tb))
-	case b >= gb:
-		return fmt.Sprintf("%.1f GB", float64(b)/float64(gb))
-	case b >= mb:
-		return fmt.Sprintf("%.1f MB", float64(b)/float64(mb))
-	case b >= kb:
-		return fmt.Sprintf("%.1f KB", float64(b)/float64(kb))
-	default:
-		return fmt.Sprintf("%d B", b)
-	}
+// couldNot tells that reading or writing failed.
+func couldNot(err error) string {
+	return i18n.T("Reforge could not do this: %s. Your videos are not affected. Try again, and restart Reforge if it happens again.", fileutil.Reason(err))
 }
+
+func formatBytes(b int64) string { return fileutil.FormatBytes(b) }
 
 // ── Renderers ────────────────────────────────────────────────────────────────
 // Each Render* writes a human-readable report to w. They are reused both by
@@ -85,7 +72,7 @@ func RenderStats(ctx context.Context, w io.Writer, store database.Store, drive s
 	fmt.Fprint(w, i18n.T("  Errors:         %d\n", st.ErrorCount))
 	fmt.Fprint(w, i18n.T("  Not beneficial: %d\n", st.NotBeneficial))
 	if st.LowQuality > 0 {
-		fmt.Fprint(w, i18n.T("  Low VMAF:       %d\n", st.LowQuality))
+		_, _ = fmt.Fprint(w, i18n.T("  Low quality:    %d\n", st.LowQuality))
 	}
 	fmt.Fprint(w, i18n.T("  Already HEVC:   %d\n", st.AlreadyHEVC))
 	if st.AlreadyAV1 > 0 {
@@ -137,7 +124,7 @@ func RenderErrors(ctx context.Context, w io.Writer, store database.Store, drive,
 	for _, r := range records {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
 			r.FileHash, r.DriveRoot, r.SourcePath,
-			formatBytes(r.OriginalSize), r.Error, r.ConvertedAt)
+			formatBytes(r.OriginalSize), outcome.Label(r.Error), r.ConvertedAt)
 	}
 	return tw.Flush()
 }
@@ -221,9 +208,9 @@ func RenderRecent(ctx context.Context, w io.Writer, store database.Store, limit 
 	fmt.Fprint(tw, i18n.T("Drive\tSource Path\tOriginal\tConverted\tNote/Error\tCodec\tCRF\tQuality\tDate\n"))
 	fmt.Fprintf(tw, "─────\t───────────\t────────\t─────────\t──────────\t─────\t───\t───────\t────\n")
 	for _, r := range records {
-		noteOrErr := r.Note
+		noteOrErr := outcome.Label(r.Note)
 		if r.Error != "" {
-			noteOrErr = i18n.T("ERR: %s", r.Error)
+			noteOrErr = outcome.Label(r.Error)
 		}
 		codecCol := r.SourceCodec
 		if r.TargetCodec != "" {
@@ -334,7 +321,7 @@ func RunStats(args []string) {
 	defer cleanup()
 
 	if err := RenderStats(context.Background(), os.Stdout, store, fileutil.NormalizeDriveRoot(*drive)); err != nil {
-		fmt.Fprint(os.Stderr, i18n.T("Error: %v\n", err))
+		fmt.Fprintln(os.Stderr, couldNot(err))
 		os.Exit(1)
 	}
 }
@@ -350,7 +337,7 @@ func RunErrors(args []string) {
 	defer cleanup()
 
 	if err := RenderErrors(context.Background(), os.Stdout, store, fileutil.NormalizeDriveRoot(*drive), *pathFilter); err != nil {
-		fmt.Fprint(os.Stderr, i18n.T("Error: %v\n", err))
+		fmt.Fprintln(os.Stderr, couldNot(err))
 		os.Exit(1)
 	}
 }
@@ -365,7 +352,7 @@ func RunRecent(args []string) {
 	defer cleanup()
 
 	if err := RenderRecent(context.Background(), os.Stdout, store, *limit); err != nil {
-		fmt.Fprint(os.Stderr, i18n.T("Error: %v\n", err))
+		fmt.Fprintln(os.Stderr, couldNot(err))
 		os.Exit(1)
 	}
 }
@@ -380,7 +367,7 @@ func RunNotBeneficial(args []string) {
 	defer cleanup()
 
 	if err := RenderNotBeneficial(context.Background(), os.Stdout, store, fileutil.NormalizeDriveRoot(*drive)); err != nil {
-		fmt.Fprint(os.Stderr, i18n.T("Error: %v\n", err))
+		fmt.Fprintln(os.Stderr, couldNot(err))
 		os.Exit(1)
 	}
 }
@@ -395,7 +382,7 @@ func RunFormats(args []string) {
 	defer cleanup()
 
 	if err := RenderFormats(context.Background(), os.Stdout, store, fileutil.NormalizeDriveRoot(*drive)); err != nil {
-		fmt.Fprint(os.Stderr, i18n.T("Error: %v\n", err))
+		fmt.Fprintln(os.Stderr, couldNot(err))
 		os.Exit(1)
 	}
 }
@@ -410,7 +397,7 @@ func RunSpaceSaved(args []string) {
 	defer cleanup()
 
 	if err := RenderSpaceSaved(context.Background(), os.Stdout, store, *period); err != nil {
-		fmt.Fprint(os.Stderr, i18n.T("Error: %v\n", err))
+		fmt.Fprintln(os.Stderr, couldNot(err))
 		os.Exit(1)
 	}
 }
@@ -427,7 +414,7 @@ func RunDashboard(args []string) {
 
 	outPath, err := dashboard.Generate(context.Background(), store, *output)
 	if err != nil {
-		fmt.Fprint(os.Stderr, i18n.T("Error generating dashboard: %v\n", err))
+		fmt.Fprint(os.Stderr, i18n.T("The page could not be made: %s.\n", fileutil.Reason(err)))
 		os.Exit(1)
 	}
 
@@ -435,7 +422,7 @@ func RunDashboard(args []string) {
 
 	if !*noBrowser {
 		if err := openURL(outPath); err != nil {
-			fmt.Fprint(os.Stderr, i18n.T("Could not open browser: %v\n", err))
+			fmt.Fprint(os.Stderr, i18n.T("The browser did not open: %s. Open the file above yourself.\n", fileutil.Reason(err)))
 		}
 	}
 }

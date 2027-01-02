@@ -8,6 +8,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Remove duplicates at the end of a run**, on the web page and in the terminal. Each video with the same content as another one is listed with the one that stays. Nothing is ticked at first, every byte is compared before a video leaves, it goes to the Recycle Bin, and one always stays. The list is still there after a restart.
+- **The web interface can be installed on the home screen** of a phone or tablet and opens like an app.
+- **Recent folders** on the **Convert** and **Live** pages, to convert a folder again in two touches.
+- **A progress bar while originals are replaced**, on the web page and in the terminal, with the video in progress. Between two drives it follows the data copied.
+- **Files that are not converted are counted during a run**, under the progress bar: skipped, rejected and failed, with the reasons. On the web page, open the line to see the files. They still do not count in the progress or the time left.
+- **What happens before the first conversion is visible**: the search for videos, then the check of each one with its name, how much of it is read and how many are left. Reforge also says when a drive does not answer, or that it waits for a drive after a restart.
+- **Expand all** and **Collapse all** for the folders of the queue, which now lists every folder from the start. Folders you open or close stay that way while the page updates.
+- **Undo** after removing something from the queue, and swipe to the left to remove a file on a phone.
+- **Keep going anyway** when the run is paused because the PC is in use.
+- **The left menu can be reduced to its icons**, and stays so on that device.
+- **Mouse and touch in the terminal**: every button, menu entry and list line can be clicked.
+- Light and dark themes in the web interface and in the terminal. Both follow the device; the web interface also lets you choose in **Settings**.
+
+### Changed
+- **The default format follows your graphics card**: AV1 if the card makes it, H.265 otherwise, in the web page, the terminal and with `--non-interactive`. A format that you saved stays. `auto_hevc` is the new name of the old `auto`. Videos that you converted to H.265 earlier are converted again to AV1: the web page shows how many, and the terminal asks first. The same now applies to **videos that were H.265 from the start**, which were skipped before. See [Which format by default](ENCODERS.md#which-format-by-default).
+- **The web page measures your graphics card by itself** before the first conversion in a format (about 20 seconds), to find how many files to convert at once. Before, it stayed at one file until **Test this PC** was used. A number of files that you chose is kept.
+- **Error messages are written for everyone**, in the web page, the terminal and the history: what happened, whether the videos are safe, and what to do. The technical detail comes last.
+- **Originals** warns before you press Replace when the Recycle Bin is too small, with the sizes and how to enlarge it, and explains which videos are not in the list.
+- **Videos that are already in a modern format are recognized by their format, before the slower check that reads up to 48 MB of each file** (all of it when `use_partial_hash` is off). From a slow network drive that check took minutes per video.
+- **Stop and Ctrl+C no longer wait for a slow or missing drive.** They act in every step, also before the first conversion starts (search, check, speed test). If something still takes long, Reforge says so, closes after 20 seconds at most, and a second Ctrl+C closes it at once. The run continues at the next start of the web server as before.
+- The terminal no longer asks to write the encoder it found into `reforge.json`.
+- **New design for the web interface and the terminal**, made for phone, tablet and PC alike: large buttons, menu at the bottom on a phone and on the left on a PC, and one bar that shows what the run has converted, saved and still has to do.
+- **New names in the web interface**: New Run is now **Convert**, Runs History is **History**, Stats & Dashboard is **Stats**. The language choice moved to **Settings**.
+- **Stopping right now needs a one second press** on the web page, because the work on the current files is lost.
+- **The terminal shows the result of each file** during a run instead of the technical log. `l` shows the log.
+- **The main menu is shorter**, so the numbers of its entries changed. **Stats** now contains the formats, the rejected files and the errors.
+- In the setup questions of the terminal you can go back to the previous one.
+- Sizes are written in Go and Mo in French.
+- The web pages no longer load anything from the internet. The HTML file made by `reforge.exe dashboard` still does.
+
+### Fixed
+- Saving a setting in the web page during a conversion no longer replaces the automatic choice of the encoder by the one in use.
+- If the port of the web interface is already in use, `reforge.exe serve` says so and how to solve it.
+
 ---
 
 ## [0.19.0] - 2026-12-31

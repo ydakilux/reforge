@@ -2,7 +2,7 @@
 
 [← Back to the README](../README.md)
 
-You do not need to configure anything: Reforge tests your hardware and picks the fastest encoder that works.
+You do not need to configure anything: Reforge tests your hardware and picks the format and the fastest encoder that works.
 
 ## How the choice is made
 
@@ -13,11 +13,18 @@ You do not need to configure anything: Reforge tests your hardware and picks the
 
 The results are saved. Reforge tests again by itself after 30 days, or when the card, its driver or FFmpeg changes.
 
+## Which format by default
+
+With `auto`, the default, Reforge converts to **AV1 if your graphics card makes AV1**, because the files are smaller, and to **H.265** otherwise. AV1 on the processor works too, but it is slow, so it is never chosen for you.
+
+- A format that you saved stays: `auto` is the entry **Best format for this PC** in the **Settings** of the web page. Until version 0.19, the terminal offered to save the encoder it had found. If you accepted, or saved other settings in the web page during a conversion, your file holds a fixed encoder such as `hevc_nvenc`: choose **Best format for this PC** once.
+- Videos that are already in H.265 are converted to AV1 too. If you converted a video to H.265 earlier, the original is used, if it is still in place. As always, the new file is kept only if it is smaller and good enough. Before you start, the web page shows how many of them Reforge knows from earlier runs, and the terminal asks; others are found during the run. With `--non-interactive`, only a message says so: use `--encoder auto_hevc` to stay with H.265.
+
 To choose yourself, use `--encoder` or `video_encoder` in [`reforge.json`](CONFIGURATION.md).
 
 ## HEVC or AV1?
 
-| | HEVC / H.265 (`auto`) | AV1 (`auto_av1`) |
+| | HEVC / H.265 (`auto_hevc`) | AV1 (`auto_av1`) |
 |---|---|---|
 | Size | Smaller than H.264 | Usually smaller than HEVC |
 | Playback | Most TVs, phones and boxes of the last years | Recent devices; check yours first |
@@ -27,7 +34,8 @@ To choose yourself, use `--encoder` or `video_encoder` in [`reforge.json`](CONFI
 
 | Encoder | Codec | Hardware | Quality Flag | Speed | Notes |
 |---------|-------|----------|-------------|-------|-------|
-| `auto` | HEVC | (detect) | (varies) | Best HEVC | **Default.** Picks fastest working HEVC GPU, else `libx265` |
+| `auto` | AV1 or HEVC | (detect) | (varies) | Best format | **Default.** AV1 if a GPU makes it, else HEVC |
+| `auto_hevc` | HEVC | (detect) | (varies) | Best HEVC | Picks fastest working HEVC GPU, else `libx265` |
 | `auto_av1` | AV1 | (detect) | (varies) | Best AV1 | Picks fastest working AV1 GPU (RTX 40+/RDNA3+/Arc), else `libsvtav1` |
 | `hevc_nvenc` | HEVC | NVIDIA GPU | `-cq` (10-bit) | Fastest | HQ VBR + Spatial/Temporal AQ + Lookahead 32 |
 | `hevc_amf` | HEVC | AMD GPU | `-qp_i`/`-qp_p` (10-bit) | Fast | Requires AMD drivers with AMF support |

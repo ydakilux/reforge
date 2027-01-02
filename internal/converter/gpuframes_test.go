@@ -67,7 +67,7 @@ func TestBuildConversionArgs_KeepOnGPU(t *testing.T) {
 
 func TestGPUFramesProblem_ParametersChange(t *testing.T) {
 	msg := "[vf#0:0 @ 0x1] Reconfiguring filter graph because video parameters changed to cuda(unknown, unknown), 640x360\n"
-	if gpuFramesProblem(0, msg, "out.mp4", "ffprobe", plainVideo()) == "" {
+	if gpuFramesProblem(t.Context(), 0, msg, "out.mp4", "ffprobe", plainVideo()) == "" {
 		t.Error("a picture size that changes midway must be reported")
 	}
 }

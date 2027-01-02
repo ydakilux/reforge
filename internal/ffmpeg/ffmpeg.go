@@ -264,12 +264,12 @@ func Run(ctx context.Context, ffmpegExe string, args []string, filePath string, 
 }
 
 // GetDuration runs FFprobe to extract the total duration (in seconds) of filePath. Returns 0 if FFprobe is unavailable or the query fails.
-func GetDuration(filePath, ffprobeExe string, logger *logrus.Logger) float64 {
+func GetDuration(ctx context.Context, filePath, ffprobeExe string, logger *logrus.Logger) float64 {
 	if ffprobeExe == "" {
 		return 0.0
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), FFprobeTimeout)
+	ctx, cancel := context.WithTimeout(ctx, FFprobeTimeout)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, ffprobeExe, "-v", "error", "-show_entries", "format=duration", "-of", "json", filePath)
@@ -295,8 +295,8 @@ func GetDuration(filePath, ffprobeExe string, logger *logrus.Logger) float64 {
 // GetMediaInfo probes all streams (video, audio, subtitle) in a file and
 // returns a VideoInfo struct populated with codec, geometry, HDR colour
 // metadata, and per-stream audio/subtitle details.
-func GetMediaInfo(filePath, ffprobeExe string) (*types.VideoInfo, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), FFprobeTimeout)
+func GetMediaInfo(ctx context.Context, filePath, ffprobeExe string) (*types.VideoInfo, error) {
+	ctx, cancel := context.WithTimeout(ctx, FFprobeTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, ffprobeExe,
 		"-v", "quiet",

@@ -14,6 +14,7 @@ package tui
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,7 +25,6 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/ydakilux/reforge/internal/fileutil"
-	"github.com/ydakilux/reforge/internal/i18n"
 )
 
 // ── Startup phase messages ────────────────────────────────────────────────────
@@ -88,6 +88,12 @@ type SetupOptions struct {
 	// Case-insensitive.  Empty = count all files.
 	VideoExtensions []string
 
+	// CountHEVC counts the videos under paths that an AV1 run converts again
+	// because they were converted to HEVC; nil to not ask. HEVCDone is that
+	// count for the paths of the command line.
+	CountHEVC func(paths []string) int
+	HEVCDone  int
+
 	// Each "Need*" flag = true means the question must be asked.
 	// The corresponding "Default*" value is shown as the pre-filled suggestion.
 	NeedCodec            bool
@@ -123,6 +129,7 @@ type SetupOptions struct {
 type SetupAnswers struct {
 	Paths           []string // selected folders/files; nil when NeedFolder was false
 	CodecFamily     string   // "" = unchanged, "hevc" or "av1"
+	KeepHEVC        bool     // H.265 was chosen to leave the videos that are H.265 already
 	QualityPreset   string   // "" = unchanged, "auto_vmaf", "high_quality", "balanced", "space_saver"
 	FilmGrain       int
 	FilmGrainChosen bool
@@ -143,6 +150,7 @@ const (
 	stepFolder                         // directory picker (multi-select)
 	stepConfirm                        // preview: dir/file counts before proceeding
 	stepCodec                          // HEVC vs AV1 selector
+	stepRedoHEVC                       // AV1 converts again what is H.265 already
 	stepQualityPreset                  // Auto-VMAF / High Quality / Balanced / Space Saver
 	stepFilmGrain                      // SVT-AV1 film grain synthesis selector (0 / 6 / 10)
 	stepBypass
@@ -210,9 +218,18 @@ type setupModel struct {
 	// skipped automatically.
 	spaceRisks []driveSpaceRisk
 
+	yesNoCursor int // stepBypass, stepForceHevc and the first question of stepOutputDrive
+
+	// past holds the model as it was at each earlier question, to go back.
+	past []setupModel
+
 	width  int
 	height int
 }
+
+// msgPressed reports a click or a tap on a part of the screen that is not a
+// button, such as a folder.
+type msgPressed string
 
 // driveSpaceRisk describes a destination drive whose free space is less than
 // the worst-case bytes that will be written to it.
@@ -262,7 +279,7 @@ func newSetupModel(opts SetupOptions) setupModel {
 	gotoInput.Width = 60
 	gotoInput.Placeholder = startDir
 
-	m := setupModel{opts: opts, fp: fp, ti: ti, fpGotoInput: gotoInput}
+	m := setupModel{opts: opts, fp: fp, ti: ti, fpGotoInput: gotoInput, yesNoCursor: -1}
 	if strings.EqualFold(opts.DefaultCodec, "av1") {
 		m.codecCursor = 1
 	}
@@ -309,6 +326,10 @@ func (m *setupModel) nextStepAfter(s setupStep) setupStep {
 			if m.opts.NeedCodec {
 				return next
 			}
+		case stepRedoHEVC:
+			if m.opts.CountHEVC != nil && m.opts.HEVCDone > 0 && (m.activeCodecFamily() == "av1" || m.answers.KeepHEVC) {
+				return next
+			}
 		case stepQualityPreset:
 			if m.opts.NeedQualityPreset {
 				return next
@@ -322,7 +343,7 @@ func (m *setupModel) nextStepAfter(s setupStep) setupStep {
 				return next
 			}
 		case stepForceHevc:
-			if m.opts.NeedForceHevc && !m.answers.RetryRejected {
+			if m.opts.NeedForceHevc && !m.answers.RetryRejected && m.activeCodecFamily() != "av1" {
 				return next
 			}
 		case stepParallelJobs:
@@ -391,7 +412,15 @@ func (m setupModel) update(msg tea.Msg) (setupModel, tea.Cmd) {
 		m.startupTick++
 		return m, waitStartupLine(m.opts.StartupCh)
 
+	case msgPressed:
+		return m.pressed(string(msg))
+
 	case tea.KeyMsg:
+		if k := msg.String(); k == "shift+tab" || k == "left" && m.step != stepFolder && m.step != stepParallelJobs {
+			if prev, ok := m.back(); ok {
+				return prev, nil
+			}
+		}
 		switch m.step {
 		case stepStartup:
 			return m.updateStepStartup(msg)
@@ -401,6 +430,8 @@ func (m setupModel) update(msg tea.Msg) (setupModel, tea.Cmd) {
 			return m.updateStepConfirm(msg)
 		case stepCodec:
 			return m.updateStepCodec(msg)
+		case stepRedoHEVC:
+			return m.updateStepRedoHEVC(msg)
 		case stepQualityPreset:
 			return m.updateStepQualityPreset(msg)
 		case stepFilmGrain:
@@ -432,87 +463,23 @@ func (m *setupModel) syncFpHeight() {
 	m.fp.Height = fpH
 }
 
-// splitHeights returns (fpHeight, selHeight) — the number of rows to give the
-// filepicker and the selection list respectively, so that everything fits
-// within m.height.
+// splitHeights returns the rows for the list of folders and for the list of the
+// chosen ones, so that the screen fits in m.height.
 func (m *setupModel) splitHeights() (fpHeight, selHeight int) {
-	// Measure actual chrome lines by rendering them. This avoids hard-coding
-	// a constant that silently drifts when the view layout changes.
-	chrome := m.chromeLineCount()
-	available := m.height - chrome
-	if available < 6 {
-		available = 6
-	}
-
+	footer := lipgloss.Height(m.footer(m.innerWidth()))
+	available := max(4, m.height-folderChrome-footer)
 	n := len(m.selectedPaths)
 	if n == 0 {
 		return available, 0
 	}
-
-	maxSel := available * 40 / 100
-	if maxSel < 1 {
-		maxSel = 1
-	}
-	if maxSel > 8 {
-		maxSel = 8
-	}
-	selH := n
-	if selH > maxSel {
-		selH = maxSel
-	}
-
-	fpH := available - selH
-	if fpH < 3 {
-		fpH = 3
-	}
-	return fpH, selH
-}
-
-// chromeLineCount returns the number of lines consumed by everything other than
-// the filepicker list and the selection items: title, label, hints, current
-// directory, border, and selection header (if any).
-func (m *setupModel) chromeLineCount() int {
-	w := m.width - 2
-	if w < 50 {
-		w = 50
-	}
-
-	// Border top + bottom.
-	lines := 2
-
-	// Title ("Video Converter — Setup") + blank line.
-	lines += 2
-
-	// "Select input folder"
-	lines++
-
-	// Hint bar — may wrap to multiple lines on narrow terminals.
-	hint := m.folderHint()
-	hintWidth := lipgloss.Width(hint)
-	innerW := w - 4
-	if innerW < 1 {
-		innerW = 1
-	}
-	hintLines := (hintWidth + innerW - 1) / innerW
-	if hintLines < 1 {
-		hintLines = 1
-	}
-	lines += hintLines
-
-	// Current directory + blank line before filepicker.
-	lines += 2
-
-	// Selection pane header (blank + label) when selections exist.
-	if len(m.selectedPaths) > 0 {
-		lines += 2
-	}
-
-	return lines
+	selHeight = min(n, 8, max(1, available*3/10))
+	return max(3, available-selHeight-1), selHeight // one line for the title of the list
 }
 
 // advance moves to the next needed step.
 func (m *setupModel) advance() {
 	prev := m.step
+	m.remember()
 	m.step = m.nextStepAfter(m.step)
 
 	// Compute destination space risks at the moment the output-drive choice
@@ -536,6 +503,28 @@ func (m *setupModel) advance() {
 		m.syncParallelRecommendation()
 		m.ti.Focus()
 	}
+}
+
+// remember keeps this question for back, before the next one replaces it.
+func (m *setupModel) remember() {
+	now := *m
+	now.past = nil
+	m.past = append(slices.Clip(m.past), now)
+	m.yesNoCursor = -1
+}
+
+// back returns to the previous question with the answers as they were then.
+func (m setupModel) back() (setupModel, bool) {
+	if len(m.past) == 0 {
+		return m, false
+	}
+	last := len(m.past) - 1
+	prev := m.past[last]
+	prev.past = m.past[:last]
+	prev.width, prev.height = m.width, m.height
+	prev.opts.AvailableDrives = m.opts.AvailableDrives
+	prev.syncFpHeight()
+	return prev, true
 }
 
 // activeCodecFamily returns the effective target codec ("av1" or "hevc").
@@ -716,64 +705,3 @@ func scanPaths(paths []string, extensions []string) confirmScan {
 
 // done returns true when setup has completed (all answers collected).
 func (m *setupModel) done() bool { return m.step == stepDone }
-
-// ── Setup view ────────────────────────────────────────────────────────────────
-
-var (
-	setupStyleTitle   = lipgloss.NewStyle().Foreground(lipgloss.Color("#7C3AED")).Bold(true)
-	setupStyleLabel   = lipgloss.NewStyle().Foreground(lipgloss.Color("#E5E7EB")).Bold(true)
-	setupStyleHint    = lipgloss.NewStyle().Foreground(lipgloss.Color("#6B7280"))
-	setupStyleAnswer  = lipgloss.NewStyle().Foreground(lipgloss.Color("#22C55E")).Bold(true)
-	setupStyleCurrent = lipgloss.NewStyle().Foreground(lipgloss.Color("#A78BFA"))
-	setupStyleBorder  = lipgloss.NewStyle().
-				Border(lipgloss.RoundedBorder()).
-				BorderForeground(lipgloss.Color("#4B5563"))
-	setupStyleCursor            = lipgloss.NewStyle().Foreground(lipgloss.Color("#7C3AED")).Bold(true)
-	setupStyleDriveNormal       = lipgloss.NewStyle().Foreground(lipgloss.Color("#E5E7EB"))
-	setupStyleDriveSelected     = lipgloss.NewStyle().Foreground(lipgloss.Color("#7C3AED")).Bold(true)
-	setupStyleDriveEnough       = lipgloss.NewStyle().Foreground(lipgloss.Color("#22C55E"))            // green — enough free space
-	setupStyleDriveInsufficient = lipgloss.NewStyle().Foreground(lipgloss.Color("#EF4444"))            // red — not enough space
-	setupStyleWarn              = lipgloss.NewStyle().Foreground(lipgloss.Color("#F59E0B")).Bold(true) // amber — warning
-	setupStyleStartupLine       = lipgloss.NewStyle().Foreground(lipgloss.Color("#E5E7EB"))
-	setupStyleStartupDim        = lipgloss.NewStyle().Foreground(lipgloss.Color("#6B7280"))
-	setupStyleSpinner           = lipgloss.NewStyle().Foreground(lipgloss.Color("#A78BFA")).Bold(true)
-)
-
-var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
-
-func (m setupModel) view() string {
-	w := m.width - 2
-	if w < 50 {
-		w = 50
-	}
-
-	var b strings.Builder
-
-	// Title
-	b.WriteString(setupStyleTitle.Render(i18n.T("Video Converter  —  Setup")) + "\n\n")
-
-	switch m.step {
-	case stepStartup:
-		b.WriteString(m.viewStepStartup())
-	case stepFolder:
-		b.WriteString(m.viewStepFolder(w))
-	case stepConfirm:
-		b.WriteString(m.viewStepConfirm(w))
-	case stepCodec:
-		b.WriteString(m.viewStepCodec())
-	case stepQualityPreset:
-		b.WriteString(m.viewStepQualityPreset())
-	case stepFilmGrain:
-		b.WriteString(m.viewStepFilmGrain())
-	case stepBypass, stepForceHevc:
-		b.WriteString(m.viewStepYesNo())
-	case stepParallelJobs:
-		b.WriteString(m.viewStepParallelJobs())
-	case stepOutputDrive:
-		b.WriteString(m.viewStepOutputDrive(w))
-	case stepDriveSpaceWarn:
-		b.WriteString(m.viewStepDriveSpaceWarn(w))
-	}
-
-	return setupStyleBorder.Width(w).MaxHeight(m.height).Render(b.String()) + "\n"
-}

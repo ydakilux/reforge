@@ -8,6 +8,14 @@ Converting never changes or deletes your original videos, whatever the result. T
 
 Right-click `reforge.exe`, choose **Properties**, tick **Unblock**, then **OK**. Windows does this to files downloaded from the internet.
 
+## An original is too big for the Recycle Bin
+
+When you replace an original, it goes to the Recycle Bin. If it does not fit, Windows would delete it for good, so Reforge leaves both videos as they are.
+
+1. Check what is in the Recycle Bin, then empty it.
+2. If it is still too small: right-click the Recycle Bin on the desktop, choose **Properties**, select the drive, choose **Custom size** and enter a larger number of MB (10000 is about 10 GB). Then press **OK**.
+3. Go back to **Originals** and replace the videos again.
+
 ## No VMAF score, only SSIM
 
 Your FFmpeg was built without `libvmaf`. Reforge then only shows an SSIM score: it cannot search for the best setting per file, and it does **not** reject files for low quality. Check with `ffmpeg -filters`, which must list `libvmaf`, and install a build that has it if needed.
@@ -26,7 +34,7 @@ Your FFmpeg was built without `libvmaf`. Reforge then only shows an SSIM score: 
 Reforge deletes a conversion that saves nothing (`not_beneficial`) or looks worse than allowed (`low_quality`), and does not try that file again. A retry makes sense after an update that improves the measurement (such as 0.14.0), or with another encoder or preset:
 
 - **Terminal**: `reforge.exe --retry-rejected D:\Videos\`, or answer `r` to the re-conversion question (Express Mode does not ask it).
-- **Web page**: tick **Retry only the rejected files** in **New Run**. The box is cleared once the run is started.
+- **Web page**: tick **Retry only the rejected videos** in **Convert**, under **More options**. The box is cleared once the run is started.
 - **Scripts**: `reforge.exe --non-interactive --retry-rejected D:\Videos\`
 
 Only rejected files in the given folders are converted: good conversions, new files and failed files are left alone. Sources in HEVC or AV1 need no `--force-hevc` or `--force-av1`, but AV1 is never converted to HEVC. Do not leave the option in a task that runs every day: a file that is rejected again would be converted again each time.

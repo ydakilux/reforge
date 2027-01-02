@@ -58,7 +58,7 @@ func TestCollectSummaryData_MixedStats(t *testing.T) {
 		a.stats.AddConverted(false, 500, 600)
 	}
 	for i := 0; i < 4; i++ {
-		a.stats.IncrFilesSkipped()
+		a.stats.AddSkipped("cached")
 	}
 	a.stats.IncrFilesErrored()
 
@@ -190,7 +190,7 @@ func TestBuildStatsSummary_MatchesFileCounts(t *testing.T) {
 	a.stats.AddConverted(true, 5000, 3000)
 	a.stats.AddConverted(false, 4000, 5000)
 	for i := 0; i < 3; i++ {
-		a.stats.IncrFilesSkipped()
+		a.stats.AddSkipped("cached")
 	}
 	a.stats.IncrFilesErrored()
 	a.stats.IncrFilesErrored()
@@ -239,7 +239,7 @@ func TestBuildStatsSummary_IncludesByteSizes(t *testing.T) {
 func TestBuildStatsSummary_NoByteSectionWhenZero(t *testing.T) {
 	a := newTestApp()
 	a.stats.IncrFilesAnalyzed()
-	a.stats.IncrFilesSkipped()
+	a.stats.AddSkipped("cached")
 
 	lines := a.buildStatsSummary(0)
 	joined := strings.Join(lines, "\n")
@@ -293,7 +293,7 @@ func TestBuildStatsSummaryBox_ContainsFileCountsAndBytes(t *testing.T) {
 	}
 	a.stats.AddConverted(true, 10*1024*1024, 6*1024*1024)
 	a.stats.AddConverted(true, 8*1024*1024, 5*1024*1024)
-	a.stats.IncrFilesSkipped()
+	a.stats.AddSkipped("cached")
 
 	lines := a.buildStatsSummaryBox(30 * time.Second)
 	joined := strings.Join(lines, "\n")
@@ -326,16 +326,16 @@ func TestBuildStatsSummary_IncludesVMAFAndLowQuality(t *testing.T) {
 	a.stats.AddLowQuality(8 * 1024 * 1024)
 
 	plain := strings.Join(a.buildStatsSummary(10*time.Second), "\n")
-	if !strings.Contains(plain, "Low VMAF:") {
-		t.Errorf("expected Low VMAF line in plain summary, got:\n%s", plain)
+	if !strings.Contains(plain, "Low quality:") {
+		t.Errorf("expected Low quality line in plain summary, got:\n%s", plain)
 	}
 	if !strings.Contains(plain, "Average VMAF:") || !strings.Contains(plain, "96.4") || !strings.Contains(plain, "93.2") {
 		t.Errorf("expected Average VMAF 96.4 (min 93.2) in plain summary, got:\n%s", plain)
 	}
 
 	box := strings.Join(a.buildStatsSummaryBox(10*time.Second), "\n")
-	if !strings.Contains(box, "Average VMAF:") || !strings.Contains(box, "Low VMAF:") {
-		t.Errorf("expected Average VMAF and Low VMAF in box summary, got:\n%s", box)
+	if !strings.Contains(box, "Average VMAF:") || !strings.Contains(box, "Low quality:") {
+		t.Errorf("expected Average VMAF and Low quality in box summary, got:\n%s", box)
 	}
 }
 

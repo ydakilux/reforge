@@ -56,38 +56,6 @@ func TestRenderBarClampsPct(t *testing.T) {
 	}
 }
 
-// ── padBetween ───────────────────────────────────────────────────────────────
-
-func TestPadBetweenBasic(t *testing.T) {
-	result := padBetween("LEFT", "RIGHT", 30)
-	if !strings.Contains(result, "LEFT") {
-		t.Error("padBetween result missing 'LEFT'")
-	}
-	if !strings.Contains(result, "RIGHT") {
-		t.Error("padBetween result missing 'RIGHT'")
-	}
-	// Should be at least width wide
-	w := lipgloss.Width(result)
-	if w < 30 {
-		t.Errorf("padBetween width=%d, want >= 30", w)
-	}
-}
-
-func TestPadBetweenMinGap(t *testing.T) {
-	// When left+right > width, gap is forced to 1
-	result := padBetween("VERYLONGLEFT", "VERYLONGRIGHT", 5)
-	if !strings.Contains(result, "VERYLONGLEFT") {
-		t.Error("padBetween missing left with narrow width")
-	}
-}
-
-func TestPadBetweenEmptyRight(t *testing.T) {
-	result := padBetween("LEFT", "", 20)
-	if !strings.Contains(result, "LEFT") {
-		t.Error("padBetween with empty right missing 'LEFT'")
-	}
-}
-
 // ── fmtDuration ──────────────────────────────────────────────────────────────
 
 func TestFmtDuration(t *testing.T) {
@@ -121,16 +89,14 @@ func TestTruncate(t *testing.T) {
 	}{
 		{"hello", 10, "hello"},
 		{"hello", 5, "hello"},
-		{"hello world", 8, "hello..."},
+		{"hello world", 8, "hello w…"},
 		{"hello", 0, ""},
-		{"hello", 3, "hel"}, // maxLen<=3: no ellipsis
-		{"hello", 2, "he"},
-		{"hello", 1, "h"},
+		{"hello", 3, "he…"},
+		{"hello", 2, "h…"},
+		{"hello", 1, "…"},
 		{"", 5, ""},
-		// Wide runes are 2 cells: with 4 cells only "..." fits (a 2-cell rune
-		// plus "..." would be 5 cells and overflow the line).
-		{"日本語テスト", 4, "..."},
-		{"日本語テスト", 5, "日..."}, // 2 cells + "..." = 5
+		{"日本語テスト", 4, "日…"}, // wide runes are 2 cells: a second one would overflow
+		{"日本語テスト", 5, "日本…"},
 	}
 	for _, tc := range tests {
 		got := truncate(tc.s, tc.maxLen)
@@ -140,34 +106,12 @@ func TestTruncate(t *testing.T) {
 	}
 }
 
-// ── truncateANSI ─────────────────────────────────────────────────────────────
-
-func TestTruncateANSI(t *testing.T) {
-	// Plain string under limit — returned as-is
-	s := "hello"
-	if got := truncateANSI(s, 10); got != s {
-		t.Errorf("truncateANSI plain under limit: got %q, want %q", got, s)
-	}
-
-	// Zero limit
-	if got := truncateANSI("hello", 0); got != "" {
-		t.Errorf("truncateANSI zero limit: got %q, want empty", got)
-	}
-
-	// Plain string over limit
-	long := strings.Repeat("x", 30)
-	got := truncateANSI(long, 10)
-	if lipgloss.Width(got) > 10 {
-		t.Errorf("truncateANSI over limit: width=%d, want <=10", lipgloss.Width(got))
-	}
-}
-
 // ── model.logHeight ──────────────────────────────────────────────────────────
 
 func TestLogHeightNoJobs(t *testing.T) {
 	m := testModel()
 	m.height = 24
-	// used = 3 + 0*3 = 3; h = 24 - 4 - 3 = 17
+	// used = header, time, bar, blank, log title, state, buttons = 7
 	got := m.logHeight()
 	if got != 17 {
 		t.Errorf("logHeight() with 0 jobs = %d, want 17", got)
@@ -178,7 +122,7 @@ func TestLogHeightOneJob(t *testing.T) {
 	m := testModel()
 	m.height = 24
 	m.jobs = []*jobState{{}}
-	// used = 3 + 1*3 + 1(blank) = 7; h = 24 - 4 - 7 = 13
+	// 3 lines and a blank less than without jobs
 	got := m.logHeight()
 	if got != 13 {
 		t.Errorf("logHeight() with 1 job = %d, want 13", got)
@@ -268,11 +212,10 @@ func TestRenderControlBarDefault(t *testing.T) {
 	m := testModel()
 	m.width = 100
 	result := m.renderControlBar(80)
-	if !strings.Contains(result, "[p]") {
-		t.Errorf("default control bar should contain [p]: %q", result)
-	}
-	if !strings.Contains(result, "[q]") {
-		t.Errorf("default control bar should contain [q]: %q", result)
+	for _, label := range []string{"Pause", "PC in use", "Finish", "Stop"} {
+		if !strings.Contains(result, label) {
+			t.Errorf("default control bar should contain %s: %q", label, result)
+		}
 	}
 }
 
@@ -289,8 +232,8 @@ func TestRenderControlBarStopKindNow(t *testing.T) {
 	m := testModel()
 	m.stopKind = StopKindNow
 	result := m.renderControlBar(80)
-	if !strings.Contains(result, "Cancelling") {
-		t.Errorf("stopKindNow bar should contain 'Cancelling': %q", result)
+	if !strings.Contains(result, "Stopping") {
+		t.Errorf("stopKindNow bar should contain 'Stopping': %q", result)
 	}
 }
 
@@ -307,8 +250,8 @@ func TestRenderControlBarUserScrolled(t *testing.T) {
 	m := testModel()
 	m.userScrolled = true
 	result := m.renderControlBar(80)
-	if !strings.Contains(result, "[G]") {
-		t.Errorf("userScrolled bar should contain '[G]': %q", result)
+	if !strings.Contains(result, "Latest") {
+		t.Errorf("userScrolled bar should offer the latest lines: %q", result)
 	}
 }
 
@@ -579,16 +522,21 @@ func TestKeyWithNilOnControl(t *testing.T) {
 	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
 }
 
-func TestOnlyEnterAcceptsTheOfferOfTheSummary(t *testing.T) {
-	for key, want := range map[string]bool{"enter": true, "esc": false, "q": false} {
-		for _, offer := range []string{"clean up?", ""} {
-			next, _ := initialModel(SetupOptions{}, make(chan SetupAnswers, 1)).Update(msgShowSummary{offer: offer})
+func TestOffersOfTheSummary(t *testing.T) {
+	for key, want := range map[string]Offered{"enter": OfferedOriginals, "d": OfferedDuplicates, "esc": OfferedNothing, "q": OfferedNothing} {
+		for _, offers := range []Offers{{Originals: "clean up?", Duplicates: "copies?"}, {}} {
+			next, _ := initialModel(SetupOptions{}, make(chan SetupAnswers, 1)).Update(msgShowSummary{offers: offers})
 			msg := map[string]tea.KeyMsg{
 				"enter": {Type: tea.KeyEnter}, "esc": {Type: tea.KeyEsc}, "q": {Type: tea.KeyRunes, Runes: []rune("q")},
+				"d": {Type: tea.KeyRunes, Runes: []rune("d")},
 			}[key]
 			next, cmd := next.Update(msg)
-			if got := next.(model).offerTaken; got != (want && offer != "") || cmd == nil {
-				t.Errorf("%s with offer %q: accepted = %v, quits = %v", key, offer, got, cmd != nil)
+			wanted := want
+			if offers == (Offers{}) {
+				wanted = OfferedNothing
+			}
+			if got := next.(model).offerTaken; got != wanted || cmd == nil && (key != "d" || wanted != OfferedNothing) {
+				t.Errorf("%s with offers %q: accepted = %v, quits = %v", key, offers, got, cmd != nil)
 			}
 		}
 	}

@@ -49,7 +49,7 @@ On Windows, `ffmpeg_path` is `ffmpeg\\bin\\ffmpeg.exe` by default.
 
 | Field | Default | Description |
 |-------|---------|-------------|
-| `video_encoder` | `"auto"` | Encoder to use: `auto`, `auto_av1`, `hevc_nvenc`, `hevc_amf`, `hevc_qsv`, `libx265`, `av1_nvenc`, `av1_amf`, `av1_qsv`, `libsvtav1` |
+| `video_encoder` | `"auto"` | Encoder to use: `auto` (best format for this PC: AV1 if the graphics card makes it, else H.265), `auto_hevc`, `auto_av1`, `hevc_nvenc`, `hevc_amf`, `hevc_qsv`, `libx265`, `av1_nvenc`, `av1_amf`, `av1_qsv`, `libsvtav1` |
 | `quality_preset` | `"auto_vmaf"` | Encoding quality: `auto_vmaf`, `high_quality`, `balanced`, `space_saver` |
 | `verify_quality` | `true` | Verify output VMAF/SSIM score before keeping converted files |
 | `target_vmaf` / `min_vmaf` | `95.0` / `92.0` | Target VMAF for `auto_vmaf` and minimum acceptable VMAF floor |
@@ -62,7 +62,7 @@ On Windows, `ffmpeg_path` is `ffmpeg\\bin\\ffmpeg.exe` by default.
 | `notify.topic` | `""` | Secret channel for the notifications. The web interface creates one |
 | `notify.server` | `""` | Your own ntfy server, such as `"https://ntfy.example.com"`. Empty = the public `https://ntfy.sh` |
 | `max_queue_size` | `3` | Job queue buffer size |
-| `max_parallel_jobs` | `1` | Concurrent conversions (0 = use benchmark recommendation) |
+| `max_parallel_jobs` | `1` | Concurrent conversions (0 or 1 = use the number measured for your graphics card) |
 | `use_partial_hash` | `true` | Fast file identification using a partial BLAKE3 hash |
 | `language` | `""` | Display language: `"en"`, `"fr"`, or `""` = the language of the system (French or English) |
 | `log_level` | `"INFO"` | Log verbosity: `DEBUG`, `INFO`, `WARN`, `ERROR` |

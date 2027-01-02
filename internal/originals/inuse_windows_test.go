@@ -15,7 +15,7 @@ func TestOpenVideoStaysInPlace(t *testing.T) {
 		for _, share := range []uint32{0, windows.FILE_SHARE_READ} {
 			f := newFixture(t)
 			rec := f.video(ext)
-			if _, err := trash.Room(rec.SourcePath); err != nil {
+			if _, _, err := trash.Room(rec.SourcePath); err != nil {
 				t.Skip(err)
 			}
 			f.move = trash.Move // refuses the open file

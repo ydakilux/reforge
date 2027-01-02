@@ -13,6 +13,7 @@ import (
 
 	cfgpkg "github.com/ydakilux/reforge/internal/config"
 	"github.com/ydakilux/reforge/internal/encoder"
+	"github.com/ydakilux/reforge/internal/fileutil"
 	"github.com/ydakilux/reforge/internal/gpu/benchmark"
 	"github.com/ydakilux/reforge/internal/gpu/hardware"
 	"github.com/ydakilux/reforge/internal/i18n"
@@ -45,7 +46,7 @@ func RunPCAdvisor(
 	onProgress func(step string),
 ) (*webui.AdvisorReport, error) {
 	if ffmpegExe == "" {
-		return nil, i18n.Errorf("ffmpeg executable not found")
+		return nil, i18n.Errorf("FFmpeg, the program that does the conversion, was not found. Put ffmpeg.exe in the folder of reforge.exe.")
 	}
 	reportStart := time.Now()
 	hw := queryHardware(ffmpegExe)
@@ -64,7 +65,7 @@ func RunPCAdvisor(
 
 	tmpDir, err := os.MkdirTemp("", "reforge-advisor-*")
 	if err != nil {
-		return nil, i18n.Errorf("create temp dir: %w", err)
+		return nil, i18n.Errorf("Reforge could not create a working folder: %s.", fileutil.Reason(err))
 	}
 	defer os.RemoveAll(tmpDir)
 
@@ -73,7 +74,7 @@ func RunPCAdvisor(
 	}
 	refPath := filepath.Join(tmpDir, "ref.mp4")
 	if err := generateAdvisorReference(ctx, ffmpegExe, refPath); err != nil {
-		return nil, i18n.Errorf("generate reference clip: %w", err)
+		return nil, i18n.Errorf("FFmpeg could not make the test video: %s.", fileutil.Reason(err))
 	}
 	refInfo, err := os.Stat(refPath)
 	if err != nil {

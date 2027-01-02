@@ -1,6 +1,7 @@
 package converter
 
 import (
+	"context"
 	"slices"
 	"strings"
 
@@ -52,7 +53,7 @@ func KeepOnGPUArgs(encoderName string, videoInfo *types.VideoInfo, inputPath str
 // not be used, or "" when it is good. Two cases only show up in the result: a
 // picture cropped at the left or top, which comes out too large, and a picture
 // size that changes midway, which corrupts the image.
-func gpuFramesProblem(rc int, stderr, outputPath, ffprobeExe string, videoInfo *types.VideoInfo) string {
+func gpuFramesProblem(ctx context.Context, rc int, stderr, outputPath, ffprobeExe string, videoInfo *types.VideoInfo) string {
 	if rc != 0 {
 		return ffmpeg.SummarizeError(rc, stderr)
 	}
@@ -62,7 +63,7 @@ func gpuFramesProblem(rc int, stderr, outputPath, ffprobeExe string, videoInfo *
 	if ffmpeg.StderrTruncated(stderr) {
 		return "too many FFmpeg messages to check the result"
 	}
-	out, err := ffmpeg.GetMediaInfo(outputPath, ffprobeExe)
+	out, err := ffmpeg.GetMediaInfo(ctx, outputPath, ffprobeExe)
 	if err != nil {
 		return "the output cannot be read"
 	}

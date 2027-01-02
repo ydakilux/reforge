@@ -54,7 +54,11 @@ func originalsFixture(t *testing.T) originalsModel {
 func settle(m originalsModel, cmd tea.Cmd) originalsModel {
 	for cmd != nil {
 		var next tea.Model
-		next, cmd = m.Update(cmd())
+		msg := cmd()
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			msg = batch[0]() // without the clock that redraws the progress
+		}
+		next, cmd = m.Update(msg)
 		m = next.(originalsModel)
 	}
 	return m
@@ -108,6 +112,25 @@ func TestOriginalsScreenFitsTheTerminal(t *testing.T) {
 		view := m.View()
 		if h, w := lipgloss.Height(view), lipgloss.Width(view); h >= m.height || w >= m.width {
 			t.Errorf("state %d is %d x %d in a terminal of %d x %d", state, w, h, m.width, m.height)
+		}
+	}
+}
+
+func TestProgressFollowsTheDataCopied(t *testing.T) {
+	m := originalsFixture(t)
+	m.ticked[m.shown[0].ID], m.ticked[m.shown[1].ID] = true, true
+	m = press(m, "enter")
+	next, _ := m.updateKey("y")
+	m = next.(originalsModel)
+	for _, width := range []int{44, 100} {
+		m.width = width
+		m.copying.Store(nil)
+		if view := m.View(); !strings.Contains(view, "Video 1 of 2") || !strings.Contains(view, " 0 %") {
+			t.Errorf("before the copy:\n%s", view)
+		}
+		m.copying.Store(&originals.Progress{ID: m.queue[0], Copied: 20, Size: 40})
+		if view := m.View(); !strings.Contains(view, "25 %") || !strings.Contains(view, "Copying to D:\\, 20 B of 40 B") {
+			t.Errorf("half of the first of two:\n%s", view)
 		}
 	}
 }

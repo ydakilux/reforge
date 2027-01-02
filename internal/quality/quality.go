@@ -21,6 +21,7 @@ import (
 
 	"github.com/ydakilux/reforge/internal/encoder"
 	"github.com/ydakilux/reforge/internal/ffmpeg"
+	"github.com/ydakilux/reforge/internal/i18n"
 )
 
 // Metric identifies the objective quality filter used.
@@ -630,7 +631,7 @@ func FindOptimalCRF(ctx context.Context, opts CalibrateOptions) (CalibrateResult
 		if ctx.Err() != nil {
 			return CalibrateResult{}, ctx.Err()
 		}
-		emitStage(fmt.Sprintf("Auto-CRF · clip %d/%d", i+1, nWin))
+		emitStage(i18n.T("Taking samples, %d/%d", i+1, nWin))
 		emitPct((i*10)/nWin + 1)
 
 		refPath := filepath.Join(opts.TempDir, fmt.Sprintf("__vmaf_ref_%s_%d.mkv", opts.JobTag, i))
@@ -730,7 +731,7 @@ func FindOptimalCRF(ctx context.Context, opts CalibrateOptions) (CalibrateResult
 				return CalibrateResult{}, ctx.Err()
 			}
 			unitBase := (iter-1)*nClips*2 + i*2
-			emitStage(fmt.Sprintf("Auto-CRF %d/%d (q=%d) · enc %d/%d", iter, maxIter, mid, i+1, nClips))
+			emitStage(i18n.T("Finding the best setting, %d/%d", iter, maxIter))
 			emitPct(10 + (unitBase*89)/totalUnits)
 
 			encPath := filepath.Join(opts.TempDir, fmt.Sprintf("__vmaf_enc_%s_%d_%d.mkv", opts.JobTag, iter, i))
@@ -756,7 +757,7 @@ func FindOptimalCRF(ctx context.Context, opts CalibrateOptions) (CalibrateResult
 			}
 
 			uVmaf := unitBase + 1
-			emitStage(fmt.Sprintf("Auto-CRF %d/%d (q=%d) · VMAF %d/%d", iter, maxIter, mid, i+1, nClips))
+			emitStage(i18n.T("Finding the best setting, %d/%d", iter, maxIter))
 			emitPct(10 + (uVmaf*89)/totalUnits)
 			vmafProgress := func(subPct int) {
 				emitPct(10 + ((uVmaf*100+subPct)*89)/(totalUnits*100))

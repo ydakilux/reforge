@@ -22,14 +22,16 @@ How to start a conversion, every command-line option, the reports, and where the
 
 ![Main menu in the terminal](../assets/terminal-menu.png)
 
-The menu also gives access to the reports, the PC test, the web server and the language. It comes back after each report, until you start a conversion or quit. Any argument on the command line skips the menu.
+The menu also gives access to the history, the originals, the statistics, the PC test, the web server and the language. In a wide window, a preview of the selected entry is shown next to it. The menu comes back after each page, until you start a conversion or quit. Any argument on the command line skips the menu.
+
+Every button in the terminal can be clicked, or touched if your terminal passes touches on, for example over SSH from a tablet. The key of each button is written on it, and narrow windows are supported down to 40 columns.
 
 ### The questions at the start
 
 By default (**Express Mode**), Reforge uses your saved settings and asks only for what is missing: the folder and the output drive. Set `express_setup` to `false` in [`reforge.json`](CONFIGURATION.md) to choose the codec, the quality, the parallel jobs and the points below at each start.
 
 1. **Force re-conversion?** `N` skips the files that were already processed. `Y` processes everything again. `R` tries again only the files that an earlier run rejected, see [Retrying rejected files](TROUBLESHOOTING.md#retrying-rejected-files).
-2. **Test files that are already HEVC?** `N` skips them, `Y` compresses them again.
+2. **Compress the videos that are already H.265 again?** `N` skips them, `Y` compresses them again. Not asked with AV1, which always converts them.
 3. **Output drive**: the drive of the source, or another one.
 
 `--non-interactive` asks nothing at all.
@@ -40,15 +42,24 @@ When a run ends, its last screen offers to replace the originals of that run wit
 
 The list shows the size and the quality of each new file. **a** selects all, **Space** one, and **v** plays the new file. **Enter** asks for a confirmation: **y** sends the originals to the Recycle Bin and puts the new files in their places, **b** only does the first part. The [same rules](WEB_UI.md#originals) as in the web interface apply. With `--non-interactive`, Reforge never asks and never moves an original.
 
+### Remove duplicates
+
+If the run found videos with the same content, its last screen also offers to remove the extra ones: press **d**. Under **Originals** in the menu, **d** opens the same list for all runs. The video that stays is shown under the list. The keys are the same as for the originals, and the rules are in [Web interface](WEB_UI.md#duplicates).
+
 ## During a conversion
+
+![Conversion in the terminal](../assets/terminal-run.png)
+
+The finished files are listed with their result. `l` shows the full technical log instead, and `l` again goes back.
 
 | Key | Action |
 |-----|--------|
 | `p` | Pause / resume (running FFmpeg processes are suspended; timers and ETA exclude paused time) |
 | `e` | Cycle the PC-in-use mode: `eco` → `auto-pause` → `100%` |
 | `s` | Finish the current files, then stop (also works while paused) |
-| `q` / `Ctrl+C` | Cancel everything now — asks for confirmation (`y` or a second `Ctrl+C`); any other key keeps going |
-| `↑` `↓` `PgUp` `PgDn` `G` | Scroll the log |
+| `l` | Show the log, or the finished files |
+| `q` / `Ctrl+C` | Stop everything now — asks for confirmation (`y` or a second `Ctrl+C`); any other key keeps going. While it is stopping, `Ctrl+C` again closes Reforge at once |
+| `↑` `↓` `PgUp` `PgDn` `G` | Scroll the list |
 
 A cancelled file is not recorded as an error and its temporary file is removed, so it is picked up again on the next run.
 
@@ -69,7 +80,7 @@ Reforge watches keyboard/mouse input and fullscreen games/videos. While someone 
 | `pause` | FFmpeg processes are suspended (0% CPU/GPU) — a manual `[p]` pause is never overridden |
 | `off` | Always 100% |
 
-Full speed is restored after `activity.idle_minutes` (default `3`) of inactivity. Set it in `reforge.json` (`"activity": {"mode": "eco", "idle_minutes": 3}`), with `--activity-mode` / `--idle-minutes`, with `[e]` in the TUI, or live from the **PC Activity Mode** card in the Web UI.
+Full speed is restored after `activity.idle_minutes` (default `3`) of inactivity. Set it in `reforge.json` (`"activity": {"mode": "eco", "idle_minutes": 3}`), with `--activity-mode` / `--idle-minutes`, with `[e]` in the TUI, or live from **While the PC is in use** on the Live page of the web interface.
 
 ## Where the files go
 
@@ -93,7 +104,9 @@ In MP4 files, audio that MP4 cannot hold (such as DTS or TrueHD) is converted to
 ## What is skipped, kept or rejected
 
 - **Already processed**: every result is saved in `conversions.db`, by content. A file that you rename, or move on the same drive, is still recognised, and identical files are converted once per run.
-- **Already HEVC or AV1**: skipped, unless you add `--force-hevc` or `--force-av1`.
+- **Already HEVC**: converted if AV1 is chosen, skipped if HEVC is chosen, unless you add `--force-hevc`.
+- **Already AV1**: skipped, unless you add `--force-av1` to a run to AV1.
+- **Converted file that took the place of its original**: skipped, whatever its format, unless you add `--bypass`.
 - **Converted to HEVC earlier, AV1 chosen now**: converted again from the original, because AV1 is smaller. Both converted files are kept. The reverse is skipped.
 - **Dolby Vision**: skipped, because a conversion would lose its dynamic metadata.
 - **Not smaller** (`not_beneficial`) or **below the quality floor** (`low_quality`): the new file is deleted, the original stays.
@@ -110,7 +123,7 @@ reforge.exe [flags] <directory>
 |------|---------|-------------|
 | `--config` | `reforge.json` | Path to config file |
 | `--dry-run` | `false` | Preview mode, no actual conversion |
-| `--encoder` | `auto` | Encoder: `auto`, `auto_av1`, `hevc_nvenc`, `hevc_amf`, `hevc_qsv`, `libx265`, `av1_nvenc`, `av1_amf`, `av1_qsv`, `libsvtav1` |
+| `--encoder` | `auto` | Encoder: `auto` (best format for this PC), `auto_hevc`, `auto_av1`, `hevc_nvenc`, `hevc_amf`, `hevc_qsv`, `libx265`, `av1_nvenc`, `av1_amf`, `av1_qsv`, `libsvtav1` |
 | `--preset` | *(config)* | Quality preset: `auto_vmaf`, `high_quality`, `balanced`, `space_saver` |
 | `--auto-crf` | `false` | Shortcut for `--preset auto_vmaf` (per-file VMAF binary search) |
 | `--target-vmaf` | `95.0` | Target VMAF score when using `--auto-crf` / `auto_vmaf` |
@@ -119,7 +132,7 @@ reforge.exe [flags] <directory>
 | `--film-grain` | *(config)* | SVT-AV1 film grain synthesis level `0–50` (`0` = off, `6` = light cinema, `10` = strong) |
 | `--bypass` | `false` | Re-convert files already recorded in the cache database |
 | `--retry-rejected` | `false` | Convert only the files that an earlier run rejected (`not_beneficial` or `low_quality`), and leave all others alone. Takes precedence over `--bypass` |
-| `--force-hevc` | `false` | Re-compress files that are already H.265/HEVC (when targeting HEVC or AV1) |
+| `--force-hevc` | `false` | Re-compress files that are already H.265/HEVC to HEVC. AV1 converts them anyway |
 | `--force-av1` | `false` | Re-compress files that are already AV1 (when targeting AV1) |
 | `--same-drive` | `false` | Write output to the same drive as source (skips drive prompt) |
 | `--jobs` | `0` | Parallel conversion jobs; `0` uses benchmark recommendation |

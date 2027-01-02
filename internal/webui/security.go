@@ -155,7 +155,7 @@ func isLoopbackName(hostport string) bool {
 func (s *Server) requireOwner(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !s.isOwner(r) {
-			s.refuseUnauthenticated(w, r, i18n.T("the PIN is required for this action"))
+			s.refuseUnauthenticated(w, r, i18n.T("Enter the PIN of Reforge to do this."))
 			return
 		}
 		next(w, r)
@@ -165,7 +165,7 @@ func (s *Server) requireOwner(next http.HandlerFunc) http.HandlerFunc {
 // refuseUnauthenticated answers a request without a valid token.
 func (s *Server) refuseUnauthenticated(w http.ResponseWriter, r *http.Request, msg string) {
 	if s.limiter.locked(clientIP(r)) {
-		writeJSONError(w, http.StatusTooManyRequests, "too many wrong tokens, try again later")
+		writeJSONError(w, http.StatusTooManyRequests, i18n.T("Too many wrong PINs. Wait a few minutes, then try again."))
 		return
 	}
 	writeJSONError(w, http.StatusUnauthorized, msg)
@@ -178,7 +178,7 @@ func (s *Server) checkHost(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.cfg.AuthToken == "" && !isLocalOrIP(r.Host) {
 			writeJSONError(w, http.StatusForbidden,
-				"set a token (web.auth_token) to use Reforge through a host name")
+				i18n.T("For your safety, Reforge only opens under a name once it has a PIN. Use its address in numbers, such as http://192.168.1.10:8300, or set a PIN in Settings."))
 			return
 		}
 		next.ServeHTTP(w, r)

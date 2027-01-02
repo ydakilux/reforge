@@ -49,7 +49,7 @@ func TestDiscoverFiles_BasicExtensionFilter(t *testing.T) {
 	createFile(t, filepath.Join(dir, "data.json"))
 
 	extensions := []string{".MP4", ".AVI", ".MKV", ".MOV", ".WMV"}
-	files, baseMap := discovery.DiscoverFiles([]string{dir}, extensions, newTestLogger())
+	files, baseMap := discovery.DiscoverFiles(t.Context(), []string{dir}, extensions, newTestLogger())
 
 	got := basenames(files)
 	want := []string{"video1.mp4", "video2.avi", "video3.mkv"}
@@ -79,7 +79,7 @@ func TestDiscoverFiles_CaseInsensitive(t *testing.T) {
 	createFile(t, filepath.Join(dir, "mixed.Mp4"))
 
 	extensions := []string{".MP4"}
-	files, _ := discovery.DiscoverFiles([]string{dir}, extensions, newTestLogger())
+	files, _ := discovery.DiscoverFiles(t.Context(), []string{dir}, extensions, newTestLogger())
 
 	if len(files) != 3 {
 		t.Fatalf("expected 3 files, got %d: %v", len(files), basenames(files))
@@ -97,7 +97,7 @@ func TestDiscoverFiles_NestedDirectories(t *testing.T) {
 	createFile(t, filepath.Join(root, "sub1", "notes.txt"))
 
 	extensions := []string{".MP4", ".AVI", ".MKV", ".MOV"}
-	files, _ := discovery.DiscoverFiles([]string{root}, extensions, newTestLogger())
+	files, _ := discovery.DiscoverFiles(t.Context(), []string{root}, extensions, newTestLogger())
 
 	got := basenames(files)
 	want := []string{"deep1.avi", "deep2.mkv", "deep3.mov", "top.mp4"}
@@ -117,7 +117,7 @@ func TestDiscoverFiles_EmptyDirectory(t *testing.T) {
 	dir := t.TempDir()
 
 	extensions := []string{".MP4", ".AVI", ".MKV"}
-	files, baseMap := discovery.DiscoverFiles([]string{dir}, extensions, newTestLogger())
+	files, baseMap := discovery.DiscoverFiles(t.Context(), []string{dir}, extensions, newTestLogger())
 
 	if len(files) != 0 {
 		t.Fatalf("expected 0 files for empty dir, got %d: %v", len(files), files)
@@ -137,7 +137,7 @@ func TestDiscoverFiles_MultiplePaths(t *testing.T) {
 	createFile(t, filepath.Join(dir2, "d.wmv"))
 
 	extensions := []string{".MP4", ".AVI", ".MKV", ".WMV"}
-	files, baseMap := discovery.DiscoverFiles([]string{dir1, dir2}, extensions, newTestLogger())
+	files, baseMap := discovery.DiscoverFiles(t.Context(), []string{dir1, dir2}, extensions, newTestLogger())
 
 	got := basenames(files)
 	want := []string{"a.mp4", "b.avi", "c.mkv", "d.wmv"}
@@ -174,7 +174,7 @@ func TestDiscoverFiles_NonexistentPath(t *testing.T) {
 	fakePath := filepath.Join(t.TempDir(), "does_not_exist")
 
 	extensions := []string{".MP4"}
-	files, baseMap := discovery.DiscoverFiles([]string{fakePath}, extensions, newTestLogger())
+	files, baseMap := discovery.DiscoverFiles(t.Context(), []string{fakePath}, extensions, newTestLogger())
 
 	if len(files) != 0 {
 		t.Fatalf("expected 0 files for nonexistent path, got %d: %v", len(files), files)
@@ -191,7 +191,7 @@ func TestDiscoverFiles_SkipsReforgedOutputDir(t *testing.T) {
 	createFile(t, filepath.Join(dir, "REFORGED", "_TEMP", "x", "__tmp__abcd1234_1.mp4"))
 	createFile(t, filepath.Join(dir, "Sub", "b.mp4"))
 
-	files, _ := discovery.DiscoverFiles([]string{dir}, []string{".MP4"}, newTestLogger())
+	files, _ := discovery.DiscoverFiles(t.Context(), []string{dir}, []string{".MP4"}, newTestLogger())
 	if len(files) != 2 {
 		t.Fatalf("got %d files %v, want 2 (REFORGED must be ignored)", len(files), files)
 	}
@@ -208,7 +208,7 @@ func TestDiscoverFiles_OverlappingPathsDeduplicated(t *testing.T) {
 	createFile(t, filepath.Join(sub, "b.mp4"))
 	createFile(t, filepath.Join(dir, "a.mp4"))
 
-	files, baseMap := discovery.DiscoverFiles([]string{dir, sub}, []string{".MP4"}, newTestLogger())
+	files, baseMap := discovery.DiscoverFiles(t.Context(), []string{dir, sub}, []string{".MP4"}, newTestLogger())
 	if len(files) != 2 {
 		t.Fatalf("got %d files %v, want 2 (no duplicates)", len(files), files)
 	}

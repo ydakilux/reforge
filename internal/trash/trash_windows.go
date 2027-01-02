@@ -45,42 +45,41 @@ var (
 	iidFileOperationSnk = windows.GUID{Data1: 0x04b0f1a7, Data2: 0x9490, Data3: 0x44bc, Data4: [8]byte{0x96, 0xe1, 0x42, 0x96, 0xa3, 0x12, 0x52, 0xe2}}
 	iidUnknown          = windows.GUID{Data4: [8]byte{0xc0, 0, 0, 0, 0, 0, 0, 0x46}}
 
-	ole32                 = windows.NewLazySystemDLL("ole32.dll")
-	shell32               = windows.NewLazySystemDLL("shell32.dll")
-	procCoCreateInstance  = ole32.NewProc("CoCreateInstance")
-	procItemFromName      = shell32.NewProc("SHCreateItemFromParsingName")
-	procQueryRecycleBin   = shell32.NewProc("SHQueryRecycleBinW")
-	errPermanentlyDeleted = errors.New("Windows deleted the file without the Recycle Bin")
+	ole32                = windows.NewLazySystemDLL("ole32.dll")
+	shell32              = windows.NewLazySystemDLL("shell32.dll")
+	procCoCreateInstance = ole32.NewProc("CoCreateInstance")
+	procItemFromName     = shell32.NewProc("SHCreateItemFromParsingName")
+	procQueryRecycleBin  = shell32.NewProc("SHQueryRecycleBinW")
 )
 
 // room fails closed: anything unknown about the bin counts as "no bin".
-func room(path string) (int64, error) {
+func room(path string) (free, limit int64, err error) {
 	root, guid, err := volumeOf(path)
 	if err != nil {
-		return 0, fmt.Errorf("%w: %w", ErrNoBin, err)
+		return 0, 0, fmt.Errorf("%w: %w", ErrNoBin, err)
 	}
 	rootPtr, err := windows.UTF16PtrFromString(root)
 	if err != nil {
-		return 0, fmt.Errorf("path: %w", err)
+		return 0, 0, fmt.Errorf("path: %w", err)
 	}
 	if windows.GetDriveType(rootPtr) != windows.DRIVE_FIXED {
-		return 0, ErrNoBin // network drives, USB sticks and memory cards have none
+		return 0, 0, ErrNoBin // network drives, USB sticks and memory cards have none
 	}
 	for _, hive := range []registry.Key{registry.LOCAL_MACHINE, registry.CURRENT_USER} {
 		if off, ok := registryNumber(hive, policiesKey, "NoRecycleFiles"); ok && off != 0 {
-			return 0, ErrNoBin
+			return 0, 0, ErrNoBin
 		}
 	}
 	if off, ok := registryNumber(registry.CURRENT_USER, bitBucketKey+guid, "NukeOnDelete"); ok && off != 0 {
-		return 0, ErrNoBin
+		return 0, 0, ErrNoBin
 	}
 
 	var total uint64
 	if err := windows.GetDiskFreeSpaceEx(rootPtr, nil, &total, nil); err != nil {
-		return 0, fmt.Errorf("%w: %w", ErrNoBin, err)
+		return 0, 0, fmt.Errorf("%w: %w", ErrNoBin, err)
 	}
 	// Without a setting, Windows reserves 10% of the first 40 GB and 5% of the rest.
-	limit := int64(total / 20)
+	limit = int64(total / 20)
 	if mb, ok := registryNumber(registry.CURRENT_USER, bitBucketKey+guid, "MaxCapacity"); ok {
 		limit = int64(mb) << 20
 	}
@@ -92,9 +91,9 @@ func room(path string) (int64, error) {
 
 	used, err := binSize(root, rootPtr)
 	if err != nil {
-		return 0, fmt.Errorf("%w: %w", ErrNoBin, err)
+		return 0, 0, fmt.Errorf("%w: %w", ErrNoBin, err)
 	}
-	return max(limit-used, 0), nil
+	return max(limit-used, 0), limit, nil
 }
 
 // volumeOf returns the root folder of the volume that holds path, and its "{GUID}".
@@ -224,7 +223,7 @@ func move(path string) error {
 	case errors.Is(statErr, os.ErrNotExist) && snk.recycled:
 		return nil
 	case errors.Is(statErr, os.ErrNotExist):
-		return errPermanentlyDeleted
+		return ErrDeleted
 	case snk.refused:
 		return ErrNoBin
 	case failed(snk.result):

@@ -4,7 +4,7 @@
 // (most recent first); right pane shows aggregate stats for the selected run
 // plus the list of files converted in that run.
 //
-// Triggered from the launcher menu's "Recent runs" entry. Navigation:
+// Triggered from the launcher menu's "History" entry. Navigation:
 //
 //	↑/↓ or j/k   move selection in the active pane
 //	Tab          toggle focus between run list and file list
@@ -14,6 +14,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -26,6 +27,8 @@ import (
 
 	"github.com/ydakilux/reforge/internal/database"
 	"github.com/ydakilux/reforge/internal/i18n"
+	"github.com/ydakilux/reforge/internal/outcome"
+	"github.com/ydakilux/reforge/internal/theme"
 )
 
 // runsBrowserResult tells the caller whether the browser exited normally or
@@ -42,7 +45,7 @@ const (
 // runsBrowserBack (Esc/q, or the program closing normally).
 func runRunsBrowser(store database.Store) runsBrowserResult {
 	m := newRunsBrowserModel(store)
-	p := tea.NewProgram(m, tea.WithAltScreen())
+	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	final, err := p.Run()
 	if err != nil {
 		fmt.Println(i18n.T("runs browser error:"), err)
@@ -134,7 +137,7 @@ func (m runsBrowserModel) loadRuns() tea.Cmd {
 	store := m.store
 	return func() tea.Msg {
 		if store == nil {
-			return runsLoadedMsg{err: i18n.Errorf("database unavailable")}
+			return runsLoadedMsg{err: i18n.Errorf("Reforge cannot open its history. Your videos are not affected. Close any other Reforge, then start it again.")}
 		}
 		runs, err := store.GetRuns(context.Background(), 0)
 		return runsLoadedMsg{runs: runs, err: err}
@@ -149,7 +152,7 @@ func (m runsBrowserModel) loadFilesFor(idx int) tea.Cmd {
 	runID := m.runs[idx].ID
 	return func() tea.Msg {
 		if store == nil {
-			return filesLoadedMsg{runID: runID, err: i18n.Errorf("database unavailable")}
+			return filesLoadedMsg{runID: runID, err: i18n.Errorf("Reforge cannot open its history. Your videos are not affected. Close any other Reforge, then start it again.")}
 		}
 		files, err := store.GetRunFiles(context.Background(), runID)
 		return filesLoadedMsg{runID: runID, files: files, err: err}
@@ -192,6 +195,16 @@ func (m runsBrowserModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.clampDetailScroll()
 		return m, nil
 
+	case tea.MouseMsg:
+		key, zone := theme.Press(msg, m.frame())
+		if key != "" {
+			return m.Update(theme.KeyMsg(key))
+		}
+		model, cmd := m.pressed(zone)
+		rm := model.(runsBrowserModel)
+		rm.clampDetailScroll()
+		return rm, cmd
+
 	case tea.KeyMsg:
 		model, cmd := m.updateKey(msg)
 		if rm, ok := model.(runsBrowserModel); ok {
@@ -209,6 +222,10 @@ func (m runsBrowserModel) updateKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.result = runsBrowserQuit
 		return m, tea.Quit
 	case "esc", "q", "b", "backspace":
+		if m.narrow() && m.width > 0 && m.pane == paneFiles {
+			m.pane = paneRuns
+			return m, nil
+		}
 		m.result = runsBrowserBack
 		return m, tea.Quit
 	case "tab":
@@ -233,46 +250,41 @@ func (m runsBrowserModel) updateRunsPane(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if len(m.runs) == 0 {
 		return m, nil
 	}
-	prev := m.runCursor
+	to := m.runCursor
 	switch msg.String() {
 	case "up", "k":
-		if m.runCursor > 0 {
-			m.runCursor--
-		}
+		to--
 	case "down", "j":
-		if m.runCursor < len(m.runs)-1 {
-			m.runCursor++
-		}
+		to++
 	case "home", "g":
-		m.runCursor = 0
+		to = 0
 	case "end", "G":
-		m.runCursor = len(m.runs) - 1
+		to = len(m.runs) - 1
 	case "pgup":
-		m.runCursor -= 10
-		if m.runCursor < 0 {
-			m.runCursor = 0
-		}
+		to -= 10
 	case "pgdown":
-		m.runCursor += 10
-		if m.runCursor >= len(m.runs) {
-			m.runCursor = len(m.runs) - 1
-		}
-	case "enter":
-		// Force reload even if already loaded.
-		return m, m.loadFilesFor(m.runCursor)
+		to += 10
+	case "enter", "right", "l":
+		m.pane = paneFiles
+		return m, nil
 	}
-	if m.runCursor != prev {
-		// Selection changed → load files for the new run and reset the
-		// right-pane scroll position so the new run's meta is visible.
-		m.files = nil
-		m.filesErr = nil
-		m.loadedFor = -1
-		m.detailScroll = 0
-		m.fileCursor = 0
-		m.collapsedFolders = make(map[string]bool)
-		return m, m.loadFilesFor(m.runCursor)
+	cmd := m.selectRun(max(0, min(to, len(m.runs)-1)))
+	return m, cmd
+}
+
+// selectRun shows another run from its first line and loads its files.
+func (m *runsBrowserModel) selectRun(i int) tea.Cmd {
+	if i == m.runCursor || i < 0 || i >= len(m.runs) {
+		return nil
 	}
-	return m, nil
+	m.runCursor = i
+	m.files = nil
+	m.filesErr = nil
+	m.loadedFor = -1
+	m.detailScroll = 0
+	m.fileCursor = 0
+	m.collapsedFolders = make(map[string]bool)
+	return m.loadFilesFor(i)
 }
 
 func (m runsBrowserModel) updateFilesPane(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
@@ -378,95 +390,101 @@ func (m *runsBrowserModel) cursorToFolder(name string) {
 // ── View ─────────────────────────────────────────────────────────────────────
 
 var (
-	runsStyleTitle = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#7C3AED")).
-			Bold(true)
-	runsStyleHint = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#6B7280"))
-	runsStyleHeader = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#A78BFA")).
-			Bold(true)
-	runsStylePaneFocused = lipgloss.NewStyle().
-				Border(lipgloss.RoundedBorder()).
-				BorderForeground(lipgloss.Color("#7C3AED")).
-				Padding(0, 1)
-	runsStylePaneBlur = lipgloss.NewStyle().
-				Border(lipgloss.RoundedBorder()).
-				BorderForeground(lipgloss.Color("#374151")).
-				Padding(0, 1)
-	runsStyleSelected = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#7C3AED")).
-				Bold(true)
-	runsStyleDim = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#9CA3AF"))
-	runsStyleLegacy = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#92400E"))
-	runsStyleError = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#DC2626"))
-	runsStyleSaved = lipgloss.NewStyle().
-			Foreground(lipgloss.Color("#10B981"))
-	runsStyleSkipOnly = lipgloss.NewStyle().
-				Foreground(lipgloss.Color("#0EA5E9"))
+	runsStyleHint     = theme.Muted
+	runsStyleHeader   = theme.Strong
+	runsStyleSelected = theme.Selected
+	runsStyleDim      = theme.Muted
+	runsStyleLegacy   = theme.Caution
+	runsStyleError    = theme.Problem
+	runsStyleSaved    = theme.OK
+	runsStyleSkipOnly = lipgloss.NewStyle().Foreground(theme.Steel)
 )
 
-func (m runsBrowserModel) View() string {
+func (m runsBrowserModel) View() string { return theme.Strip(m.frame()) }
+
+// narrow tells that only one of the two panes fits, as on a phone.
+func (m runsBrowserModel) narrow() bool { return m.width < 90 }
+
+// frame draws the screen with the marks of what can be pressed.
+func (m runsBrowserModel) frame() string {
 	if m.width == 0 || m.height == 0 {
 		return i18n.T("Loading…")
 	}
-
-	title := runsStyleTitle.Render(i18n.T("Reforge  —  Recent runs"))
-	hint := runsStyleHint.Render(i18n.T("[↑/↓] move   [space/c/e] folder   [C/E] all   [Tab] switch pane   [Enter] reload   [Esc/q] back"))
-
-	// Bubbletea's renderer expects the view to fit in (m.height - 1) rows so
-	// the bottom row is left for the cursor and the alt-screen reset; writing
-	// the full m.height rows can scroll the viewport and corrupt subsequent
-	// frames. The vertical budget below targets m.height - 1 total rows:
-	//   title         : 1
-	//   hint          : 1
-	//   blank line    : 1
-	//   pane row      : innerH (lipgloss border adds 2 rows internally,
-	//                   so the rendered pane occupies innerH + 2 rows)
-	// → innerH = (m.height - 1) - 3 - 2 = m.height - 6
-	frameH := m.height - 1
-	if frameH < 6 {
-		frameH = 6
+	w := max(20, m.width-2)
+	title := i18n.T("History")
+	if m.narrow() && m.pane == paneFiles && m.runCursor < len(m.runs) {
+		title = i18n.T("Run %d", m.runs[m.runCursor].ID)
 	}
-	innerH := frameH - 5
-	if innerH < 4 {
-		innerH = 4
+	rightW, h := m.detailViewport()
+	var body string
+	switch {
+	case m.narrow() && m.pane == paneRuns:
+		body = m.renderRunsList(w, h)
+	case m.narrow():
+		body = m.renderDetail(rightW, h)
+	default:
+		body = lipgloss.JoinHorizontal(lipgloss.Top,
+			m.box(m.pane == paneRuns).Width(runsListWidth+2).Height(h).Render(m.renderRunsList(runsListWidth, h)), " ",
+			m.box(m.pane == paneFiles).Width(rightW+2).Height(h).Render(theme.Zone("pane", m.renderDetail(rightW, h))))
 	}
-	leftW := m.width * 4 / 10
-	if leftW < 32 {
-		leftW = 32
+	return indentFrame(theme.Page(theme.Brand.Render(title)+"\n", body, "\n"+m.footer(w), w, m.height))
+}
+
+const runsListWidth = 42
+
+func (m runsBrowserModel) box(focused bool) lipgloss.Style {
+	color := theme.Line
+	if focused {
+		color = theme.Accent
 	}
-	rightW := m.width - leftW - 4 // 2 cols of border+padding per pane
-	if rightW < 30 {
-		rightW = 30
+	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(color).Padding(0, 1)
+}
+
+func (m runsBrowserModel) footer(w int) string {
+	buttons := []theme.Button{{Key: "esc", Label: i18n.T("Back")}}
+	switch {
+	case m.pane == paneFiles:
+		buttons = append(buttons,
+			theme.Button{Key: "C", Label: i18n.T("Close folders")}, theme.Button{Key: "E", Label: i18n.T("Open folders")})
+	case len(m.runs) > 0:
+		buttons = append(buttons, theme.Button{Key: "tab", Label: i18n.T("See the files"), Primary: true})
 	}
+	return theme.Bar(w, m.height, buttons...)
+}
 
-	contentH := innerH
-	left := m.renderRunsList(leftW-4, contentH)
-	right := m.renderDetail(rightW-4, contentH)
-
-	leftStyle := runsStylePaneBlur
-	rightStyle := runsStylePaneBlur
-	if m.pane == paneRuns {
-		leftStyle = runsStylePaneFocused
-	} else {
-		rightStyle = runsStylePaneFocused
+// detailViewport returns the size of the text of the right pane, which is the
+// whole screen when it is narrow.
+func (m runsBrowserModel) detailViewport() (w, h int) {
+	full := max(20, m.width-2)
+	h = m.height - 3 - lipgloss.Height(m.footer(full))
+	if m.narrow() {
+		return full, max(3, h)
 	}
+	return full - runsListWidth - 4 - 1 - 4, max(3, h-2)
+}
 
-	row := lipgloss.JoinHorizontal(lipgloss.Top,
-		leftStyle.Width(leftW).Height(innerH).Render(left),
-		rightStyle.Width(rightW).Height(innerH).Render(right),
-	)
-
-	body := title + "\n" + hint + "\n\n" + row
-	// Hard-clamp to frameH so the output never exceeds m.height-1 rows even
-	// if a styled line wraps unexpectedly inside lipgloss. Place then pads
-	// blank rows to keep the frame size constant across renders.
-	body = clampLines(body, frameH)
-	return lipgloss.Place(m.width, frameH, lipgloss.Left, lipgloss.Top, body)
+// pressed handles a press on a run, on a line of the right pane or on a pane.
+func (m runsBrowserModel) pressed(zone string) (tea.Model, tea.Cmd) {
+	var i int
+	if _, err := fmt.Sscanf(zone, "run:%d", &i); err == nil {
+		m.pane = paneRuns
+		cmd := m.selectRun(i)
+		if m.narrow() {
+			m.pane = paneFiles
+		}
+		return m, cmd
+	}
+	if zone != "pane" && !strings.HasPrefix(zone, "line:") {
+		return m, nil
+	}
+	m.pane = paneFiles
+	if _, err := fmt.Sscanf(zone, "line:%d", &i); err == nil {
+		m.fileCursor = i
+		if _, items := m.getVisibleItems(); i < len(items) && items[i].isFolder {
+			return m.updateFilesPane(theme.KeyMsg("enter"))
+		}
+	}
+	return m, nil
 }
 
 // clampLines truncates s to at most n lines, used to cap list content
@@ -484,82 +502,58 @@ func clampLines(s string, n int) string {
 
 func (m runsBrowserModel) renderRunsList(w, h int) string {
 	if m.runsErr != nil {
-		return runsStyleError.Render(i18n.T("Error loading runs: %v", m.runsErr))
+		return runsStyleError.Render(i18n.T("Reforge cannot read its history: %s. Your videos are not affected.", m.runsErr))
 	}
 	if len(m.runs) == 0 {
 		return runsStyleDim.Render(i18n.T("No runs recorded yet.\n\nStart a conversion and return here\nto browse it."))
 	}
 
+	// Each run takes two lines and a blank.
+	rows := max(1, (h+1)/3)
+	start := max(0, min(m.runCursor-rows/2, len(m.runs)-rows))
 	var b strings.Builder
-	b.WriteString(runsStyleHeader.Render(i18n.T("%d run(s)", len(m.runs))))
-	b.WriteString("\n\n")
-
-	// Header took 2 lines (label + blank). Each run renders as 2 lines
-	// (date/size header + indented detail). Compute the sliding window so
-	// the total output never exceeds h lines.
-	avail := h - 2
-	if avail < 2 {
-		avail = 2
-	}
-	rows := avail / 2
-	if rows < 2 {
-		rows = 2
-	}
-	start := m.runCursor - rows/2
-	if start < 0 {
-		start = 0
-	}
-	end := start + rows
-	if end > len(m.runs) {
-		end = len(m.runs)
-		start = end - rows
-		if start < 0 {
-			start = 0
-		}
-	}
-
-	for i := start; i < end; i++ {
+	for i := start; i < min(len(m.runs), start+rows); i++ {
 		r := m.runs[i]
-		// Build the prefix inline (do NOT pre-render with style.Render here)
-		// so the marker is not embedded as nested ANSI inside the outer
-		// style.Render(head) call below. Nested ANSI causes lipgloss to
-		// miscount the visual width and triggers spurious line wrapping.
-		prefix := "  "
-		style := runsStyleDim
-		if i == m.runCursor {
-			prefix = "❯ "
-			style = runsStyleSelected
-		}
-		ts := shortTimestamp(r.StartedAt)
-		head := i18n.T("%s%s  %d file(s)", prefix, ts, r.FileCount)
-		b.WriteString(style.Render(head))
-		if r.IsSkipOnly() {
-			b.WriteString("  " + runsStyleSkipOnly.Render(i18n.T("[skip only]")))
-		} else if r.Note == "legacy" {
-			b.WriteString("  " + runsStyleLegacy.Render(i18n.T("[legacy]")))
-		}
-		b.WriteString("\n")
-
-		var detail string
+		saved := r.OriginalBytes - r.ConvertedBytes
+		result, style := "−"+formatBytes(saved), runsStyleSaved
 		switch {
 		case r.IsSkipOnly():
-			// Skip-only sessions did no real conversion work — show that
-			// instead of the meaningless "0 B saved (0.0%)".
-			detail = i18n.T("    %d skipped (already HEVC) — %s scanned",
-				r.SkippedAlreadyHEVC, formatBytes(r.OriginalBytes))
-		case r.OriginalBytes > 0:
-			saved := r.OriginalBytes - r.ConvertedBytes
-			pct := float64(saved) / float64(r.OriginalBytes) * 100
-			detail = i18n.T("    %s → %s  (saved %s, %.1f%%)",
-				formatBytes(r.OriginalBytes), formatBytes(r.ConvertedBytes),
-				formatBytes(saved), pct)
-		default:
-			detail = i18n.T("    (no size data)")
+			result, style = i18n.T("nothing to do"), runsStyleSkipOnly
+		case r.OriginalBytes == 0 || saved <= 0:
+			result, style = i18n.T("no gain"), runsStyleDim
 		}
-		b.WriteString(runsStyleDim.Render(truncate(detail, w)))
-		b.WriteString("\n")
+		mark := "  "
+		if i == m.runCursor {
+			mark = "▌ "
+		}
+		id := fmt.Sprintf("run:%d", i)
+		b.WriteString(theme.Row(id, i == m.runCursor, theme.Spread(theme.Strong.Render(mark+shortTimestamp(r.StartedAt)), style.Render(result), w), w) + "\n")
+		names := make([]string, 0, len(r.SourcePaths))
+		for _, p := range r.SourcePaths {
+			names = append(names, filepath.Base(p))
+		}
+		detail := i18n.T("%d file(s)", r.FileCount)
+		if len(names) > 0 {
+			detail += ", " + strings.Join(names, ", ")
+		}
+		b.WriteString(theme.Zone(id, runsStyleDim.Render(theme.Cut("  "+detail, w))) + "\n\n")
 	}
-	return clampLines(b.String(), h)
+	return clampLines(strings.TrimRight(b.String(), "\n"), h)
+}
+
+// presetName names a quality preset as the web page does.
+func presetName(id string) string {
+	switch id {
+	case "auto_vmaf":
+		return i18n.T("automatic quality")
+	case "high_quality":
+		return i18n.T("high quality")
+	case "space_saver":
+		return i18n.T("compact")
+	case "balanced":
+		return i18n.T("balanced")
+	}
+	return id
 }
 
 // renderDetail builds the entire right-pane content for the selected run
@@ -623,7 +617,7 @@ func (m runsBrowserModel) renderDetail(w, h int) string {
 		case endIdx < total:
 			marker = "↓ "
 		}
-		out += "\n" + runsStyleHint.Render(i18n.T("%s%d–%d of %d  ·  PgUp/PgDn to scroll", marker, top, bot, total))
+		out += "\n" + runsStyleHint.Render(i18n.T("%s%d–%d of %d", marker, top, bot, total))
 	}
 
 	// Hard-clamp to h lines so that any edge-case mismatch between
@@ -648,29 +642,6 @@ func (m runsBrowserModel) detailContentLines(w int) (total int, cursorLine int) 
 	}
 	total = countLines(meta + files)
 	return total, cl
-}
-
-// detailViewport returns the width and height the right pane content has to
-// fit in, matching the calculations View() uses. Kept here so Update can
-// compute scroll bounds against the same numbers.
-func (m runsBrowserModel) detailViewport() (w, h int) {
-	frameH := m.height - 1
-	if frameH < 6 {
-		frameH = 6
-	}
-	innerH := frameH - 5
-	if innerH < 4 {
-		innerH = 4
-	}
-	leftW := m.width * 4 / 10
-	if leftW < 32 {
-		leftW = 32
-	}
-	rightW := m.width - leftW - 4
-	if rightW < 30 {
-		rightW = 30
-	}
-	return rightW - 4, innerH
 }
 
 // clampDetailScroll snaps m.detailScroll into [0, maxScroll] for the current
@@ -714,11 +685,14 @@ func (m *runsBrowserModel) clampDetailScroll() {
 // list is given only the remaining vertical budget.
 func (m runsBrowserModel) renderDetailMeta(r database.RunSummary, w int) string {
 	var b strings.Builder
-	b.WriteString(runsStyleHeader.Render("Run #" + fmt.Sprintf("%d", r.ID)))
+	b.WriteString(runsStyleHeader.Render(i18n.T("Run %d", r.ID)))
 	if r.Note == "legacy" {
 		b.WriteString("  " + runsStyleLegacy.Render(i18n.T("[legacy — synthesised from old records]")))
 	}
 	b.WriteString("\n")
+	if saved := r.OriginalBytes - r.ConvertedBytes; saved > 0 && !r.IsSkipOnly() {
+		b.WriteString(theme.Shrink(r.OriginalBytes, r.ConvertedBytes, w) + "\n")
+	}
 
 	b.WriteString(runsStyleDim.Render(i18n.T("Started:  ")) + shortTimestamp(r.StartedAt) + "\n")
 	if r.EndedAt != "" {
@@ -730,7 +704,7 @@ func (m runsBrowserModel) renderDetailMeta(r database.RunSummary, w int) string 
 	if r.Encoder != "" {
 		b.WriteString(runsStyleDim.Render(i18n.T("Encoder:  ")) + r.Encoder)
 		if r.QualityPreset != "" {
-			b.WriteString(runsStyleDim.Render(i18n.T("  preset ")) + r.QualityPreset)
+			b.WriteString(", " + presetName(r.QualityPreset))
 		}
 		if r.FilmGrain > 0 {
 			b.WriteString(runsStyleDim.Render(i18n.T("  grain ")) + fmt.Sprintf("%d", r.FilmGrain))
@@ -790,7 +764,7 @@ func (m runsBrowserModel) renderDetailMeta(r database.RunSummary, w int) string 
 			b.WriteString(i18n.T("  Not beneficial: %d\n", r.NotBeneficial))
 		}
 		if r.LowQualityFiles > 0 {
-			b.WriteString(i18n.T("  Low VMAF:       %d\n", r.LowQualityFiles))
+			b.WriteString(i18n.T("  Low quality:    %d\n", r.LowQualityFiles))
 		}
 		if r.ErroredFiles > 0 {
 			b.WriteString(i18n.T("  Errors:         %s\n", runsStyleError.Render(fmt.Sprintf("%d", r.ErroredFiles))))
@@ -877,15 +851,10 @@ func (m runsBrowserModel) destinationLine(r database.RunSummary) string {
 func (m runsBrowserModel) renderDetailFilesFull(w int) (string, int) {
 	var b strings.Builder
 	b.WriteString(runsStyleHeader.Render(i18n.T("Files")))
-	if m.pane == paneFiles {
-		b.WriteString(runsStyleHint.Render(i18n.T("  ← focused  [space/c/e] toggle  [C/E] all")))
-	} else {
-		b.WriteString(runsStyleHint.Render(i18n.T("  (Tab to focus)")))
-	}
 	b.WriteString("\n")
 
 	if m.filesErr != nil {
-		b.WriteString(runsStyleError.Render(i18n.T("  Error: %v", m.filesErr)))
+		b.WriteString(runsStyleError.Render("  " + couldNot(m.filesErr)))
 		return b.String(), -1
 	}
 	if m.loadedFor != m.runCursor {
@@ -923,7 +892,7 @@ func (m runsBrowserModel) renderDetailFilesFull(w int) (string, int) {
 			prefix := "  "
 			style := runsStyleHeader
 			if isHighlighted {
-				prefix = "❯ "
+				prefix = "▌ "
 				style = runsStyleSelected
 			}
 
@@ -942,13 +911,13 @@ func (m runsBrowserModel) renderDetailFilesFull(w int) (string, int) {
 			// Truncate the plain text first and style afterwards: truncate() drops
 			// runes from the left, which would cut ANSI escape sequences in half
 			// if applied to an already-styled string.
-			head := fmt.Sprintf("%s%s 📁 ", prefix, icon)
+			head := fmt.Sprintf("%s%s ", prefix, icon)
 			infoW := lipgloss.Width(info) + 2
+			text := style.Render(head + theme.Cut(g.Name, w-lipgloss.Width(head)))
 			if nameBudget := w - lipgloss.Width(head) - infoW; nameBudget >= 4 {
-				b.WriteString(style.Render(head+truncate(g.Name, nameBudget)) + "  " + runsStyleDim.Render(info) + "\n")
-			} else {
-				b.WriteString(style.Render(truncate(head+g.Name+"  "+info, w)) + "\n")
+				text = style.Render(head+truncate(g.Name, nameBudget)) + "  " + runsStyleDim.Render(info)
 			}
+			b.WriteString(theme.Row(fmt.Sprintf("line:%d", i), isHighlighted, text, w) + "\n")
 		} else {
 			f := m.files[item.fileIndex]
 			style := runsStyleDim
@@ -974,12 +943,12 @@ func (m runsBrowserModel) renderDetailFilesFull(w int) (string, int) {
 
 			prefix := "    "
 			if isHighlighted {
-				prefix = "  ❯ "
+				prefix = "▌   "
 			}
 
 			var size string
 			if f.Error != "" {
-				size = fmt.Sprintf("%s  [%s]", formatBytes(f.OriginalSize), f.Error)
+				size = fmt.Sprintf("%s  [%s]", formatBytes(f.OriginalSize), outcome.Label(f.Error))
 			} else {
 				size = fmt.Sprintf("%s → %s", formatBytes(f.OriginalSize), formatBytes(f.ConvertedSize))
 				if f.VMAFScore > 0 {
@@ -997,7 +966,13 @@ func (m runsBrowserModel) renderDetailFilesFull(w int) (string, int) {
 			}
 			line := fmt.Sprintf("%s%s  %s  %s", prefix, status, truncate(name, nameBudget), size)
 			line = truncate(line, w)
-			b.WriteString(style.Render(line) + "\n")
+			b.WriteString(theme.Row(fmt.Sprintf("line:%d", i), isHighlighted, style.Render(line), w) + "\n")
+			if help := outcome.Help(cmp.Or(f.Error, f.Note)); isHighlighted && help != "" {
+				text := runsStyleDim.Width(max(10, w-4)).PaddingLeft(4).Render(help)
+				b.WriteString(text + "\n")
+				currentLine += lipgloss.Height(text)
+				cursorLine = currentLine // keeps the whole text in view
+			}
 		}
 
 		currentLine++

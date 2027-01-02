@@ -94,7 +94,7 @@ func (c *Converter) waitForSpace(ctx context.Context, jobID uint64, fileName str
 		}
 		if full && !announced {
 			announced = true
-			c.Log.Warn(i18n.T("⏸ Not enough space on %s: %s free, about %s needed for %s. Waiting until there is room.",
+			c.Log.Warn(i18n.T("⏸ The drive %s is almost full: %s free, about %s needed for %s. Nothing is lost. The conversion continues by itself once you free some space.",
 				strings.Join(paths, ", "), fileutil.FormatBytes(free), fileutil.FormatBytes(need+spaceMargin), fileName))
 			if c.space.addWaiting(1) == 1 && c.OnDriveFull != nil {
 				c.OnDriveFull()
